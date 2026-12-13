@@ -191,6 +191,9 @@ export interface CandleSettings {
 
 export type PaperEdgeStyle = 'normal' | 'deckle' | 'torn' | 'charred';
 
+/** How the custom paper image is fitted to the sheet before scaling. */
+export type PaperImageFit = 'cover' | 'contain';
+
 export type MagicBurnDirection =
   | 'left-to-right'
   | 'right-to-left'
@@ -216,6 +219,20 @@ export interface MagicSettings {
   paperEdgeStyle: PaperEdgeStyle;
   paperCurl: number; // 0 - 1.0 (corner & edge lift)
   paperSize: number; // 0.65 - 1.30 uniform scale preserving 14:9
+
+  // Custom paper image placement. Transparent parts of the image (and the area outside it)
+  // have no paper at all.
+  paperImageFit: PaperImageFit; // 'cover' fills the sheet (previous behaviour), 'contain' shows the whole image
+  paperImageScaleX: number; // 0.2 - 3.0 (equal X / Y keeps the image's aspect ratio)
+  paperImageScaleY: number; // 0.2 - 3.0
+  paperImageAspectLocked: boolean;
+  paperImageOffsetX: number; // -0.5 - 0.5 of the sheet width
+  paperImageOffsetY: number; // -0.5 - 0.5 of the sheet depth
+  // White background removal for images without transparency
+  paperWhiteKeyEnabled: boolean;
+  paperWhiteKeyThreshold: number; // 0 - 0.6 (distance from pure white still treated as background)
+  paperWhiteKeySoftness: number; // 0 - 0.3 (soft boundary ramp)
+  paperWhiteKeyEdgeOnly: boolean; // only white connected to the image border (keeps enclosed white text)
 
   // Magic circle overlay settings (independent layer)
   visible: boolean;
