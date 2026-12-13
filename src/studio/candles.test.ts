@@ -17,7 +17,7 @@ test('default candle settings initialize with 4 lit candles and crisp ignite/ext
   assert.deepEqual(c.individualLit, [true, true, true, true]);
   assert.equal(c.transitionAnimationEnabled, true);
   assert.equal(c.smokeEnabled, true);
-  assert.equal(c.igniteDurationSec, 0.4);
+  assert.equal(c.igniteDurationSec, 0.24);
   assert.equal(c.extinguishDurationSec, 0.18);
   assert.equal(c.smokeDensity, 1.0);
   assert.ok(c.smokeDurationSec >= 2.0 && c.smokeDurationSec <= 3.0);
@@ -47,7 +47,7 @@ test('clampCandleSettings synchronizes lit and individualLit cleanly', () => {
   assert.equal(clamped.flameScale, 1.5);
 });
 
-test('ignition pops in at full height from void -> erratic turbulence -> settles to calm flicker', () => {
+test('ignition pops in at full height from void -> brief burst -> settles quickly to calm flicker', () => {
   const settings = DEFAULT_STUDIO_STATE.candles;
   let rt = createInitialCandleRuntime(false, 0);
   assert.equal(rt.phase, 'unlit');
@@ -58,7 +58,8 @@ test('ignition pops in at full height from void -> erratic turbulence -> settles
   assert.equal(rt.progress, 0);
   assert.ok(Math.abs(rt.eventSeed - 0.22) < 1e-6);
 
-  // Instantaneous emergence at ~0.04s (p = 0.10): already full height (never grows from 0)
+  // Instantaneous emergence at ~0.04s (p ~ 0.17): already full height (never grows from 0)
+  // and puffed out wider than the calm flame
   rt = stepCandleLifecycle(rt, 0.04, settings);
   const s1 = evaluateCandleVisuals(rt, settings.smokeEnabled);
   assert.equal(s1.flameVisible, true);
@@ -66,6 +67,8 @@ test('ignition pops in at full height from void -> erratic turbulence -> settles
   assert.ok(s1.flameAlpha > 0.65, 'flame should appear almost instantly');
   assert.ok(s1.turbulence > 0.6, 'turbulence peaks right after pop-in');
   assert.ok(s1.lightFactor > 0.45, 'light snaps in immediately with flame');
+  assert.ok(s1.flameScaleXZ > 1.2, `expected a brief outward burst, got ${s1.flameScaleXZ}`);
+  assert.ok(s1.flameScaleY >= 1.0, 'burst never shrinks the flame from below');
   assert.equal(s1.smokeVisible, false);
 
   // Another candle with a different random seed exhibits distinct turbulence motion
@@ -75,15 +78,17 @@ test('ignition pops in at full height from void -> erratic turbulence -> settles
   assert.notEqual(s1.eventSeed, sAlt.eventSeed);
   assert.notEqual(s1.windBend, sAlt.windBend);
 
-  // Intense flutter (~0.14s = p 0.35) continues shaking flame & light before calming
+  // By ~0.14s (p ~ 0.58) the burst has mostly settled back toward the calm flame
   rt = stepCandleLifecycle(rt, 0.10, settings);
   const s2 = evaluateCandleVisuals(rt, settings.smokeEnabled);
-  assert.ok(s2.turbulence > 0.65);
-  assert.ok(s2.flameScaleY > 0.85);
-  assert.ok(s2.lightFactor > 0.75);
+  assert.equal(rt.phase, 'igniting');
+  assert.ok(s2.turbulence < s1.turbulence);
+  assert.ok(Math.abs(s2.flameScaleXZ - 1) < 0.08, `expected settling, got ${s2.flameScaleXZ}`);
+  assert.ok(s2.flameScaleY > 0.9);
+  assert.ok(s2.lightFactor > 0.95);
 
-  // Settles cleanly by >= 0.40s into normal calm flicker
-  rt = stepCandleLifecycle(rt, 0.30, settings);
+  // Settles cleanly by the default 0.24s into normal calm flicker
+  rt = stepCandleLifecycle(rt, 0.11, settings);
   assert.equal(rt.phase, 'lit');
   const sEnd = evaluateCandleVisuals(rt, settings.smokeEnabled);
   assert.equal(sEnd.flameScaleY, 1);
@@ -118,7 +123,8 @@ test('extinguish blows flame sideways in ~0.18s -> wispy dissolve -> brief ember
   assert.ok(e1.windStretch > 1.05, 'flame stretches sleekly downwind');
   assert.ok(e1.flameScaleY >= 1.0, 'flame does not slowly shrink vertically');
   assert.ok(e1.turbulence > 0.4);
-  assert.ok(e1.lightOffsetX < -0.015, 'point light follows downwind bend');
+  assert.ok(e1.lightOffsetX < -0.008, 'point light follows downwind bend (mid-flame, smaller than the tip)');
+  assert.ok(e1.lightOffsetX > e1.windBend, 'light moves less than the whipping tip');
   assert.equal(e1.smokeVisible, false);
 
   // Step 2 (~0.12s = p ~0.667): blue base blown away, deeper stretch & start of air dissolve

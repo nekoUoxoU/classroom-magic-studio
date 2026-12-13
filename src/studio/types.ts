@@ -183,7 +183,7 @@ export interface CandleSettings {
   flameScale: number; // 0.5 - 1.5
   transitionAnimationEnabled: boolean;
   smokeEnabled: boolean;
-  igniteDurationSec: number; // 0.25 - 1.80 (default ~0.70s)
+  igniteDurationSec: number; // 0.10 - 1.80 (default 0.24s)
   extinguishDurationSec: number; // 0.20 - 1.50 (default ~0.50s)
   smokeDensity: number; // 0.1 - 2.0 (default 1.0)
   smokeDurationSec: number; // 1.0 - 5.0 (default 2.5s)

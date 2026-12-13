@@ -49,6 +49,7 @@ export interface CandleRig {
   customBodyAnchor: THREE.Group;
   waxMaterial: THREE.MeshStandardMaterial;
   flameGroup: THREE.Group;
+  flameScalePivot: THREE.Group;
   innerFlame: THREE.Mesh;
   outerFlame: THREE.Mesh;
   outerMaterial: THREE.ShaderMaterial;
@@ -1224,6 +1225,7 @@ export function buildClassroomScene(
       customBodyAnchor,
       waxMaterial: waxMat,
       flameGroup: flameBundle.flameGroup,
+      flameScalePivot: flameBundle.flameScalePivot,
       innerFlame: flameBundle.innerFlame,
       outerFlame: flameBundle.outerFlame,
       outerMaterial: flameBundle.outerMaterial,

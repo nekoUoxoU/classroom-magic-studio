@@ -304,7 +304,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     flameScale: 1.0,
     transitionAnimationEnabled: true,
     smokeEnabled: true,
-    igniteDurationSec: 0.4,
+    igniteDurationSec: 0.24,
     extinguishDurationSec: 0.18,
     smokeDensity: 1.0,
     smokeDurationSec: 2.5,

@@ -23,6 +23,14 @@ import {
   evaluateCandleVisuals,
   stepCandleLifecycle,
 } from '../studio/candles';
+import {
+  FLAME_LIGHT_SAMPLE_HEIGHT,
+  FLAME_LIGHT_TILT_GAIN,
+  FLAME_LIGHT_FLICKER_GAIN,
+  flameBreath,
+  flameFlutter,
+  flameSpineOffset,
+} from '../studio/flameNoise';
 import { resolveActiveSkyboxAssetId } from '../studio/skybox';
 import {
   CURTAIN_PANEL_COUNT,
@@ -70,6 +78,7 @@ import type {
 // Pre-allocated scratch objects to guarantee zero GC inside animation loop
 const _tmpVec3A = new THREE.Vector3();
 const _tmpVec3B = new THREE.Vector3();
+const _flameSpine = { x: 0, z: 0 };
 const _tmpColorA = new THREE.Color();
 const _tmpColorB = new THREE.Color();
 
@@ -1060,7 +1069,7 @@ export class StudioEngine {
 
         const localTopY = Math.max(0.025, dims[1] * scale[1]) + 0.002;
         c.flameGroup.position.y = localTopY;
-        c.smokePoints.position.set(0, localTopY + 0.007, 0);
+        c.smokePoints.position.set(0, localTopY + (c.wickTipPos.y - c.baseY), 0);
         c.light.position.y = localTopY + 0.048;
       }
     }
@@ -1141,7 +1150,7 @@ export class StudioEngine {
       this.renderer.domElement.height ||
       Math.max(1, this.container.clientHeight * this.currentPixelRatio);
 
-    for (const c of this.classroom.candles) {
+    for (const [candleIdx, c] of this.classroom.candles.entries()) {
       const wasActive =
         c.runtime.phase !== 'unlit' ||
         c.runtime.smokeActive ||
@@ -1182,7 +1191,11 @@ export class StudioEngine {
         continue;
       }
 
-      const p = c.phaseOffset;
+      // Shared flame noise (same functions as the flame shader): light tilt follows the
+      // flame's centre line, brightness follows its breathing / flutter.
+      const animT = t * speed;
+      const animOn = speed > 0.01;
+      const spine = flameSpineOffset(FLAME_LIGHT_SAMPLE_HEIGHT, animT, candleIdx, _flameSpine);
 
       // Update shader uniforms on realistic flame materials
       if (c.outerMaterial?.uniforms) {
@@ -1221,18 +1234,17 @@ export class StudioEngine {
 
       // Root of flame stays anchored on wick; flameScale preserves aspect ratio without scaling candle/wick/smoke
       c.flameGroup.visible = visuals.flameVisible;
-      c.flameGroup.scale.setScalar(candlesCfg.flameScale);
+      // flameScale is applied about the flame root on the wick (pivot), so the root stays on the wick at any size.
+      const flameScale = candlesCfg.flameScale;
+      c.flameScalePivot.scale.setScalar(flameScale);
       c.flameGroup.rotation.set(0, 0, 0);
 
       // Flame tilt & sway for light emission coupling (instant response during wind blow-out & ignition jolt)
       const activeTiltX =
-        (speed > 0.01
-          ? Math.sin(t * 3.2 + p) * 0.0028 + Math.sin(t * 7.1 + p * 1.5) * 0.0012
-          : 0) * visuals.flickerBlend +
+        (animOn ? spine.x * FLAME_LIGHT_TILT_GAIN : 0) * visuals.flickerBlend +
         visuals.lightOffsetX;
       const activeTiltZ =
-        (speed > 0.01 ? Math.cos(t * 2.7 + p * 0.8) * 0.0022 : 0) *
-          visuals.flickerBlend +
+        (animOn ? spine.z * FLAME_LIGHT_TILT_GAIN : 0) * visuals.flickerBlend +
         visuals.lightOffsetZ;
 
       const effectiveLag =
@@ -1241,15 +1253,21 @@ export class StudioEngine {
       c.laggedTiltZ = THREE.MathUtils.lerp(c.laggedTiltZ, activeTiltZ, effectiveLag);
 
       // Shift light position in direction of tilt / wind gust
-      c.light.position.x = c.defaultLightPos.x + c.laggedTiltX * 2.5;
-      c.light.position.z = c.defaultLightPos.z + c.laggedTiltZ * 2.5;
+      // Light keeps its place relative to the flame when flameScale changes: its rest
+      // position is scaled about the same root pivot as the flame, and so is the sway.
+      const pivot = c.flameScalePivot.position;
+      const restY = c.defaultLightPos.y - c.baseY;
+      c.light.position.x =
+        c.flameGroup.position.x + pivot.x + (c.defaultLightPos.x - pivot.x) * flameScale + c.laggedTiltX * 2.5 * flameScale;
+      c.light.position.y = c.flameGroup.position.y + pivot.y + (restY - pivot.y) * flameScale;
+      c.light.position.z =
+        c.flameGroup.position.z + pivot.z + (c.defaultLightPos.z - pivot.z) * flameScale + c.laggedTiltZ * 2.5 * flameScale;
 
       // Organic multi-harmonic gentle luminosity variation in sync with flame draft
       const flicker =
-        (speed > 0.01
-          ? Math.sin(t * 3.4 + p) * 0.055 +
-            Math.sin(t * 7.8 + p * 1.6) * 0.035 +
-            Math.cos(t * 14.2 + p * 0.8) * 0.018
+        (animOn
+          ? (0.75 * flameBreath(animT, candleIdx) + 0.45 * flameFlutter(animT, candleIdx)) *
+            FLAME_LIGHT_FLICKER_GAIN
           : 0) * visuals.flickerBlend;
 
       const swayMag = Math.sqrt(activeTiltX * activeTiltX + activeTiltZ * activeTiltZ);
