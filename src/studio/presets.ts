@@ -1,0 +1,492 @@
+import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
+import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
+import type {
+  CameraBookmark,
+  CameraMode,
+  CameraPose,
+  StudioState,
+  TimeOfDay,
+  TimeOfDayPreset,
+} from './types';
+
+export const DEFAULT_MAGIC_CIRCLE_URL = '/assets/aistudio/1796964289273_d0fbbbba.jpg';
+
+// Single source of truth for classroom & ritual desk world coordinates (meters)
+export const CLASSROOM_DIMENSIONS = {
+  width: 9.8,
+  depth: 12.8,
+  height: 3.2,
+  windowWallX: -4.9,
+  corridorWallX: 4.9,
+  frontWallZ: -6.4,
+  backWallZ: 6.4,
+} as const;
+
+export const DESK_DIMENSIONS = {
+  width: 0.68,
+  depth: 0.48,
+  height: 0.74,
+  topThickness: 0.024,
+  paperSize: 0.39,
+  candleCornerOffset: 0.16,
+} as const;
+
+// 35 Student Desks Grid (5 Columns x 7 Rows = 35 Desks & 35 Chairs)
+// Natural Japanese high school classroom spacing: 1.40m column spacing, 1.30m row spacing
+export const CLASSROOM_DESK_COLUMNS = [-2.35, -0.95, 0.45, 1.85, 3.25] as const;
+export const CLASSROOM_DESK_ROWS = [-3.45, -2.15, -0.85, 0.45, 1.75, 3.05, 4.35] as const;
+
+export interface ClassroomDeskSpot {
+  col: number;
+  row: number;
+  x: number;
+  z: number;
+  isRitual: boolean;
+  chairZ: number;
+}
+
+export function computeClassroomDeskGrid(): ClassroomDeskSpot[] {
+  const spots: ClassroomDeskSpot[] = [];
+  for (let r = 0; r < CLASSROOM_DESK_ROWS.length; r++) {
+    for (let c = 0; c < CLASSROOM_DESK_COLUMNS.length; c++) {
+      const x = CLASSROOM_DESK_COLUMNS[c];
+      const z = CLASSROOM_DESK_ROWS[r];
+      const isRitual =
+        Math.abs(x - RITUAL_DESK_POS.x) < 0.05 &&
+        Math.abs(z - RITUAL_DESK_POS.z) < 0.05;
+      spots.push({
+        col: c,
+        row: r,
+        x,
+        z,
+        isRitual,
+        chairZ: z + 0.42,
+      });
+    }
+  }
+  return spots;
+}
+
+// Ritual desk placed in row 3, column 1 from the windows for rich natural window light + classroom depth
+export const RITUAL_DESK_POS = {
+  x: -0.95,
+  y: 0,
+  z: 0.45,
+} as const;
+
+export const TIME_OF_DAY_ORDER: TimeOfDay[] = [
+  'morning',
+  'day',
+  'evening',
+  'night',
+  'midnight',
+];
+
+export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
+  morning: {
+    id: 'morning',
+    labelJa: '朝',
+    labelEn: 'Morning',
+    timeHint: '06:45',
+    skyTopColor: '#5c89c4',
+    skyHorizonColor: '#f3cdb4',
+    skyBottomColor: '#d9d4df',
+    sunDiscColor: '#ffe3b8',
+    sunDiscIntensity: 0.85,
+    fogColor: '#dce3ee',
+    fogDensity: 0.01,
+    sunColor: '#ffdcb8',
+    sunIntensity: 3.6,
+    sunElevationDeg: 20,
+    sunAzimuthDeg: -14,
+    sunPosition: [-16.6, 7.6, -4.0],
+    volumetricColor: '#ffe2be',
+    volumetricIntensity: 0.65,
+    hemiSkyColor: '#a6c8f0',
+    hemiGroundColor: '#5c4e42',
+    hemiIntensity: 0.34,
+    windowFillColor: '#c9e0ff',
+    windowFillIntensity: 0.26,
+    ambientColor: '#9eb6d4',
+    ambientIntensity: 0.09,
+    shadowDarknessNote: '柔らかく長い青みがかった朝の影',
+    defaultCeilingLightsOn: false,
+  },
+  day: {
+    id: 'day',
+    labelJa: '昼',
+    labelEn: 'Day',
+    timeHint: '12:30',
+    skyTopColor: '#3176c9',
+    skyHorizonColor: '#b9daf5',
+    skyBottomColor: '#d8e7f2',
+    sunDiscColor: '#fffbe8',
+    sunDiscIntensity: 1.0,
+    fogColor: '#c9dff2',
+    fogDensity: 0.007,
+    sunColor: '#fff6e5',
+    sunIntensity: 4.4,
+    sunElevationDeg: 40,
+    sunAzimuthDeg: 12,
+    sunPosition: [-14.0, 12.4, 2.9],
+    volumetricColor: '#fff5de',
+    volumetricIntensity: 0.45,
+    hemiSkyColor: '#b8dcff',
+    hemiGroundColor: '#695848',
+    hemiIntensity: 0.42,
+    windowFillColor: '#e0efff',
+    windowFillIntensity: 0.32,
+    ambientColor: '#bfd4e8',
+    ambientIntensity: 0.1,
+    shadowDarknessNote: '明瞭で自然な昼間のコントラスト',
+    defaultCeilingLightsOn: false,
+  },
+  evening: {
+    id: 'evening',
+    labelJa: '夕方',
+    labelEn: 'Evening',
+    timeHint: '17:40',
+    skyTopColor: '#2d3561',
+    skyHorizonColor: '#e87846',
+    skyBottomColor: '#633748',
+    sunDiscColor: '#ff7d3b',
+    sunDiscIntensity: 1.18,
+    fogColor: '#99584a',
+    fogDensity: 0.012,
+    sunColor: '#ff8a47',
+    sunIntensity: 4.2,
+    sunElevationDeg: 16,
+    sunAzimuthDeg: 10,
+    sunPosition: [-17.8, 5.2, 2.4],
+    volumetricColor: '#ff9c54',
+    volumetricIntensity: 0.85,
+    hemiSkyColor: '#7a6899',
+    hemiGroundColor: '#45281e',
+    hemiIntensity: 0.26,
+    windowFillColor: '#ff9e66',
+    windowFillIntensity: 0.22,
+    ambientColor: '#6e4e6e',
+    ambientIntensity: 0.07,
+    shadowDarknessNote: '朱色の斜光と床へ伸びる長い影',
+    defaultCeilingLightsOn: false,
+  },
+  night: {
+    id: 'night',
+    labelJa: '夜',
+    labelEn: 'Night',
+    timeHint: '21:15',
+    skyTopColor: '#091124',
+    skyHorizonColor: '#1b2b4a',
+    skyBottomColor: '#111827',
+    sunDiscColor: '#b7cff5',
+    sunDiscIntensity: 0.45,
+    fogColor: '#111b2e',
+    fogDensity: 0.018,
+    sunColor: '#7ea6e0',
+    sunIntensity: 1.25,
+    sunElevationDeg: 28,
+    sunAzimuthDeg: -6,
+    sunPosition: [-15.7, 10.4, -1.6],
+    volumetricColor: '#7aa7e8',
+    volumetricIntensity: 0.42,
+    hemiSkyColor: '#2a4270',
+    hemiGroundColor: '#16151d',
+    hemiIntensity: 0.18,
+    windowFillColor: '#4c71ab',
+    windowFillIntensity: 0.16,
+    ambientColor: '#243452',
+    ambientIntensity: 0.07,
+    shadowDarknessNote: '青白い月明かりと深い闇の輪郭',
+    defaultCeilingLightsOn: false,
+  },
+  midnight: {
+    id: 'midnight',
+    labelJa: '深夜',
+    labelEn: 'Midnight',
+    timeHint: '02:00',
+    skyTopColor: '#02040a',
+    skyHorizonColor: '#0a1222',
+    skyBottomColor: '#05070e',
+    sunDiscColor: '#8ba8d8',
+    sunDiscIntensity: 0.28,
+    fogColor: '#070b14',
+    fogDensity: 0.024,
+    sunColor: '#5878ad',
+    sunIntensity: 0.55,
+    sunElevationDeg: 36,
+    sunAzimuthDeg: 14,
+    sunPosition: [-14.7, 11.4, 3.5],
+    volumetricColor: '#5b82bf',
+    volumetricIntensity: 0.25,
+    hemiSkyColor: '#16233d',
+    hemiGroundColor: '#0c0c12',
+    hemiIntensity: 0.16,
+    windowFillColor: '#2d4775',
+    windowFillIntensity: 0.2,
+    ambientColor: '#121929',
+    ambientIntensity: 0.08,
+    shadowDarknessNote: '蝋燭の炎が際立つ極限の暗闇',
+    defaultCeilingLightsOn: false,
+  },
+};
+
+export const CAMERA_MODE_LABELS: Record<
+  CameraMode,
+  { labelJa: string; shortDesc: string }
+> = {
+  overhead: { labelJa: '真上', shortDesc: '儀式机を真上から俯瞰' },
+  angle: { labelJa: '斜め上', shortDesc: '教室の奥行きを斜俯瞰' },
+  closeup: { labelJa: '接写', shortDesc: '魔法陣と蝋燭の接写' },
+  free: { labelJa: '自由操作', shortDesc: '回転・ズーム・平行移動' },
+};
+
+export const DEFAULT_STUDIO_STATE: StudioState = {
+  scene: {
+    showOtherDesks: true,
+    showCurtains: true,
+    curtainOpenness: 0.72,
+    chalkboardNotesVisible: true,
+    showRitualChair: true,
+  },
+  schoolProps: DEFAULT_SCHOOL_PROPS_SETTINGS,
+  windows: {
+    isOpen: true,
+    openness: 0.5,
+    animationSpeed: 1.0,
+    individualOpenness: null,
+  },
+  curtainWind: {
+    enabled: true,
+    strength: 0.85,
+    speed: 1.0,
+    directionDeg: 20,
+  },
+  camera: {
+    mode: 'overhead',
+    fov: 40,
+    damping: 0.08,
+    activeBookmarkId: null,
+  },
+  lighting: {
+    qualityPreset: 'HIGH',
+    ceilingLightsOn: false,
+    ceilingIntensity: 1.15,
+    ceilingWarmth: 0.25,
+    sunIntensity: TIME_OF_DAY_PRESETS.evening.sunIntensity,
+    sunColor: TIME_OF_DAY_PRESETS.evening.sunColor,
+    sunElevationDeg: TIME_OF_DAY_PRESETS.evening.sunElevationDeg,
+    sunAzimuthDeg: TIME_OF_DAY_PRESETS.evening.sunAzimuthDeg,
+    shadowsEnabled: true,
+    shadowQuality: 'HIGH',
+    shadowDarkness: 0.94,
+    shadowSoftness: 2.0,
+    volumetricEnabled: true,
+    volumetricIntensity: TIME_OF_DAY_PRESETS.evening.volumetricIntensity,
+    volumetricColor: TIME_OF_DAY_PRESETS.evening.volumetricColor,
+    volumetricDensity: 1.0,
+    dustAmount: 0.85,
+    aoEnabled: true,
+    aoIntensity: 1.0,
+    aoRadius: 0.42,
+    bloomEnabled: true,
+    bloomStrength: 0.22,
+    exposure: 0.96,
+    contrast: 1.08,
+    colorTone: 0.06,
+  },
+  candles: {
+    lit: true,
+    individualLit: [true, true, true, true],
+    intensity: 1.0,
+    flickerSpeed: 1.0,
+    warmth: 0.72,
+    waxColor: '#f3ead8',
+    flameScale: 1.0,
+    transitionAnimationEnabled: true,
+    smokeEnabled: true,
+    igniteDurationSec: 0.4,
+    extinguishDurationSec: 0.18,
+    smokeDensity: 1.0,
+    smokeDurationSec: 2.5,
+  },
+  magic: {
+    paperTextureUrl: null,
+    paperTextureName: null,
+    paperTint: '#e6d3ad',
+    paperAging: 0.62,
+    paperRoughness: 0.86,
+    paperThickness: 0.0024,
+    paperEdgeStyle: 'normal',
+    paperCurl: 0.38,
+    paperSize: 1.0,
+    visible: true,
+    customImageUrl: null,
+    customImageName: null,
+    circleColor: '#281811',
+    circleScale: 0.9,
+    circleOffsetX: 0.0,
+    circleOffsetY: 0.0,
+    circleRotationDeg: 0,
+    circleOpacity: 0.94,
+    glowIntensity: 0.12,
+    glowColor: '#ffb347',
+    animationEnabled: true,
+    burnDirection: 'left-to-right',
+    burnSpeed: 1.0,
+    burnEdgeWidth: 0.09,
+    burnIrregularity: 0.55,
+    burnGlowEnabled: true,
+    circleGlowEnabled: true,
+  },
+  environment: {
+    timeOfDay: 'evening',
+    sunIntensityMultiplier: 1.0,
+    fogDensity: 0.012,
+    windowReflection: 0.65,
+  },
+  exterior: {
+    sky: {
+      skyColorOverride: null,
+      cloudsEnabled: true,
+      cloudAmount: 0.48,
+    },
+    trees: {
+      selectedTreeId: 'builtin:mixed',
+      count: 26,
+      heightScale: 0.96,
+      sizeScale: 1.0,
+      spacing: 4.5,
+      distanceFromWindow: 9.8,
+      leafColor: '#486d3b',
+      leafDensity: 1.0,
+    },
+    wind: {
+      enabled: true,
+      speed: 1.05,
+      strength: 0.85,
+      directionDeg: 35,
+    },
+    atmosphere: {
+      fogEnabled: true,
+      hazeStrength: 0.012,
+      hazeColorOverride: null,
+      farVisibility: 0.95,
+    },
+  },
+  skybox: DEFAULT_SKYBOX_SETTINGS,
+};
+
+export function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function normalizeFov(fov: number): number {
+  return Math.round(clamp(fov, 18, 85));
+}
+
+export function getEnvironmentPreset(timeOfDay: TimeOfDay): TimeOfDayPreset {
+  return TIME_OF_DAY_PRESETS[timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
+}
+
+export function computeCameraPoseForMode(
+  mode: CameraMode,
+  fov = 40,
+): CameraPose {
+  const rx = RITUAL_DESK_POS.x;
+  const rz = RITUAL_DESK_POS.z;
+  const topY = DESK_DIMENSIONS.height;
+
+  switch (mode) {
+    case 'overhead':
+      // Slight Z offset (0.03) avoids OrbitControls gimbal lock while remaining truly top-down
+      return {
+        position: [rx, topY + 0.96, rz + 0.03],
+        target: [rx, topY + 0.01, rz],
+        fov: normalizeFov(fov),
+      };
+    case 'angle':
+      return {
+        position: [rx + 1.22, topY + 0.98, rz + 1.28],
+        target: [rx - 0.05, topY + 0.04, rz - 0.05],
+        fov: normalizeFov(fov),
+      };
+    case 'closeup':
+      return {
+        position: [rx + 0.34, topY + 0.25, rz + 0.44],
+        target: [rx - 0.02, topY + 0.05, rz - 0.02],
+        fov: normalizeFov(fov),
+      };
+    case 'free':
+    default:
+      return {
+        position: [rx + 3.2, 2.25, rz + 3.4],
+        target: [rx - 0.25, topY + 0.12, rz - 0.4],
+        fov: normalizeFov(fov),
+      };
+  }
+}
+
+export function sanitizeBookmarkName(raw: string, fallbackIndex: number): string {
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (!trimmed) {
+    return `アングル ${fallbackIndex}`;
+  }
+  return trimmed.slice(0, 32);
+}
+
+export function createCameraBookmark(
+  name: string,
+  pose: CameraPose,
+  existingCount: number,
+): CameraBookmark {
+  return {
+    id: `cam-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: sanitizeBookmarkName(name, existingCount + 1),
+    position: [
+      Number(pose.position[0].toFixed(3)),
+      Number(pose.position[1].toFixed(3)),
+      Number(pose.position[2].toFixed(3)),
+    ],
+    target: [
+      Number(pose.target[0].toFixed(3)),
+      Number(pose.target[1].toFixed(3)),
+      Number(pose.target[2].toFixed(3)),
+    ],
+    fov: normalizeFov(pose.fov),
+    createdAt: Date.now(),
+  };
+}
+
+export const DEFAULT_BOOKMARKS: CameraBookmark[] = [
+  {
+    id: 'preset-overhead-ritual',
+    name: '儀式机 真上フィックス',
+    ...computeCameraPoseForMode('overhead', 40),
+    createdAt: 1,
+  },
+  {
+    id: 'preset-window-silhouette',
+    name: '窓際・黒板ワイド',
+    position: [3.4, 1.75, 3.2],
+    target: [-1.6, 1.05, -2.1],
+    fov: 46,
+    createdAt: 2,
+  },
+  {
+    id: 'preset-candle-macro',
+    name: '蝋燭越しの魔法陣',
+    position: [RITUAL_DESK_POS.x - 0.32, DESK_DIMENSIONS.height + 0.16, RITUAL_DESK_POS.z + 0.38],
+    target: [RITUAL_DESK_POS.x + 0.04, DESK_DIMENSIONS.height + 0.03, RITUAL_DESK_POS.z - 0.04],
+    fov: 34,
+    createdAt: 3,
+  },
+  {
+    id: 'preset-classroom-all-35',
+    name: '教室全景（35机）',
+    position: [3.8, 2.35, 4.8],
+    target: [-0.6, 0.75, -0.9],
+    fov: 50,
+    createdAt: 4,
+  },
+];

@@ -1,0 +1,1622 @@
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { detectModelFormat, sanitizeAssetName } from '../studio/assets';
+import {
+  EXTERIOR_TIME_MOODS,
+  type TreeInstancePlacement,
+  generateTreePlacements,
+} from '../studio/exterior';
+import { TIME_OF_DAY_PRESETS } from '../studio/presets';
+import type {
+  CustomTreeAssetMeta,
+  ExteriorSettings,
+  TimeOfDay,
+} from '../studio/types';
+
+interface WindUniformSet {
+  uWindTime: { value: number };
+  uWindStrength: { value: number };
+  uWindDir: { value: THREE.Vector2 };
+  uLeafDensity: { value: number };
+  uTreeModelHeight: { value: number };
+}
+
+interface ProceduralSpeciesTemplate {
+  id: 'zelkova' | 'cedar' | 'sakura';
+  trunkGeo: THREE.BufferGeometry;
+  foliageGeo: THREE.BufferGeometry;
+  sprigsGeo: THREE.BufferGeometry;
+  trunkMat: THREE.MeshStandardMaterial;
+  foliageMat: THREE.MeshStandardMaterial;
+  sprigsMat: THREE.MeshStandardMaterial;
+  foliageDepthMat: THREE.MeshDepthMaterial;
+  sprigsDepthMat: THREE.MeshDepthMaterial;
+  trunkWindUniforms: WindUniformSet;
+  foliageWindUniforms: WindUniformSet;
+  modelHeight: number;
+}
+
+interface CustomTreeMeshPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+  depthMaterial: THREE.MeshDepthMaterial;
+  baseColor: THREE.Color;
+  isFoliage: boolean;
+  windUniforms: WindUniformSet;
+  modelHeight: number;
+}
+
+interface CustomTreeTemplate {
+  meta: CustomTreeAssetMeta;
+  parts: CustomTreeMeshPart[];
+}
+
+const _dummyObj = new THREE.Object3D();
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+const _tmpColorC = new THREE.Color();
+const _tmpMatrix = new THREE.Matrix4();
+
+function createCourtyardGroundTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Base schoolyard clay-earth & lawn blend
+  ctx.fillStyle = '#5f684e';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle organic earth/grass patches
+  for (let i = 0; i < 420; i++) {
+    const x = ((i * 73) % 512);
+    const y = ((i * 137) % 512);
+    const r = 10 + (i % 24);
+    ctx.fillStyle =
+      i % 3 === 0
+        ? 'rgba(84, 98, 62, 0.24)'
+        : i % 3 === 1
+          ? 'rgba(116, 102, 78, 0.16)'
+          : 'rgba(66, 79, 51, 0.22)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine granular soil/blade speckle
+  for (let i = 0; i < 1600; i++) {
+    const x = ((i * 199 + 17) % 512);
+    const y = ((i * 313 + 41) % 512);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16);
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+function createBarkTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#514135';
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 180; i++) {
+    const x = (i * 29) % 256;
+    const y = (i * 53) % 256;
+    const w = 2 + (i % 4);
+    const h = 18 + (i % 40);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(28, 20, 15, 0.34)' : 'rgba(98, 82, 68, 0.26)';
+    ctx.fillRect(x, y, w, h);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 4);
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+function createFoliageLeafTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#aebfa3';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Soft depth occlusion mottling + distinct leaf micro-clusters
+  for (let i = 0; i < 640; i++) {
+    const x = (i * 67 + 13) % 256;
+    const y = (i * 113 + 7) % 256;
+    const rx = 4 + (i % 6);
+    const ry = 2.5 + (i % 4);
+    const rot = ((i * 37) % 314) / 100;
+    const lum = 138 + ((i * 23) % 108);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = `rgb(${Math.round(lum * 0.87)}, ${lum}, ${Math.round(lum * 0.84)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+/**
+ * Alpha-cutout botanical leaf-sprig cluster texture used on perimeter crossed planes
+ * to give trees delicate serrated silhouettes instead of solid polygonal balls.
+ */
+function createLeafSprigCutoutTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Draw 42 clustered oval leaves radiating from center
+  for (let i = 0; i < 42; i++) {
+    const t = i / 42;
+    const ang = i * 2.39996; // Golden angle distribution
+    const r = Math.sqrt(t) * 86;
+    const cx = 128 + Math.cos(ang) * r;
+    const cy = 128 + Math.sin(ang) * r;
+    const rx = 20 + (i % 9);
+    const ry = 11 + (i % 6);
+    const lum = 185 + ((i * 17) % 68);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang + ((i % 3) - 1) * 0.35);
+    ctx.fillStyle = `rgba(${Math.round(lum * 0.9)}, ${lum}, ${Math.round(lum * 0.88)}, 1.0)`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+function buildSprigClusterCards(
+  center: [number, number, number],
+  radius: number,
+  cluster: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const planes: THREE.BufferGeometry[] = [];
+  const angles = [0, Math.PI / 3, (Math.PI * 2) / 3];
+  for (let i = 0; i < angles.length; i++) {
+    const p = new THREE.PlaneGeometry(radius * 2.15, radius * 1.9);
+    p.rotateY(angles[i] + seed * 0.37);
+    p.rotateX((((i + seed) % 3) - 1) * 0.28);
+    p.translate(center[0], center[1], center[2]);
+    planes.push(preparePartGeometry(p, cluster, center, 1.0));
+  }
+  const merged = mergeGeometries(planes, false);
+  planes.forEach((p) => p.dispose());
+  return merged;
+}
+
+/**
+ * Prepares a BufferGeometry for merging by stripping mismatched attributes
+ * and guaranteeing position, normal, uv, plus custom wind/density attributes.
+ */
+function preparePartGeometry(
+  rawGeom: THREE.BufferGeometry,
+  clusterRand: number,
+  pivot: [number, number, number],
+  branchWeight: number,
+): THREE.BufferGeometry {
+  const g = rawGeom.index ? rawGeom.toNonIndexed() : rawGeom.clone();
+  if (!g.attributes.normal) {
+    g.computeVertexNormals();
+  }
+  const count = g.attributes.position.count;
+  if (!g.attributes.uv) {
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
+  // Keep only position, normal, uv for clean merging
+  for (const name of Object.keys(g.attributes)) {
+    if (name !== 'position' && name !== 'normal' && name !== 'uv') {
+      g.deleteAttribute(name);
+    }
+  }
+
+  const clusterArr = new Float32Array(count);
+  const pivotArr = new Float32Array(count * 3);
+  const branchArr = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    clusterArr[i] = clusterRand;
+    pivotArr[i * 3] = pivot[0];
+    pivotArr[i * 3 + 1] = pivot[1];
+    pivotArr[i * 3 + 2] = pivot[2];
+    branchArr[i] = branchWeight;
+  }
+  g.setAttribute('aLeafCluster', new THREE.BufferAttribute(clusterArr, 1));
+  g.setAttribute('aLeafPivot', new THREE.BufferAttribute(pivotArr, 3));
+  g.setAttribute('aBranchWeight', new THREE.BufferAttribute(branchArr, 1));
+  return g;
+}
+
+function sculptCanopyLobe(
+  radius: number,
+  detail: number,
+  scaleX: number,
+  scaleY: number,
+  scaleZ: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(radius, detail);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n =
+      1.0 +
+      0.16 * Math.sin(x * 3.9 + seed) * Math.cos(z * 3.7 - seed * 0.7) +
+      0.09 * Math.sin(y * 5.2 + seed * 1.3);
+    pos.setXYZ(i, x * scaleX * n, y * scaleY * n, z * scaleZ * n);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function buildBranchSegment(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  rBottom: number,
+  rTop: number,
+  radialSegs = 7,
+): THREE.BufferGeometry {
+  const dir = new THREE.Vector3().subVectors(end, start);
+  const len = dir.length();
+  const geom = new THREE.CylinderGeometry(rTop, rBottom, len, radialSegs, 1);
+  const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+  const quat = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    dir.normalize(),
+  );
+  const mat = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(1, 1, 1));
+  geom.applyMatrix4(mat);
+  return geom;
+}
+
+function buildZelkovaGeometry(): {
+  trunkGeo: THREE.BufferGeometry;
+  foliageGeo: THREE.BufferGeometry;
+  sprigsGeo: THREE.BufferGeometry;
+  height: number;
+} {
+  const trunkParts: THREE.BufferGeometry[] = [];
+  // Main slightly curved multi-segment trunk (y = 0 .. 2.75)
+  const p0 = new THREE.Vector3(0, 0, 0);
+  const p1 = new THREE.Vector3(0.05, 1.35, -0.04);
+  const p2 = new THREE.Vector3(-0.02, 2.7, 0.03);
+  trunkParts.push(preparePartGeometry(buildBranchSegment(p0, p1, 0.23, 0.16, 10), 0, [0, 0, 0], 0));
+  trunkParts.push(preparePartGeometry(buildBranchSegment(p1, p2, 0.16, 0.11, 9), 0, [0, 0, 0], 0.25));
+
+  // Radiating primary & secondary branches
+  const branchTips: Array<[number, number, number]> = [
+    [1.05, 3.85, 0.45],
+    [-1.12, 3.95, 0.35],
+    [0.42, 4.15, -1.02],
+    [-0.52, 3.72, -0.92],
+    [0.12, 4.55, 0.85],
+    [0.02, 4.82, -0.06],
+  ];
+  for (const [bx, by, bz] of branchTips) {
+    const end = new THREE.Vector3(bx, by, bz);
+    trunkParts.push(
+      preparePartGeometry(buildBranchSegment(p2, end, 0.085, 0.036, 7), 0, [0, 0, 0], 0.55),
+    );
+  }
+
+  const foliageParts: THREE.BufferGeometry[] = [];
+  const lobeSpecs: Array<{
+    pos: [number, number, number];
+    rad: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    cluster: number;
+  }> = [
+    { pos: [0.0, 4.95, 0.0], rad: 1.05, sx: 1.12, sy: 0.78, sz: 1.12, cluster: 0.15 },
+    { pos: [1.05, 4.1, 0.48], rad: 0.92, sx: 1.08, sy: 0.74, sz: 1.05, cluster: 0.25 },
+    { pos: [-1.1, 4.15, 0.38], rad: 0.95, sx: 1.1, sy: 0.72, sz: 1.02, cluster: 0.32 },
+    { pos: [0.42, 4.35, -1.05], rad: 0.88, sx: 1.05, sy: 0.72, sz: 1.08, cluster: 0.45 },
+    { pos: [-0.55, 3.9, -0.94], rad: 0.84, sx: 1.02, sy: 0.7, sz: 1.0, cluster: 0.54 },
+    { pos: [0.15, 4.65, 0.92], rad: 0.86, sx: 1.04, sy: 0.72, sz: 1.06, cluster: 0.65 },
+    { pos: [1.52, 3.72, -0.25], rad: 0.72, sx: 1.0, sy: 0.68, sz: 1.0, cluster: 0.76 },
+    { pos: [-1.45, 3.68, -0.32], rad: 0.7, sx: 1.0, sy: 0.68, sz: 1.0, cluster: 0.84 },
+    { pos: [0.65, 5.18, 0.35], rad: 0.68, sx: 1.05, sy: 0.7, sz: 1.0, cluster: 0.92 },
+    { pos: [-0.62, 5.12, -0.28], rad: 0.66, sx: 1.0, sy: 0.7, sz: 1.02, cluster: 0.98 },
+    { pos: [0.05, 3.62, 1.32], rad: 0.68, sx: 1.05, sy: 0.66, sz: 0.96, cluster: 1.08 },
+    { pos: [-0.95, 4.58, 0.82], rad: 0.64, sx: 1.0, sy: 0.68, sz: 1.0, cluster: 1.18 },
+    { pos: [0.95, 4.62, -0.62], rad: 0.62, sx: 1.0, sy: 0.68, sz: 1.0, cluster: 1.28 },
+  ];
+
+  const sprigParts: THREE.BufferGeometry[] = [];
+  lobeSpecs.forEach((spec, idx) => {
+    const lobe = sculptCanopyLobe(spec.rad * 0.84, 2, spec.sx, spec.sy, spec.sz, idx * 1.73);
+    lobe.translate(spec.pos[0], spec.pos[1], spec.pos[2]);
+    foliageParts.push(preparePartGeometry(lobe, spec.cluster, spec.pos, 1.0));
+    sprigParts.push(
+      buildSprigClusterCards(spec.pos, spec.rad * 0.72, spec.cluster, idx + 1),
+    );
+  });
+
+  const trunkGeo = mergeGeometries(trunkParts, false);
+  const foliageGeo = mergeGeometries(foliageParts, false);
+  const sprigsGeo = mergeGeometries(sprigParts, false);
+  trunkParts.forEach((p) => p.dispose());
+  foliageParts.forEach((p) => p.dispose());
+  sprigParts.forEach((p) => p.dispose());
+
+  return { trunkGeo, foliageGeo, sprigsGeo, height: 5.7 };
+}
+
+function buildCedarGeometry(): {
+  trunkGeo: THREE.BufferGeometry;
+  foliageGeo: THREE.BufferGeometry;
+  sprigsGeo: THREE.BufferGeometry;
+  height: number;
+} {
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const p0 = new THREE.Vector3(0, 0, 0);
+  const p1 = new THREE.Vector3(0.02, 3.2, 0.01);
+  const p2 = new THREE.Vector3(0, 6.2, 0);
+  trunkParts.push(preparePartGeometry(buildBranchSegment(p0, p1, 0.21, 0.13, 9), 0, [0, 0, 0], 0));
+  trunkParts.push(preparePartGeometry(buildBranchSegment(p1, p2, 0.13, 0.04, 8), 0, [0, 0, 0], 0.35));
+
+  // Lower branch stubs
+  for (let i = 0; i < 4; i++) {
+    const ang = i * 1.6 + 0.4;
+    const by = 1.65 + i * 0.35;
+    const start = new THREE.Vector3(0, by, 0);
+    const end = new THREE.Vector3(Math.cos(ang) * 0.55, by + 0.12, Math.sin(ang) * 0.55);
+    trunkParts.push(
+      preparePartGeometry(buildBranchSegment(start, end, 0.045, 0.018, 6), 0, [0, 0, 0], 0.25),
+    );
+  }
+
+  const foliageParts: THREE.BufferGeometry[] = [];
+  // 5 layered jagged conifer needle tiers + tip crown
+  const tiers = [
+    { y: 2.65, rad: 1.48, h: 1.45, cluster: 0.2 },
+    { y: 3.55, rad: 1.32, h: 1.42, cluster: 0.35 },
+    { y: 4.45, rad: 1.12, h: 1.38, cluster: 0.52 },
+    { y: 5.3, rad: 0.88, h: 1.32, cluster: 0.72 },
+    { y: 6.08, rad: 0.62, h: 1.25, cluster: 0.92 },
+  ];
+
+  const sprigParts: THREE.BufferGeometry[] = [];
+  tiers.forEach((tier, tIdx) => {
+    const cone = new THREE.ConeGeometry(tier.rad * 0.92, tier.h, 14, 3);
+    const pos = cone.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      const jag = 1.0 + 0.18 * Math.sin(ang * 6 + tIdx * 1.7);
+      const droop = y < 0 ? -0.14 * Math.abs(Math.sin(ang * 3 + tIdx)) : 0;
+      pos.setXYZ(i, x * jag, y + droop, z * jag);
+    }
+    cone.computeVertexNormals();
+    cone.translate(0, tier.y, 0);
+    foliageParts.push(preparePartGeometry(cone, tier.cluster, [0, tier.y, 0], 0.85));
+
+    // Add 4 outer needle bough puffs + sprig cards per tier for natural feathered silhouette
+    for (let b = 0; b < 4; b++) {
+      const ang = (b / 4) * Math.PI * 2 + tIdx * 1.1;
+      const dist = tier.rad * 0.54;
+      const px = Math.cos(ang) * dist;
+      const pz = Math.sin(ang) * dist;
+      const py = tier.y - tier.h * 0.15;
+      const bough = sculptCanopyLobe(tier.rad * 0.32, 2, 1.12, 0.56, 1.12, tIdx * 3 + b);
+      bough.translate(px, py, pz);
+      const cluster = Math.min(1.32, tier.cluster + 0.16 + b * 0.09);
+      foliageParts.push(preparePartGeometry(bough, cluster, [px, py, pz], 1.0));
+      sprigParts.push(
+        buildSprigClusterCards([px, py, pz], tier.rad * 0.34, cluster, tIdx * 5 + b),
+      );
+    }
+  });
+
+  const trunkGeo = mergeGeometries(trunkParts, false);
+  const foliageGeo = mergeGeometries(foliageParts, false);
+  const sprigsGeo = mergeGeometries(sprigParts, false);
+  trunkParts.forEach((p) => p.dispose());
+  foliageParts.forEach((p) => p.dispose());
+  sprigParts.forEach((p) => p.dispose());
+
+  return { trunkGeo, foliageGeo, sprigsGeo, height: 6.7 };
+}
+
+function buildSakuraGeometry(): {
+  trunkGeo: THREE.BufferGeometry;
+  foliageGeo: THREE.BufferGeometry;
+  sprigsGeo: THREE.BufferGeometry;
+  height: number;
+} {
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const p0 = new THREE.Vector3(0, 0, 0);
+  const p1 = new THREE.Vector3(-0.08, 1.1, 0.05);
+  const p2 = new THREE.Vector3(0.06, 2.05, -0.04);
+  trunkParts.push(preparePartGeometry(buildBranchSegment(p0, p1, 0.24, 0.17, 10), 0, [0, 0, 0], 0));
+  trunkParts.push(preparePartGeometry(buildBranchSegment(p1, p2, 0.17, 0.12, 9), 0, [0, 0, 0], 0.2));
+
+  // Wide sweeping cherry-tree limbs
+  const limbs: Array<[number, number, number]> = [
+    [1.38, 3.05, 0.55],
+    [-1.42, 3.12, 0.42],
+    [0.52, 3.35, -1.25],
+    [-0.68, 2.95, -1.08],
+    [0.18, 3.85, 0.98],
+    [-0.12, 4.05, -0.15],
+  ];
+  for (const [bx, by, bz] of limbs) {
+    const end = new THREE.Vector3(bx, by, bz);
+    trunkParts.push(
+      preparePartGeometry(buildBranchSegment(p2, end, 0.09, 0.032, 7), 0, [0, 0, 0], 0.55),
+    );
+  }
+
+  const foliageParts: THREE.BufferGeometry[] = [];
+  const blossomClusters: Array<{
+    pos: [number, number, number];
+    rad: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    cluster: number;
+  }> = [
+    { pos: [0.0, 4.22, 0.0], rad: 1.02, sx: 1.28, sy: 0.62, sz: 1.22, cluster: 0.15 },
+    { pos: [1.4, 3.25, 0.55], rad: 0.88, sx: 1.24, sy: 0.58, sz: 1.18, cluster: 0.28 },
+    { pos: [-1.42, 3.32, 0.42], rad: 0.9, sx: 1.25, sy: 0.56, sz: 1.15, cluster: 0.38 },
+    { pos: [0.55, 3.55, -1.28], rad: 0.82, sx: 1.2, sy: 0.56, sz: 1.15, cluster: 0.48 },
+    { pos: [-0.72, 3.12, -1.08], rad: 0.78, sx: 1.18, sy: 0.55, sz: 1.12, cluster: 0.62 },
+    { pos: [0.22, 3.92, 1.05], rad: 0.82, sx: 1.18, sy: 0.58, sz: 1.18, cluster: 0.72 },
+    { pos: [1.92, 2.95, -0.12], rad: 0.66, sx: 1.15, sy: 0.54, sz: 1.1, cluster: 0.84 },
+    { pos: [-1.88, 2.92, -0.25], rad: 0.65, sx: 1.15, sy: 0.54, sz: 1.1, cluster: 0.92 },
+    { pos: [-0.85, 3.95, 0.75], rad: 0.64, sx: 1.12, sy: 0.56, sz: 1.12, cluster: 1.02 },
+    { pos: [0.88, 4.02, -0.58], rad: 0.62, sx: 1.12, sy: 0.56, sz: 1.12, cluster: 1.14 },
+    { pos: [0.05, 3.18, 1.48], rad: 0.62, sx: 1.18, sy: 0.52, sz: 1.05, cluster: 1.26 },
+  ];
+
+  const sprigParts: THREE.BufferGeometry[] = [];
+  blossomClusters.forEach((spec, idx) => {
+    const lobe = sculptCanopyLobe(spec.rad * 0.82, 2, spec.sx, spec.sy, spec.sz, idx * 2.11 + 5);
+    lobe.translate(spec.pos[0], spec.pos[1], spec.pos[2]);
+    foliageParts.push(preparePartGeometry(lobe, spec.cluster, spec.pos, 1.0));
+    sprigParts.push(
+      buildSprigClusterCards(spec.pos, spec.rad * 0.72, spec.cluster, idx + 11),
+    );
+  });
+
+  const trunkGeo = mergeGeometries(trunkParts, false);
+  const foliageGeo = mergeGeometries(foliageParts, false);
+  const sprigsGeo = mergeGeometries(sprigParts, false);
+  trunkParts.forEach((p) => p.dispose());
+  foliageParts.forEach((p) => p.dispose());
+  sprigParts.forEach((p) => p.dispose());
+
+  return { trunkGeo, foliageGeo, sprigsGeo, height: 4.9 };
+}
+
+function attachWindAndDensityShader(
+  material: THREE.Material,
+  uniforms: WindUniformSet,
+  options: { isFoliage: boolean; isDepth?: boolean },
+): void {
+  const key = `${options.isFoliage ? 'foliage' : 'trunk'}-${options.isDepth ? 'depth' : 'std'}`;
+  material.customProgramCacheKey = () => `exterior-wind-${key}`;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = uniforms.uWindTime;
+    shader.uniforms.uWindStrength = uniforms.uWindStrength;
+    shader.uniforms.uWindDir = uniforms.uWindDir;
+    shader.uniforms.uLeafDensity = uniforms.uLeafDensity;
+    shader.uniforms.uTreeModelHeight = uniforms.uTreeModelHeight;
+
+    const header = `
+      uniform float uWindTime;
+      uniform float uWindStrength;
+      uniform vec2 uWindDir;
+      uniform float uLeafDensity;
+      uniform float uTreeModelHeight;
+      attribute float aLeafCluster;
+      attribute vec3 aLeafPivot;
+      attribute float aBranchWeight;
+    `;
+
+    shader.vertexShader = header + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      options.isFoliage
+        ? `
+        #include <begin_vertex>
+        vec3 instOrigin = vec3(0.0);
+        #ifdef USE_INSTANCING
+          instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #endif
+
+        // Leaf density scales outer canopy sub-clusters smoothly around their branch pivot
+        float clusterKeep = 1.0 - smoothstep(uLeafDensity - 0.18, uLeafDensity + 0.04, aLeafCluster);
+        float densityPuff = 1.0 + max(0.0, uLeafDensity - 1.0) * 0.28;
+        float clusterScale = clusterKeep * densityPuff;
+        transformed = aLeafPivot + (transformed - aLeafPivot) * clusterScale;
+
+        // Height-anchored natural sway + twig/leaf flutter (root y=0 remains static)
+        float hNorm = clamp(transformed.y / max(0.5, uTreeModelHeight), 0.0, 1.0);
+        float gustPhase = dot(instOrigin.xz, uWindDir) * 0.22 - uWindTime * 1.45;
+        float gust = 0.65 + 0.35 * sin(gustPhase) + 0.2 * sin(gustPhase * 2.1 + 1.3);
+
+        // Subtle branch bend
+        float trunkSway = pow(hNorm, 1.85) * 0.11 * uWindStrength * gust;
+        transformed.x += uWindDir.x * trunkSway;
+        transformed.z += uWindDir.y * trunkSway;
+
+        // Leaf/twig flutter around branch tips
+        float flutterAmp = (0.045 + 0.085 * hNorm) * uWindStrength * (0.4 + 0.6 * aBranchWeight);
+        float leafPhase = uWindTime * 3.2 + instOrigin.x * 0.85 + instOrigin.z * 0.65 + aLeafPivot.x * 2.7 + aLeafPivot.y * 2.1;
+        transformed.x += sin(leafPhase) * flutterAmp * (0.55 + 0.45 * uWindDir.x);
+        transformed.y += cos(leafPhase * 1.35 + aLeafPivot.z) * flutterAmp * 0.55;
+        transformed.z += sin(leafPhase * 0.92 + 1.7) * flutterAmp * (0.55 + 0.45 * uWindDir.y);
+      `
+        : `
+        #include <begin_vertex>
+        vec3 instOrigin = vec3(0.0);
+        #ifdef USE_INSTANCING
+          instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #endif
+
+        float hNorm = clamp(transformed.y / max(0.5, uTreeModelHeight), 0.0, 1.0);
+        float gustPhase = dot(instOrigin.xz, uWindDir) * 0.22 - uWindTime * 1.45;
+        float gust = 0.65 + 0.35 * sin(gustPhase);
+        float sway = pow(hNorm, 2.2) * 0.055 * uWindStrength * gust;
+        transformed.x += uWindDir.x * sway;
+        transformed.z += uWindDir.y * sway;
+      `,
+    );
+  };
+}
+
+/**
+ * Ensures any imported GLB geometry also carries aLeafCluster/aLeafPivot/aBranchWeight
+ * so the shared wind & leaf-density vertex shader runs cleanly without missing-attribute warnings.
+ */
+function ensureWindAttributesOnImportedGeometry(
+  geom: THREE.BufferGeometry,
+  modelHeight: number,
+  isFoliage: boolean,
+): THREE.BufferGeometry {
+  const g = geom.clone();
+  const pos = g.attributes.position;
+  if (!pos) return g;
+  const count = pos.count;
+  const clusterArr = new Float32Array(count);
+  const pivotArr = new Float32Array(count * 3);
+  const branchArr = new Float32Array(count);
+
+  const safeH = Math.max(0.5, modelHeight);
+  for (let i = 0; i < count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const hRatio = THREE.MathUtils.clamp(y / safeH, 0, 1);
+    const radial = Math.hypot(x, z);
+    // Distribute leaf cluster threshold smoothly across canopy height & outer edge
+    const pseudoCluster = isFoliage
+      ? THREE.MathUtils.clamp(0.25 + 0.55 * hRatio + 0.35 * Math.min(1, radial / 1.8), 0.1, 1.3)
+      : 0.0;
+    clusterArr[i] = pseudoCluster;
+    pivotArr[i * 3] = x * 0.78;
+    pivotArr[i * 3 + 1] = y * 0.92;
+    pivotArr[i * 3 + 2] = z * 0.78;
+    branchArr[i] = isFoliage ? THREE.MathUtils.clamp(0.35 + hRatio * 0.65, 0.2, 1.0) : hRatio * 0.35;
+  }
+  g.setAttribute('aLeafCluster', new THREE.BufferAttribute(clusterArr, 1));
+  g.setAttribute('aLeafPivot', new THREE.BufferAttribute(pivotArr, 3));
+  g.setAttribute('aBranchWeight', new THREE.BufferAttribute(branchArr, 1));
+  return g;
+}
+
+export class ExteriorSystem {
+  public readonly root: THREE.Group;
+
+  private readonly maxAnisotropy: number;
+  private readonly disposables: Array<{ dispose: () => void }> = [];
+
+  // Sky & clouds dome
+  private readonly skyDome: THREE.Mesh;
+  private readonly skyUniforms: {
+    uTopColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uBottomColor: { value: THREE.Color };
+    uSkyOverrideColor: { value: THREE.Color };
+    uSkyOverrideMix: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uSunIntensity: { value: number };
+    uSunDiscSize: { value: number };
+    uCloudsEnabled: { value: number };
+    uCloudAmount: { value: number };
+    uCloudBaseColor: { value: THREE.Color };
+    uCloudLitColor: { value: THREE.Color };
+    uStarAmount: { value: number };
+    uWindOffset: { value: THREE.Vector2 };
+    uTime: { value: number };
+  };
+
+  // Campus ground, opposite wing & mountain ridges
+  private readonly groundMat: THREE.MeshStandardMaterial;
+  private readonly exteriorBuildingWindowMat: THREE.MeshStandardMaterial;
+  private readonly ridgeMatNear: THREE.MeshStandardMaterial;
+  private readonly ridgeMatFar: THREE.MeshStandardMaterial;
+
+  // Trees & Foreground Scenery
+  private readonly foregroundGroup: THREE.Group;
+  private readonly treesGroup: THREE.Group;
+  private readonly proceduralSpecies: Record<'zelkova' | 'cedar' | 'sakura', ProceduralSpeciesTemplate>;
+  private readonly customTrees = new Map<string, CustomTreeTemplate>();
+  private activeTreeMeshes: THREE.InstancedMesh[] = [];
+  private currentInstancedConfigKey = '';
+
+  // Animation state
+  private windClockSec = 0;
+  private skyClockSec = 0;
+  private cloudOffset = new THREE.Vector2(0, 0);
+
+  constructor(maxAnisotropy: number, _isSoftwareGl: boolean) {
+    this.maxAnisotropy = maxAnisotropy;
+    this.root = new THREE.Group();
+    this.root.name = 'ExteriorSystemRoot';
+    this.foregroundGroup = new THREE.Group();
+    this.foregroundGroup.name = 'ExteriorForegroundGroup';
+    this.root.add(this.foregroundGroup);
+
+    // =======================================================================
+    // 1. ATMOSPHERIC SKY DOME + FBM CLOUDS + STARS + SUN/MOON
+    // =======================================================================
+    this.skyUniforms = {
+      uTopColor: { value: new THREE.Color('#2d3561') },
+      uHorizonColor: { value: new THREE.Color('#e87846') },
+      uBottomColor: { value: new THREE.Color('#633748') },
+      uSkyOverrideColor: { value: new THREE.Color('#ffffff') },
+      uSkyOverrideMix: { value: 0.0 },
+      uSunDir: { value: new THREE.Vector3(-0.85, 0.25, 0.1).normalize() },
+      uSunColor: { value: new THREE.Color('#ff8a47') },
+      uSunIntensity: { value: 1.0 },
+      uSunDiscSize: { value: 1.0 },
+      uCloudsEnabled: { value: 1.0 },
+      uCloudAmount: { value: 0.48 },
+      uCloudBaseColor: { value: new THREE.Color('#694a63') },
+      uCloudLitColor: { value: new THREE.Color('#ffad69') },
+      uStarAmount: { value: 0.14 },
+      uWindOffset: { value: new THREE.Vector2(0, 0) },
+      uTime: { value: 0.0 },
+    };
+
+    const skyMat = this.track(
+      new THREE.ShaderMaterial({
+        uniforms: this.skyUniforms,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        vertexShader: /* glsl */ `
+          varying vec3 vWorldDir;
+          void main() {
+            vec4 worldPos = modelMatrix * vec4(position, 1.0);
+            vWorldDir = normalize(worldPos.xyz);
+            gl_Position = projectionMatrix * viewMatrix * worldPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vWorldDir;
+          uniform vec3 uTopColor;
+          uniform vec3 uHorizonColor;
+          uniform vec3 uBottomColor;
+          uniform vec3 uSkyOverrideColor;
+          uniform float uSkyOverrideMix;
+          uniform vec3 uSunDir;
+          uniform vec3 uSunColor;
+          uniform float uSunIntensity;
+          uniform float uSunDiscSize;
+          uniform float uCloudsEnabled;
+          uniform float uCloudAmount;
+          uniform vec3 uCloudBaseColor;
+          uniform vec3 uCloudLitColor;
+          uniform float uStarAmount;
+          uniform vec2 uWindOffset;
+          uniform float uTime;
+
+          float hash21(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+
+          float noise2D(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            float a = hash21(i);
+            float b = hash21(i + vec2(1.0, 0.0));
+            float c = hash21(i + vec2(0.0, 1.0));
+            float d = hash21(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+          }
+
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.52;
+            mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+            for (int i = 0; i < 4; i++) {
+              v += a * noise2D(p);
+              p = rot * p * 2.04 + vec2(13.1, 7.4);
+              a *= 0.5;
+            }
+            return v;
+          }
+
+          void main() {
+            vec3 dir = normalize(vWorldDir);
+            vec3 sunDir = normalize(uSunDir);
+            float h = dir.y;
+
+            // Optional user custom sky tint smoothly respects natural zenith-to-horizon lighting
+            vec3 topCol = mix(uTopColor, uSkyOverrideColor * 0.72, uSkyOverrideMix);
+            vec3 horCol = mix(uHorizonColor, mix(uSkyOverrideColor, uHorizonColor, 0.35), uSkyOverrideMix);
+            vec3 botCol = mix(uBottomColor, uSkyOverrideColor * 0.35, uSkyOverrideMix * 0.7);
+
+            vec3 col = mix(horCol, topCol, smoothstep(0.0, 0.52, max(h, 0.0)));
+            col = mix(col, botCol, smoothstep(0.0, 0.32, max(-h, 0.0)));
+
+            // Atmospheric horizon scattering band toward sun azimuth
+            float sunDot = max(dot(dir, sunDir), 0.0);
+            float horizonBand = exp(-abs(h) * 6.5) * pow(sunDot, 2.2) * 0.35 * uSunIntensity;
+            float halo = pow(sunDot, 11.0) * 0.42 * uSunIntensity;
+            float discThresh = mix(0.9968, 0.9942, clamp(uSunDiscSize - 0.6, 0.0, 1.0));
+            float disc = smoothstep(discThresh, discThresh + 0.0024, sunDot) * 1.45 * uSunIntensity;
+            col += uSunColor * (horizonBand + halo + disc);
+
+            // Subtle twinkling night stars
+            if (uStarAmount > 0.01 && h > 0.02) {
+              vec2 starUv = floor(dir.xz / (h + 0.25) * 145.0);
+              float rnd = hash21(starUv);
+              if (rnd > 0.992) {
+                float twinkle = 0.65 + 0.35 * sin(uTime * 2.6 + rnd * 120.0);
+                float starFade = smoothstep(0.03, 0.22, h) * uStarAmount * twinkle;
+                col += vec3(0.85, 0.91, 1.0) * starFade * 0.95;
+              }
+            }
+
+            // Procedural multi-octave drifting clouds visible right above the horizon & ridges
+            if (uCloudsEnabled > 0.5 && uCloudAmount > 0.01 && h > 0.004) {
+              vec2 cloudPlane = dir.xz / (h + 0.16);
+              vec2 cloudUv = cloudPlane * 1.42 + uWindOffset * 0.18 + vec2(uTime * 0.008, uTime * 0.004);
+              float n1 = fbm(cloudUv);
+              float n2 = fbm(cloudUv * 2.2 - vec2(uTime * 0.012, 0.0));
+              float raw = n1 * 0.72 + n2 * 0.28;
+
+              float coverThreshold = mix(0.73, 0.30, uCloudAmount);
+              float density = smoothstep(coverThreshold, coverThreshold + 0.24, raw);
+              float horizonFade = smoothstep(0.005, 0.10, h);
+              density *= horizonFade * (0.62 + 0.38 * uCloudAmount);
+
+              // Sunlit cloud rim & shadow underside
+              float sunRim = smoothstep(0.18, 0.92, pow(sunDot, 2.8) * 0.75 + (1.0 - n2) * 0.45);
+              vec3 cloudCol = mix(uCloudBaseColor, uCloudLitColor, sunRim);
+              // Gentle horizon blend while preserving cloud silhouette
+              cloudCol = mix(horCol, cloudCol, smoothstep(0.01, 0.15, h));
+
+              col = mix(col, cloudCol, clamp(density, 0.0, 0.94));
+            }
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+
+    this.skyDome = new THREE.Mesh(
+      this.track(new THREE.SphereGeometry(95, 48, 32)),
+      skyMat,
+    );
+    this.skyDome.userData.excludeFromAO = true;
+    this.root.add(this.skyDome);
+
+    // =======================================================================
+    // 2. CAMPUS COURTYARD GROUND, WALKWAY, FENCE & OPPOSITE SCHOOL WING
+    // =======================================================================
+    const groundTex = this.track(createCourtyardGroundTexture(this.maxAnisotropy));
+    this.groundMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#504b3d'),
+        map: groundTex,
+        roughness: 0.94,
+        metalness: 0.0,
+      }),
+    );
+
+    const groundMesh = new THREE.Mesh(
+      this.track(new THREE.PlaneGeometry(140, 140)),
+      this.groundMat,
+    );
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.set(-42, -3.8, 0);
+    groundMesh.receiveShadow = true;
+    this.foregroundGroup.add(groundMesh);
+
+    // Concrete schoolyard sidewalk & low perimeter curb outside classroom wall
+    const curbMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x868a8e, roughness: 0.88 }),
+    );
+    const walkway = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(2.6, 0.14, 24)),
+      curbMat,
+    );
+    walkway.position.set(-5.7, -3.73, 0);
+    walkway.receiveShadow = true;
+    this.foregroundGroup.add(walkway);
+
+    // Perimeter low brick fence & posts along far schoolyard edge
+    const fenceWallMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x7c7870, roughness: 0.9 }),
+    );
+    const fenceRailMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x454c54, roughness: 0.55, metalness: 0.55 }),
+    );
+    const perimeterCurb = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(0.28, 0.85, 58)),
+      fenceWallMat,
+    );
+    perimeterCurb.position.set(-28.5, -3.38, 2);
+    this.foregroundGroup.add(perimeterCurb);
+
+    const fenceTopRail = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(0.08, 0.06, 58)),
+      fenceRailMat,
+    );
+    fenceTopRail.position.set(-28.5, -2.52, 2);
+    this.foregroundGroup.add(fenceTopRail);
+
+    // Adjacent school campus wing angled to left-front so central vista opens to trees & ridges
+    const wingWallMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0xbab4a8, roughness: 0.86 }),
+    );
+    const roofMat = this.track(
+      new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.72 }),
+    );
+    this.exteriorBuildingWindowMat = this.track(
+      new THREE.MeshStandardMaterial({
+        color: 0x263244,
+        emissive: new THREE.Color(0xffcc7a),
+        emissiveIntensity: 0.25,
+        roughness: 0.22,
+        metalness: 0.4,
+      }),
+    );
+
+    const oppWing = new THREE.Group();
+    oppWing.position.set(-38, -3.8, -21.5);
+    oppWing.rotation.y = 0.08;
+
+    const wingBody = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(6.2, 7.2, 18)),
+      wingWallMat,
+    );
+    wingBody.position.y = 3.6;
+    oppWing.add(wingBody);
+
+    const wingRoof = new THREE.Mesh(
+      this.track(new THREE.BoxGeometry(6.7, 0.45, 18.6)),
+      roofMat,
+    );
+    wingRoof.position.y = 7.4;
+    oppWing.add(wingRoof);
+
+    const extWinGeo = this.track(new THREE.PlaneGeometry(1.4, 1.05));
+    for (let floor = 0; floor < 2; floor++) {
+      for (let wz = -6.8; wz <= 6.8; wz += 2.7) {
+        const ew = new THREE.Mesh(extWinGeo, this.exteriorBuildingWindowMat);
+        ew.rotation.y = Math.PI / 2;
+        ew.position.set(3.12, 2.2 + floor * 2.8, wz);
+        oppWing.add(ew);
+      }
+    }
+    this.foregroundGroup.add(oppWing);
+
+    // =======================================================================
+    // 3. LAYERED DISTANT MOUNTAIN RIDGES (AERIAL PERSPECTIVE)
+    // =======================================================================
+    this.ridgeMatNear = this.track(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#4b384c'),
+        roughness: 0.96,
+        metalness: 0.0,
+      }),
+    );
+    this.ridgeMatFar = this.track(
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#5a465c'),
+        roughness: 0.98,
+        metalness: 0.0,
+      }),
+    );
+
+    const buildRidgeLayer = (
+      xPos: number,
+      widthZ: number,
+      maxHeight: number,
+      seed: number,
+      mat: THREE.MeshStandardMaterial,
+    ) => {
+      const segsX = 28;
+      const geo = this.track(new THREE.PlaneGeometry(widthZ, maxHeight, segsX, 2));
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        if (y > 0) {
+          const ridgeProfile =
+            0.55 +
+            0.25 * Math.sin(x * 0.09 + seed) +
+            0.16 * Math.cos(x * 0.21 - seed * 0.7) +
+            0.09 * Math.sin(x * 0.44 + seed * 1.9);
+          pos.setY(i, y * ridgeProfile);
+        }
+        // Subtle Z depth undulation
+        pos.setZ(i, Math.sin(x * 0.13 + seed) * 2.4);
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.y = Math.PI / 2;
+      mesh.position.set(xPos, -3.8 + maxHeight * 0.34, 0);
+      mesh.userData.excludeFromAO = true;
+      this.foregroundGroup.add(mesh);
+    };
+
+    buildRidgeLayer(-56, 130, 10.5, 1.3, this.ridgeMatNear);
+    buildRidgeLayer(-72, 155, 16.0, 4.1, this.ridgeMatFar);
+
+    // =======================================================================
+    // 4. COMPOSITE PROCEDURAL TREE SPECIES + WIND SHADER + INSTANCED MESH
+    // =======================================================================
+    this.treesGroup = new THREE.Group();
+    this.treesGroup.name = 'ExteriorTreesGroup';
+    this.foregroundGroup.add(this.treesGroup);
+
+    const barkTex = this.track(createBarkTexture(this.maxAnisotropy));
+    const leafTex = this.track(createFoliageLeafTexture(this.maxAnisotropy));
+    const sprigTex = this.track(createLeafSprigCutoutTexture(this.maxAnisotropy));
+
+    const makeSpeciesTemplate = (
+      id: 'zelkova' | 'cedar' | 'sakura',
+    ): ProceduralSpeciesTemplate => {
+      const built =
+        id === 'zelkova'
+          ? buildZelkovaGeometry()
+          : id === 'cedar'
+            ? buildCedarGeometry()
+            : buildSakuraGeometry();
+
+      this.track(built.trunkGeo);
+      this.track(built.foliageGeo);
+      this.track(built.sprigsGeo);
+
+      const trunkWindUniforms: WindUniformSet = {
+        uWindTime: { value: 0 },
+        uWindStrength: { value: 0.85 },
+        uWindDir: { value: new THREE.Vector2(0.82, 0.57) },
+        uLeafDensity: { value: 1.0 },
+        uTreeModelHeight: { value: built.height },
+      };
+
+      const foliageWindUniforms: WindUniformSet = {
+        uWindTime: { value: 0 },
+        uWindStrength: { value: 0.85 },
+        uWindDir: { value: new THREE.Vector2(0.82, 0.57) },
+        uLeafDensity: { value: 1.0 },
+        uTreeModelHeight: { value: built.height },
+      };
+
+      const trunkMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: id === 'sakura' ? 0x4c3631 : 0x564436,
+          map: barkTex,
+          roughness: 0.93,
+          metalness: 0.0,
+        }),
+      );
+      attachWindAndDensityShader(trunkMat, trunkWindUniforms, { isFoliage: false });
+
+      const foliageMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff, // Tinted per-instance via setColorAt!
+          map: leafTex,
+          roughness: 0.86,
+          metalness: 0.0,
+        }),
+      );
+      attachWindAndDensityShader(foliageMat, foliageWindUniforms, { isFoliage: true });
+
+      const sprigsMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: sprigTex,
+          alphaTest: 0.38,
+          side: THREE.DoubleSide,
+          roughness: 0.82,
+          metalness: 0.0,
+        }),
+      );
+      attachWindAndDensityShader(sprigsMat, foliageWindUniforms, { isFoliage: true });
+
+      const foliageDepthMat = this.track(
+        new THREE.MeshDepthMaterial({
+          depthPacking: THREE.RGBADepthPacking,
+        }),
+      );
+      attachWindAndDensityShader(foliageDepthMat, foliageWindUniforms, {
+        isFoliage: true,
+        isDepth: true,
+      });
+
+      const sprigsDepthMat = this.track(
+        new THREE.MeshDepthMaterial({
+          depthPacking: THREE.RGBADepthPacking,
+          alphaMap: sprigTex,
+          alphaTest: 0.38,
+        }),
+      );
+      attachWindAndDensityShader(sprigsDepthMat, foliageWindUniforms, {
+        isFoliage: true,
+        isDepth: true,
+      });
+
+      return {
+        id,
+        trunkGeo: built.trunkGeo,
+        foliageGeo: built.foliageGeo,
+        sprigsGeo: built.sprigsGeo,
+        trunkMat,
+        foliageMat,
+        sprigsMat,
+        foliageDepthMat,
+        sprigsDepthMat,
+        trunkWindUniforms,
+        foliageWindUniforms,
+        modelHeight: built.height,
+      };
+    };
+
+    this.proceduralSpecies = {
+      zelkova: makeSpeciesTemplate('zelkova'),
+      cedar: makeSpeciesTemplate('cedar'),
+      sakura: makeSpeciesTemplate('sakura'),
+    };
+  }
+
+  private track<T extends { dispose: () => void }>(item: T): T {
+    this.disposables.push(item);
+    return item;
+  }
+
+  /**
+   * Imports an external .glb / .gltf tree model, normalizes it to bottom-center (0,0,0),
+   * preserves embedded PBR textures/materials, and equips sub-meshes with wind shaders.
+   */
+  public async importTreeFiles(
+    fileList: FileList | File[],
+  ): Promise<CustomTreeAssetMeta> {
+    const files = Array.from(fileList);
+    if (files.length === 0) {
+      throw new Error('樹木モデルファイルが選択されていません。');
+    }
+
+    const primaryFile =
+      files.find((f) => detectModelFormat(f.name) === 'glb') ??
+      files.find((f) => detectModelFormat(f.name) === 'gltf');
+    if (!primaryFile) {
+      throw new Error('対応形式は .glb または .gltf ファイルです。');
+    }
+
+    const format = detectModelFormat(primaryFile.name)!;
+    const blobUrls = new Map<string, string>();
+    const createdUrls: string[] = [];
+
+    for (const f of files) {
+      const url = URL.createObjectURL(f);
+      createdUrls.push(url);
+      blobUrls.set(f.name.toLowerCase(), url);
+      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
+      if (rel) {
+        blobUrls.set(rel.toLowerCase(), url);
+      }
+    }
+
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier((requestedUrl: string) => {
+      if (requestedUrl.startsWith('data:') || requestedUrl.startsWith('blob:')) {
+        return requestedUrl;
+      }
+      const cleanName = decodeURIComponent(requestedUrl.split('?')[0])
+        .replace(/^\.\//, '')
+        .toLowerCase();
+      const baseName = cleanName.split('/').pop() ?? cleanName;
+      return blobUrls.get(cleanName) ?? blobUrls.get(baseName) ?? requestedUrl;
+    });
+
+    const loader = new GLTFLoader(manager);
+    try {
+      const gltf = await new Promise<GLTF>((resolve, reject) => {
+        if (format === 'glb') {
+          primaryFile
+            .arrayBuffer()
+            .then((buf) => loader.parse(buf, '', resolve, reject))
+            .catch(reject);
+        } else {
+          loader.load(blobUrls.get(primaryFile.name.toLowerCase())!, resolve, undefined, reject);
+        }
+      });
+
+      const rootObj = gltf.scene;
+      rootObj.updateMatrixWorld(true);
+
+      const totalBox = new THREE.Box3().setFromObject(rootObj);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      if (!totalBox.isEmpty()) {
+        totalBox.getSize(size);
+        totalBox.getCenter(center);
+      } else {
+        size.set(3, 5, 3);
+        center.set(0, 2.5, 0);
+      }
+
+      const targetHeight = 5.4;
+      const normScale = targetHeight / Math.max(0.2, size.y);
+      const rootInverse = new THREE.Matrix4().makeTranslation(
+        -center.x * normScale,
+        -totalBox.min.y * normScale,
+        -center.z * normScale,
+      );
+      const scaleMat = new THREE.Matrix4().makeScale(normScale, normScale, normScale);
+      const normTransform = new THREE.Matrix4().multiplyMatrices(rootInverse, scaleMat);
+
+      const parts: CustomTreeMeshPart[] = [];
+      let totalTriangles = 0;
+
+      rootObj.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+
+        const worldMat = new THREE.Matrix4().multiplyMatrices(normTransform, mesh.matrixWorld);
+        const bakedGeom = mesh.geometry.clone();
+        bakedGeom.applyMatrix4(worldMat);
+
+        const partBox = new THREE.Box3().setFromBufferAttribute(
+          bakedGeom.attributes.position as THREE.BufferAttribute,
+        );
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const primaryMat = mats[0];
+        const meshLabel = `${mesh.name} ${primaryMat?.name ?? ''}`;
+        const nameLooksFoliage =
+          /leaf|leaves|foliage|canopy|crown|blossom|petal|needle|twig|bush|frond|shrub|green/i.test(
+            meshLabel,
+          );
+        const nameLooksTrunk = /trunk|bark|wood|stem|log|root/i.test(meshLabel);
+        const isHighEnough = partBox.min.y > targetHeight * 0.28;
+        const isFoliage =
+          nameLooksFoliage || (!nameLooksTrunk && (isHighEnough || Boolean((primaryMat as THREE.MeshStandardMaterial)?.alphaTest)));
+
+        const finalGeom = ensureWindAttributesOnImportedGeometry(
+          bakedGeom,
+          targetHeight,
+          isFoliage,
+        );
+        bakedGeom.dispose();
+
+        if (finalGeom.index) {
+          totalTriangles += Math.round(finalGeom.index.count / 3);
+        } else if (finalGeom.attributes.position) {
+          totalTriangles += Math.round(finalGeom.attributes.position.count / 3);
+        }
+
+        const srcStd = primaryMat as THREE.MeshStandardMaterial | undefined;
+        const clonedMat = new THREE.MeshStandardMaterial({
+          color: srcStd?.color ? srcStd.color.clone() : new THREE.Color(isFoliage ? 0x4b703d : 0x5a4636),
+          map: srcStd?.map ?? null,
+          normalMap: srcStd?.normalMap ?? null,
+          roughnessMap: srcStd?.roughnessMap ?? null,
+          metalnessMap: srcStd?.metalnessMap ?? null,
+          emissiveMap: srcStd?.emissiveMap ?? null,
+          roughness: srcStd?.roughness ?? (isFoliage ? 0.85 : 0.92),
+          metalness: srcStd?.metalness ?? 0.0,
+          alphaMap: srcStd?.alphaMap ?? null,
+          alphaTest: srcStd?.alphaTest ?? 0,
+          transparent: srcStd?.transparent ?? false,
+          side: isFoliage ? THREE.DoubleSide : (srcStd?.side ?? THREE.FrontSide),
+        });
+        if (clonedMat.map) {
+          clonedMat.map.colorSpace = THREE.SRGBColorSpace;
+          clonedMat.map.anisotropy = Math.min(8, Math.max(1, this.maxAnisotropy));
+        }
+
+        const windUniforms: WindUniformSet = {
+          uWindTime: { value: this.windClockSec },
+          uWindStrength: { value: 0.85 },
+          uWindDir: { value: new THREE.Vector2(0.82, 0.57) },
+          uLeafDensity: { value: 1.0 },
+          uTreeModelHeight: { value: targetHeight },
+        };
+        attachWindAndDensityShader(clonedMat, windUniforms, { isFoliage });
+
+        const depthMat = new THREE.MeshDepthMaterial({
+          depthPacking: THREE.RGBADepthPacking,
+        });
+        attachWindAndDensityShader(depthMat, windUniforms, {
+          isFoliage,
+          isDepth: true,
+        });
+
+        parts.push({
+          geometry: finalGeom,
+          material: clonedMat,
+          depthMaterial: depthMat,
+          baseColor: clonedMat.color.clone(),
+          isFoliage,
+          windUniforms,
+          modelHeight: targetHeight,
+        });
+      });
+
+      if (parts.length === 0) {
+        throw new Error('モデル内に描画可能なメッシュが見つかりませんでした。');
+      }
+
+      const id = `tree-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const meta: CustomTreeAssetMeta = {
+        id,
+        name: sanitizeAssetName(primaryFile.name),
+        format,
+        triangles: totalTriangles,
+        meshCount: parts.length,
+      };
+      this.customTrees.set(id, { meta, parts });
+      this.currentInstancedConfigKey = '';
+      return meta;
+    } finally {
+      for (const u of createdUrls) {
+        URL.revokeObjectURL(u);
+      }
+    }
+  }
+
+  public removeCustomTree(treeId: string): void {
+    const entry = this.customTrees.get(treeId);
+    if (!entry) return;
+    for (const part of entry.parts) {
+      part.geometry.dispose();
+      part.material.dispose();
+      part.depthMaterial.dispose();
+    }
+    this.customTrees.delete(treeId);
+    this.currentInstancedConfigKey = '';
+  }
+
+  private clearActiveTreeMeshes(): void {
+    for (const inst of this.activeTreeMeshes) {
+      this.treesGroup.remove(inst);
+      inst.dispose();
+    }
+    this.activeTreeMeshes = [];
+  }
+
+  private rebuildInstancedTrees(settings: ExteriorSettings): void {
+    const { trees } = settings;
+    const configKey = JSON.stringify({
+      id: trees.selectedTreeId,
+      count: trees.count,
+      heightScale: trees.heightScale,
+      sizeScale: trees.sizeScale,
+      spacing: trees.spacing,
+      distanceFromWindow: trees.distanceFromWindow,
+      leafColor: trees.leafColor,
+      customLoaded: this.customTrees.has(trees.selectedTreeId),
+    });
+    if (configKey === this.currentInstancedConfigKey) return;
+    this.currentInstancedConfigKey = configKey;
+
+    this.clearActiveTreeMeshes();
+    const placements = generateTreePlacements(trees);
+    if (placements.length === 0) return;
+
+    const customTemplate = this.customTrees.get(trees.selectedTreeId);
+    if (customTemplate) {
+      this.spawnCustomInstancedBatch(customTemplate, placements, trees.leafColor);
+      return;
+    }
+
+    // Procedural fallback / built-in species (single species or mixed grove)
+    if (trees.selectedTreeId === 'builtin:mixed') {
+      const grouped: Record<'zelkova' | 'cedar' | 'sakura', TreeInstancePlacement[]> = {
+        zelkova: [],
+        cedar: [],
+        sakura: [],
+      };
+      for (const p of placements) {
+        grouped[p.speciesVariant].push(p);
+      }
+      this.spawnProceduralBatch('zelkova', grouped.zelkova, trees.leafColor, false);
+      this.spawnProceduralBatch('cedar', grouped.cedar, trees.leafColor, true);
+      this.spawnProceduralBatch('sakura', grouped.sakura, trees.leafColor, false);
+    } else {
+      const speciesKey: 'zelkova' | 'cedar' | 'sakura' =
+        trees.selectedTreeId === 'builtin:cedar'
+          ? 'cedar'
+          : trees.selectedTreeId === 'builtin:sakura'
+            ? 'sakura'
+            : 'zelkova';
+      this.spawnProceduralBatch(speciesKey, placements, trees.leafColor, false);
+    }
+  }
+
+  private spawnProceduralBatch(
+    speciesKey: 'zelkova' | 'cedar' | 'sakura',
+    placements: TreeInstancePlacement[],
+    leafColorHex: string,
+    shiftDarkerCedar: boolean,
+  ): void {
+    if (placements.length === 0) return;
+    const tpl = this.proceduralSpecies[speciesKey];
+
+    const trunkInst = new THREE.InstancedMesh(tpl.trunkGeo, tpl.trunkMat, placements.length);
+    trunkInst.castShadow = true;
+    trunkInst.receiveShadow = true;
+    trunkInst.frustumCulled = false;
+
+    const foliageInst = new THREE.InstancedMesh(
+      tpl.foliageGeo,
+      tpl.foliageMat,
+      placements.length,
+    );
+    foliageInst.customDepthMaterial = tpl.foliageDepthMat;
+    foliageInst.castShadow = true;
+    foliageInst.receiveShadow = true;
+    foliageInst.frustumCulled = false;
+
+    const sprigsInst = new THREE.InstancedMesh(
+      tpl.sprigsGeo,
+      tpl.sprigsMat,
+      placements.length,
+    );
+    sprigsInst.customDepthMaterial = tpl.sprigsDepthMat;
+    sprigsInst.castShadow = true;
+    sprigsInst.receiveShadow = true;
+    sprigsInst.frustumCulled = false;
+    sprigsInst.userData.excludeFromAO = true;
+
+    _tmpColorA.set(leafColorHex);
+    if (shiftDarkerCedar) {
+      // Darken needle evergreen tones naturally inside mixed groves
+      _tmpColorA.multiplyScalar(0.68);
+    } else if (speciesKey === 'sakura') {
+      // Blend slightly toward blossom tint in mixed grove if leafColor is default green
+      const isDefaultGreen = leafColorHex.toLowerCase() === '#486d3b';
+      if (isDefaultGreen) {
+        _tmpColorA.set('#7fa353');
+      }
+    }
+
+    placements.forEach((p, idx) => {
+      _dummyObj.position.set(p.x, p.y, p.z);
+      _dummyObj.rotation.set(p.tiltX, p.yawRad, p.tiltZ);
+      _dummyObj.scale.set(p.scaleXZ, p.scaleY, p.scaleXZ);
+      _dummyObj.updateMatrix();
+      _tmpMatrix.copy(_dummyObj.matrix);
+
+      trunkInst.setMatrixAt(idx, _tmpMatrix);
+      foliageInst.setMatrixAt(idx, _tmpMatrix);
+      sprigsInst.setMatrixAt(idx, _tmpMatrix);
+
+      _tmpColorB.copy(_tmpColorA);
+      // Warm/cool per-tree organic tint shift
+      _tmpColorC.setRGB(
+        p.colorShade * (0.96 + (idx % 3) * 0.03),
+        p.colorShade,
+        p.colorShade * (0.94 + ((idx + 1) % 3) * 0.03),
+      );
+      _tmpColorB.multiply(_tmpColorC);
+      foliageInst.setColorAt(idx, _tmpColorB);
+      // Perimeter leaf sprigs catch slightly brighter rim light
+      _tmpColorB.multiplyScalar(1.06);
+      sprigsInst.setColorAt(idx, _tmpColorB);
+    });
+
+    trunkInst.instanceMatrix.needsUpdate = true;
+    foliageInst.instanceMatrix.needsUpdate = true;
+    sprigsInst.instanceMatrix.needsUpdate = true;
+    if (foliageInst.instanceColor) foliageInst.instanceColor.needsUpdate = true;
+    if (sprigsInst.instanceColor) sprigsInst.instanceColor.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    foliageInst.computeBoundingSphere();
+    sprigsInst.computeBoundingSphere();
+
+    this.treesGroup.add(trunkInst);
+    this.treesGroup.add(foliageInst);
+    this.treesGroup.add(sprigsInst);
+    this.activeTreeMeshes.push(trunkInst, foliageInst, sprigsInst);
+  }
+
+  private spawnCustomInstancedBatch(
+    template: CustomTreeTemplate,
+    placements: TreeInstancePlacement[],
+    leafColorHex: string,
+  ): void {
+    _tmpColorA.set(leafColorHex);
+
+    for (const part of template.parts) {
+      const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
+      inst.customDepthMaterial = part.depthMaterial;
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.frustumCulled = false;
+
+      if (part.isFoliage) {
+        // Tint foliage cleanly while preserving embedded texture color when leafColor is adjusted
+        part.material.color.set('#ffffff');
+      }
+
+      placements.forEach((p, idx) => {
+        _dummyObj.position.set(p.x, p.y, p.z);
+        _dummyObj.rotation.set(p.tiltX, p.yawRad, p.tiltZ);
+        _dummyObj.scale.set(p.scaleXZ, p.scaleY, p.scaleXZ);
+        _dummyObj.updateMatrix();
+        inst.setMatrixAt(idx, _dummyObj.matrix);
+
+        if (part.isFoliage) {
+          _tmpColorB.copy(_tmpColorA).multiplyScalar(p.colorShade);
+          inst.setColorAt(idx, _tmpColorB);
+        }
+      });
+
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      this.treesGroup.add(inst);
+      this.activeTreeMeshes.push(inst);
+    }
+  }
+
+  public setExternalSkyboxActive(
+    externalActive: boolean,
+    keepProceduralForeground: boolean,
+  ): void {
+    this.skyDome.visible = !externalActive;
+    this.foregroundGroup.visible = !externalActive || keepProceduralForeground;
+  }
+
+  public update(
+    dt: number,
+    settings: ExteriorSettings,
+    timeOfDay: TimeOfDay,
+    sunDirVec: THREE.Vector3,
+    sunColorHex: string,
+    sunDiscIntensity: number,
+  ): void {
+    const preset = TIME_OF_DAY_PRESETS[timeOfDay];
+    const mood = EXTERIOR_TIME_MOODS[timeOfDay];
+
+    // 1. Ensure InstancedMesh trees match current count/species/spacing/color
+    this.rebuildInstancedTrees(settings);
+
+    // 2. Advance wind & sky clocks
+    this.skyClockSec += dt;
+    const windRad = THREE.MathUtils.degToRad(settings.wind.directionDeg);
+    const windDirX = Math.cos(windRad);
+    const windDirZ = Math.sin(windRad);
+
+    if (settings.wind.enabled) {
+      this.windClockSec += dt * (0.45 + settings.wind.speed * 1.15);
+      this.cloudOffset.x += windDirX * dt * (0.04 + settings.wind.speed * 0.06);
+      this.cloudOffset.y += windDirZ * dt * (0.04 + settings.wind.speed * 0.06);
+    }
+
+    const effectiveWindStrength = settings.wind.enabled ? settings.wind.strength : 0.0;
+    const leafDensity = settings.trees.leafDensity;
+
+    const updateUniformSet = (u: WindUniformSet) => {
+      u.uWindTime.value = this.windClockSec;
+      u.uWindStrength.value = effectiveWindStrength;
+      u.uWindDir.value.set(windDirX, windDirZ);
+      u.uLeafDensity.value = leafDensity;
+    };
+
+    for (const species of Object.values(this.proceduralSpecies)) {
+      updateUniformSet(species.trunkWindUniforms);
+      updateUniformSet(species.foliageWindUniforms);
+    }
+    for (const custom of this.customTrees.values()) {
+      for (const part of custom.parts) {
+        updateUniformSet(part.windUniforms);
+      }
+    }
+
+    // 3. Sky Dome, Clouds, Sun/Moon & Time-of-day Backdrop Mood
+    this.skyUniforms.uTopColor.value.set(preset.skyTopColor);
+    this.skyUniforms.uHorizonColor.value.set(preset.skyHorizonColor);
+    this.skyUniforms.uBottomColor.value.set(preset.skyBottomColor);
+    if (settings.sky.skyColorOverride) {
+      this.skyUniforms.uSkyOverrideColor.value.set(settings.sky.skyColorOverride);
+      this.skyUniforms.uSkyOverrideMix.value = 0.72;
+    } else {
+      this.skyUniforms.uSkyOverrideMix.value = 0.0;
+    }
+
+    this.skyUniforms.uSunDir.value.copy(sunDirVec);
+    this.skyUniforms.uSunColor.value.set(sunColorHex);
+    this.skyUniforms.uSunIntensity.value = sunDiscIntensity;
+    this.skyUniforms.uSunDiscSize.value = mood.sunDiscSize;
+
+    this.skyUniforms.uCloudsEnabled.value = settings.sky.cloudsEnabled ? 1.0 : 0.0;
+    this.skyUniforms.uCloudAmount.value = settings.sky.cloudAmount;
+    this.skyUniforms.uCloudBaseColor.value.set(mood.cloudBaseColor);
+    this.skyUniforms.uCloudLitColor.value.set(mood.cloudLitColor);
+    this.skyUniforms.uStarAmount.value = mood.starAmount;
+    this.skyUniforms.uWindOffset.value.copy(this.cloudOffset);
+    this.skyUniforms.uTime.value = this.skyClockSec;
+
+    // 4. Courtyard ground, opposite wing lights & mountain ridges
+    this.groundMat.color.set(mood.groundTint);
+    this.ridgeMatNear.color.set(mood.ridgeColor);
+    _tmpColorA.set(mood.ridgeColor).lerp(_tmpColorB.set(mood.hazeColor), 0.32);
+    this.ridgeMatFar.color.copy(_tmpColorA);
+
+    const oppGlow =
+      timeOfDay === 'night'
+        ? 0.65
+        : timeOfDay === 'midnight'
+          ? 0.35
+          : timeOfDay === 'evening'
+            ? 0.28
+            : 0.0;
+    this.exteriorBuildingWindowMat.emissiveIntensity = oppGlow;
+  }
+
+  public dispose(): void {
+    this.clearActiveTreeMeshes();
+    for (const id of Array.from(this.customTrees.keys())) {
+      this.removeCustomTree(id);
+    }
+    for (const d of this.disposables) {
+      d.dispose();
+    }
+  }
+}

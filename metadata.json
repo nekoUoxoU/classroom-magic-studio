@@ -1,0 +1,6 @@
+{
+  "name": "CLASSROOM STUDIO",
+  "description": "高校の教室を舞台にしたThree.jsベースのリアルタイム3D映像制作スタジオ。儀式用の机、魔法陣、蝋燭、カメラワーク、時間帯ライティングを自在に演出できます。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

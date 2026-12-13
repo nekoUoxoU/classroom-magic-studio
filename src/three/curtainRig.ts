@@ -1,0 +1,369 @@
+import * as THREE from 'three';
+import {
+  DEFAULT_CURTAIN_SPEC,
+  buildVolumetricCurtainGeometryData,
+  type CurtainGeometryBuffers,
+} from '../studio/curtain';
+import type { TextureBundle } from './textures';
+
+export interface CurtainSunUniforms {
+  uSunDir: { value: THREE.Vector3 };
+  uSunColor: { value: THREE.Color };
+  uSunIntensity: { value: number };
+}
+
+export interface CurtainWindUniforms {
+  uWindActive: { value: number };
+  uWindTime: { value: number };
+  uWindStrength: { value: number };
+  uWindSpeed: { value: number };
+  uWindDirRad: { value: number };
+  uCurtainWidthScale: { value: number };
+  uPanelWindWeights: { value: number[] };
+}
+
+export interface CurtainSystemHandle {
+  panels: THREE.Mesh[];
+  sunUniforms: CurtainSunUniforms;
+  windUniforms: CurtainWindUniforms;
+  material: THREE.MeshPhysicalMaterial;
+  depthMaterial: THREE.MeshDepthMaterial;
+  dispose: () => void;
+}
+
+const PANEL_SEEDS = [1.15, 2.42, 3.78, 5.14, 6.47, 7.83];
+
+const CURTAIN_WIND_VERTEX_COMMON = `
+attribute float aCurtainPin;
+attribute vec2 aCurtainPanelMeta;
+uniform float uWindActive;
+uniform float uWindTime;
+uniform float uWindStrength;
+uniform float uWindDirRad;
+uniform float uCurtainWidthScale;
+uniform float uPanelWindWeights[6];
+
+float getCurtainPanelCoupling(float idx) {
+  if (idx < 0.5) return uPanelWindWeights[0];
+  if (idx < 1.5) return uPanelWindWeights[1];
+  if (idx < 2.5) return uPanelWindWeights[2];
+  if (idx < 3.5) return uPanelWindWeights[3];
+  if (idx < 4.5) return uPanelWindWeights[4];
+  return uPanelWindWeights[5];
+}
+
+vec3 evalCurtainWindOffset(vec3 p, float pin, vec2 meta, float panelCoupling) {
+  float pinCurve = pow(clamp(pin, 0.0, 1.0), 1.25);
+  if (pinCurve < 0.001) return vec3(0.0);
+
+  float seed = meta.y;
+  float t = uWindTime;
+  float vDown = clamp(0.5 - p.y / 1.85, 0.0, 1.0);
+  float uSpan = clamp(p.x / 1.18 + 0.5, 0.0, 1.0);
+
+  // Non-repeating gust envelope per curtain panel
+  float gustA = sin(t * 1.05 + seed * 1.73 + sin(t * 0.45 + seed) * 0.65);
+  float gustB = sin(t * 1.72 - seed * 2.19 + 0.9);
+  float gust = max(0.10, 0.58 + 0.27 * gustA + 0.17 * gustB);
+
+  float amp = uWindStrength * panelCoupling;
+
+  // Center belly swell + sweeping hem flutter
+  float belly = sin(vDown * 2.55) * 0.56 + pow(pinCurve, 1.30) * 0.72;
+
+  // Traveling multi-frequency pleat ripples
+  float ripple =
+    sin(uSpan * 5.2 - vDown * 3.6 - t * 2.45 + seed * 1.9) * 0.38 +
+    sin(uSpan * 9.8 + vDown * 2.4 - t * 3.55 + seed * 3.1) * 0.16;
+
+  // Inward billow (+Z into classroom); keep clear of window frame (-0.019 min Z)
+  float rawDz = amp * (gust * belly * 0.27 + belly * ripple * 0.085);
+  float minAllowedDz = -0.019 - p.z;
+  float dz = max(minAllowedDz, rawDz);
+
+  // Directional lateral sway (+X/-X local -> +/-Z classroom wall), strongest near hem
+  float dirSign = sin(uWindDirRad);
+  float hemWeight = pow(pinCurve, 1.48);
+  float flutterX =
+    sin(vDown * 3.4 - t * 2.25 + uSpan * 3.8 + seed * 2.4) * 0.45 +
+    cos(t * 1.38 + seed * 1.5 - vDown * 1.8) * 0.30;
+  float widthComp = 1.0 / max(0.32, uCurtainWidthScale);
+  float dx = amp * hemWeight * (gust * dirSign * 0.21 + flutterX * 0.095) * widthComp;
+
+  // Subtle upward arc lift from cloth inextensibility during billowing
+  float swingDist = length(vec2(dx * uCurtainWidthScale, max(0.0, dz)));
+  float dy = min(0.085, swingDist * swingDist * 0.62) * pinCurve;
+
+  return vec3(dx, dy, dz);
+}
+`;
+
+function createBufferGeometryFromCurtainData(
+  data: CurtainGeometryBuffers,
+  slotIndex: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+  geom.setAttribute(
+    'aCurtainThinness',
+    new THREE.BufferAttribute(data.thinness, 1),
+  );
+  geom.setAttribute('aCurtainPin', new THREE.BufferAttribute(data.pinWeights, 1));
+  geom.setAttribute('aCurtainCavity', new THREE.BufferAttribute(data.cavity, 1));
+
+  const vertCount = data.pinWeights.length;
+  const panelMeta = new Float32Array(vertCount * 2);
+  for (let i = 0; i < vertCount; i++) {
+    panelMeta[i * 2] = slotIndex;
+    panelMeta[i * 2 + 1] = seed;
+  }
+  geom.setAttribute('aCurtainPanelMeta', new THREE.BufferAttribute(panelMeta, 2));
+
+  geom.setIndex(new THREE.BufferAttribute(data.indices, 1));
+  geom.userData.restPositions = data.restPositions;
+  geom.userData.hookNormalizedXs = data.hookNormalizedXs;
+  geom.computeBoundingBox();
+  geom.computeBoundingSphere();
+  return geom;
+}
+
+export function createCurtainMaterials(
+  textures: TextureBundle,
+): {
+  material: THREE.MeshPhysicalMaterial;
+  depthMaterial: THREE.MeshDepthMaterial;
+  sunUniforms: CurtainSunUniforms;
+  windUniforms: CurtainWindUniforms;
+} {
+  const sunUniforms: CurtainSunUniforms = {
+    uSunDir: { value: new THREE.Vector3(-0.85, 0.38, 0.32).normalize() },
+    uSunColor: { value: new THREE.Color('#fff2dc') },
+    uSunIntensity: { value: 1.5 },
+  };
+
+  const windUniforms: CurtainWindUniforms = {
+    uWindActive: { value: 0 },
+    uWindTime: { value: 0 },
+    uWindStrength: { value: 0 },
+    uWindSpeed: { value: 1.0 },
+    uWindDirRad: { value: 0.31 },
+    uCurtainWidthScale: { value: 0.51 },
+    uPanelWindWeights: { value: [1, 1, 1, 1, 1, 1] },
+  };
+
+  // Sheer-to-light-linen ivory cloth material (matte, zero plastic glare)
+  const material = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#f7f2e7'),
+    map: textures.curtainMap,
+    normalMap: textures.curtainNormalMap,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    roughnessMap: textures.curtainRoughnessMap,
+    roughness: 0.92,
+    metalness: 0.0,
+    sheen: 0.26,
+    sheenRoughness: 0.88,
+    sheenColor: new THREE.Color('#fcf8ef'),
+    specularIntensity: 0.1,
+    envMapIntensity: 0.42,
+    transparent: true,
+    opacity: 0.87,
+    depthWrite: true,
+    side: THREE.FrontSide,
+  });
+
+  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v3-wind';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSunDir = sunUniforms.uSunDir;
+    shader.uniforms.uSunColor = sunUniforms.uSunColor;
+    shader.uniforms.uSunIntensity = sunUniforms.uSunIntensity;
+    shader.uniforms.uWindActive = windUniforms.uWindActive;
+    shader.uniforms.uWindTime = windUniforms.uWindTime;
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
+    shader.uniforms.uWindDirRad = windUniforms.uWindDirRad;
+    shader.uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
+    shader.uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        'void main() {',
+        `attribute float aCurtainThinness;
+attribute float aCurtainCavity;
+uniform vec3 uSunDir;
+varying float vCurtainThinness;
+varying float vCurtainCavity;
+varying vec3 vCurtainSunViewDir;
+${CURTAIN_WIND_VERTEX_COMMON}
+
+void main() {`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+  float curtainCoupling = 0.0;
+  vec3 curtainWindDelta = vec3(0.0);
+  if (uWindActive > 0.5) {
+    curtainCoupling = getCurtainPanelCoupling(aCurtainPanelMeta.x);
+    curtainWindDelta = evalCurtainWindOffset(position, aCurtainPin, aCurtainPanelMeta, curtainCoupling);
+    vec3 dU = evalCurtainWindOffset(position + vec3(0.03, 0.0, 0.0), aCurtainPin, aCurtainPanelMeta, curtainCoupling);
+    float pinV = clamp(aCurtainPin + 0.022, 0.0, 1.0);
+    vec3 dV = evalCurtainWindOffset(position + vec3(0.0, -0.04, 0.0), pinV, aCurtainPanelMeta, curtainCoupling);
+    float sx = (dU.z - curtainWindDelta.z) / 0.03;
+    float sy = (curtainWindDelta.z - dV.z) / 0.04;
+    float faceSign = objectNormal.z >= 0.0 ? 1.0 : -1.0;
+    objectNormal = normalize(objectNormal + vec3(-sx, -sy, 0.0) * faceSign * 0.78);
+  }`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  if (uWindActive > 0.5) {
+    transformed += curtainWindDelta;
+  }`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+  vCurtainThinness = aCurtainThinness;
+  vCurtainCavity = aCurtainCavity;
+  vCurtainSunViewDir = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `uniform vec3 uSunColor;
+uniform float uSunIntensity;
+varying float vCurtainThinness;
+varying float vCurtainCavity;
+varying vec3 vCurtainSunViewDir;
+
+void main() {`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+  // View-dependent thickness, smooth fold cavity self-shading, and backlit translucency
+  vec3 curtainViewDirV = normalize(vViewPosition);
+  vec3 curtainRayV = -curtainViewDirV;
+  vec3 curtainSunV = normalize(vCurtainSunViewDir);
+  float curtainNdotV = abs(dot(normal, curtainViewDirV));
+
+  // Bunched pleats and grazing edges appear denser; open sheer spans transmit soft exterior light
+  diffuseColor.a *= clamp(
+    mix(1.09, 0.88, vCurtainThinness) + (1.0 - curtainNdotV) * 0.13,
+    0.78,
+    0.98
+  );
+
+  // Smooth analytic fold self-occlusion (noiseless alternative to self-shadowing across 4mm cloth)
+  outgoingLight *= mix(0.74, 1.03, vCurtainCavity);
+
+  float forwardScatter = pow(clamp(dot(curtainRayV, curtainSunV), 0.0, 1.0), 2.1);
+  float wrapScatter = 0.22 + 0.56 * abs(dot(normal, curtainSunV));
+  float clothTransmission = vCurtainThinness * vCurtainCavity * (wrapScatter + forwardScatter * 0.95);
+
+  float rawSun = clamp(uSunIntensity, 0.0, 2.2);
+  float compressedSun = rawSun / (1.0 + rawSun * 0.85);
+  vec3 backlitGlow = diffuseColor.rgb * uSunColor * compressedSun * clothTransmission * 0.54;
+  outgoingLight += backlitGlow;
+
+  #include <opaque_fragment>`,
+      );
+  };
+
+  // Translucent shadow depth shader so sunlight filters softly through sheer cloth onto classroom floor/desks
+  const depthMaterial = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    side: THREE.FrontSide,
+  });
+
+  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v3-wind';
+  depthMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindActive = windUniforms.uWindActive;
+    shader.uniforms.uWindTime = windUniforms.uWindTime;
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
+    shader.uniforms.uWindDirRad = windUniforms.uWindDirRad;
+    shader.uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
+    shader.uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        'void main() {',
+        `attribute float aCurtainThinness;
+varying float vCurtainThinness;
+${CURTAIN_WIND_VERTEX_COMMON}
+
+void main() {`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  vCurtainThinness = aCurtainThinness;
+  if (uWindActive > 0.5) {
+    float cCoupling = getCurtainPanelCoupling(aCurtainPanelMeta.x);
+    transformed += evalCurtainWindOffset(position, aCurtainPin, aCurtainPanelMeta, cCoupling);
+  }`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        `varying float vCurtainThinness;
+
+void main() {`,
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+  float curtainIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float shadowDensity = mix(0.64, 0.30, vCurtainThinness);
+  if (curtainIgn > shadowDensity) discard;`,
+      );
+  };
+
+  return { material, depthMaterial, sunUniforms, windUniforms };
+}
+
+export function buildCurtainPanelMesh(
+  slotIndex: number,
+  textures: TextureBundle,
+  isSoftwareGl: boolean,
+  shared?: {
+    material: THREE.MeshPhysicalMaterial;
+    depthMaterial: THREE.MeshDepthMaterial;
+  },
+): {
+  panelMesh: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+  hookXs: number[];
+} {
+  const seed = PANEL_SEEDS[slotIndex % PANEL_SEEDS.length];
+  const spec = {
+    ...DEFAULT_CURTAIN_SPEC,
+    segX: isSoftwareGl ? 56 : DEFAULT_CURTAIN_SPEC.segX,
+    segY: isSoftwareGl ? 26 : DEFAULT_CURTAIN_SPEC.segY,
+    seed,
+  };
+  const data = buildVolumetricCurtainGeometryData(spec);
+  const geometry = createBufferGeometryFromCurtainData(data, slotIndex, seed);
+
+  const mats = shared ?? createCurtainMaterials(textures);
+  const panelMesh = new THREE.Mesh(geometry, mats.material);
+  panelMesh.customDepthMaterial = mats.depthMaterial;
+  panelMesh.castShadow = true;
+  // Disable shadow-map receiving on the 4mm cloth to prevent dithered self-shadow acne;
+  // fold self-shadowing is handled smoothly via normals + aCurtainCavity.
+  panelMesh.receiveShadow = false;
+  panelMesh.frustumCulled = false; // Keep animated wind vertex displacements visible even at grazing angles
+  panelMesh.renderOrder = 6;
+  panelMesh.name = `ClassroomCurtainPanel_${slotIndex}`;
+
+  return {
+    panelMesh,
+    geometry,
+    hookXs: data.hookNormalizedXs,
+  };
+}

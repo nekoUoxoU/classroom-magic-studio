@@ -1,0 +1,1829 @@
+import React, { useState } from 'react';
+import {
+  Bookmark,
+  Flame,
+  Lightbulb,
+  Sliders,
+  Sun,
+  Trash2,
+  Video,
+  Wind,
+  X,
+} from 'lucide-react';
+import { QUALITY_PRESET_ORDER } from '../studio/lighting';
+import {
+  CAMERA_MODE_LABELS,
+  TIME_OF_DAY_ORDER,
+  TIME_OF_DAY_PRESETS,
+} from '../studio/presets';
+import {
+  WIND_STRENGTH_PRESETS,
+  WINDOW_BAY_COUNT,
+  getTargetBayOpenness,
+  matchWindStrengthPreset,
+} from '../studio/windAndWindow';
+import { CANDLE_CORNER_LABELS, setSingleCandleLit } from '../studio/candles';
+import type { CandleSequenceSettings } from '../studio/candleSequence';
+import type { MagicBurnRuntimeState } from '../studio/magicBurn';
+import {
+  CandleSequencePanel,
+  type CandleSequencePlaybackState,
+} from './CandleSequencePanel';
+import type {
+  AssetMaterialOverride,
+  AssetTransform,
+  CameraBookmark,
+  CameraMode,
+  CurtainWindSettings,
+  CustomTreeAssetMeta,
+  ExteriorAtmosphereSettings,
+  ExteriorSkySettings,
+  ExteriorTreeSettings,
+  ExteriorWindSettings,
+  ImportedAssetMeta,
+  InspectorTab,
+  MagicBurnAction,
+  PlacedAssetInstance,
+  QualityPreset,
+  ReplacementSlot,
+  SchoolPropsSettings,
+  SkyboxAssetMeta,
+  SkyboxSettings,
+  SlotReplacementMap,
+  StudioState,
+  TimeOfDay,
+  WindStrengthPreset,
+  WindowSettings,
+} from '../studio/types';
+import { AssetManagerPanel } from './AssetManagerPanel';
+import { ExteriorPanel } from './ExteriorPanel';
+import { MagicPaperPanel } from './MagicPaperPanel';
+import { SkyboxPanel } from './SkyboxPanel';
+
+interface StudioInspectorProps {
+  state: StudioState;
+  activeTab: InspectorTab;
+  bookmarks: CameraBookmark[];
+  isOpen: boolean;
+  onCloseMobile: () => void;
+  onChangeTab: (tab: InspectorTab) => void;
+  onUpdateScene: (patch: Partial<StudioState['scene']>) => void;
+  onUpdateSchoolProps: (patch: Partial<SchoolPropsSettings>) => void;
+  onUpdateWindows: (patch: Partial<WindowSettings>) => void;
+  onUpdateCurtainWind: (patch: Partial<CurtainWindSettings>) => void;
+  onUpdateCamera: (patch: Partial<StudioState['camera']>) => void;
+  onSelectCameraMode: (mode: CameraMode) => void;
+  onSaveBookmark: (name: string) => void;
+  onRecallBookmark: (bookmark: CameraBookmark) => void;
+  onDeleteBookmark: (id: string) => void;
+  onUpdateLighting: (patch: Partial<StudioState['lighting']>) => void;
+  onUpdateCandles: (patch: Partial<StudioState['candles']>) => void;
+  candleSequenceSettings: CandleSequenceSettings;
+  candleSequencePlayback: CandleSequencePlaybackState;
+  onUpdateCandleSequence: (patch: Partial<CandleSequenceSettings>) => void;
+  onPlayCandleSequence: () => void;
+  onPauseCandleSequence: () => void;
+  onResumeCandleSequence: () => void;
+  onStopCandleSequence: () => void;
+  onReplayCandleSequence: () => void;
+  onUpdateMagic: (patch: Partial<StudioState['magic']>) => void;
+  magicBurnRuntime: MagicBurnRuntimeState;
+  onTriggerMagicBurnAction: (action: MagicBurnAction) => void;
+  onPlayMagicBurn: () => void;
+  onPauseMagicBurn: () => void;
+  onReplayMagicBurn: () => void;
+  onErrorNotice: (msg: string) => void;
+  onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
+  onSelectTimeOfDay: (tod: TimeOfDay) => void;
+  // Exterior props
+  customTrees: CustomTreeAssetMeta[];
+  isImportingTree: boolean;
+  treeImportError: string | null;
+  onUpdateExterior: (patch: {
+    sky?: Partial<ExteriorSkySettings>;
+    trees?: Partial<ExteriorTreeSettings>;
+    wind?: Partial<ExteriorWindSettings>;
+    atmosphere?: Partial<ExteriorAtmosphereSettings>;
+  }) => void;
+  onImportTreeFiles: (files: FileList | File[]) => void;
+  onRemoveCustomTree: (treeId: string) => void;
+  // Asset Manager props
+  assets: ImportedAssetMeta[];
+  placedInstances: PlacedAssetInstance[];
+  slotReplacements: SlotReplacementMap;
+  selectedAssetId: string | null;
+  selectedInstanceId: string | null;
+  isImportingAsset: boolean;
+  assetImportError: string | null;
+  onImportModelFiles: (files: FileList | File[]) => void;
+  onSelectAsset: (assetId: string | null) => void;
+  onUpdateAssetMeta: (
+    assetId: string,
+    patch: Partial<Pick<ImportedAssetMeta, 'author' | 'license' | 'notes'>>,
+  ) => void;
+  onUpdateAssetMaterial: (
+    assetId: string,
+    patch: Partial<AssetMaterialOverride>,
+  ) => void;
+  onResetAssetMaterial: (assetId: string) => void;
+  onRemoveAsset: (assetId: string) => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk') => void;
+  onSelectInstance: (instanceId: string | null) => void;
+  onUpdateInstanceTransform: (
+    instanceId: string,
+    patch: Partial<AssetTransform>,
+  ) => void;
+  onToggleInstanceVisibility: (instanceId: string) => void;
+  onFocusInstance: (instanceId: string) => void;
+  onRemoveInstance: (instanceId: string) => void;
+  onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  // Skybox & HDRI props
+  skyboxAssets: SkyboxAssetMeta[];
+  isSkyboxLoading: boolean;
+  skyboxError: string | null;
+  onUpdateSkybox: (patch: Partial<SkyboxSettings>) => void;
+  onUploadSkyboxFile: (file: File) => void;
+  onLoadSkyboxUrl: (url: string) => void;
+  onAssignSkyboxToTime: (tod: TimeOfDay, assetId: string | null) => void;
+  onApplySkyboxToAllTimes: (assetId: string) => void;
+  onRemoveSkyboxAsset: (assetId: string) => void;
+  onClearSkyboxError: () => void;
+}
+
+const TABS: Array<{ id: InspectorTab; label: string; colSpan?: number }> = [
+  { id: 'SCENE', label: 'SCENE' },
+  { id: 'CAMERA', label: 'CAMERA' },
+  { id: 'LIGHTING', label: 'LIGHTING' },
+  { id: 'CANDLES', label: 'CANDLES' },
+  { id: 'MAGIC', label: '紙・魔法陣' },
+  { id: 'ENVIRONMENT', label: 'ENVIRONMENT' },
+  { id: 'EXTERIOR', label: 'EXTERIOR' },
+  { id: 'SKYBOX', label: '環境・Skybox' },
+  { id: 'ASSET MANAGER', label: 'ASSET MANAGER' },
+];
+
+const TAB_SUBTITLES: Record<InspectorTab, string> = {
+  SCENE: '教室・家具・備品',
+  CAMERA: 'カメラアングル・登録',
+  LIGHTING: '太陽光・シャドウ・光の筋・AO・映像効果',
+  CANDLES: '儀式用蝋燭（4本）',
+  MAGIC: '14:9 羊皮紙・質感・魔法陣レイヤー',
+  ENVIRONMENT: '時間帯・窓外の自然光',
+  EXTERIOR: '空・雲・窓外の樹木・風・空気遠近感',
+  SKYBOX: '外部 Skybox・HDRI 背景・環境光 (IBL)',
+  'ASSET MANAGER': 'GLB/glTF 外部モデル管理・置き換え',
+};
+
+const SUN_COLOR_SWATCHES = [
+  { label: '夕陽', color: '#ff8a47' },
+  { label: '朝光', color: '#ffdcb8' },
+  { label: '昼白', color: '#fff6e5' },
+  { label: '月光', color: '#7ea6e0' },
+];
+
+const VOL_COLOR_SWATCHES = [
+  { label: '琥珀', color: '#ff9c54' },
+  { label: '柔光', color: '#ffe2be' },
+  { label: '白昼', color: '#fff5de' },
+  { label: '蒼月', color: '#7aa7e8' },
+];
+
+const WAX_SWATCHES = [
+  { label: '生成り', color: '#f3ead8' },
+  { label: '純白', color: '#f8f7f2' },
+  { label: '深紅', color: '#8f1d24' },
+  { label: '漆黒', color: '#242329' },
+];
+
+interface ToggleRowProps {
+  id: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+}
+
+const ToggleRow: React.FC<ToggleRowProps> = ({
+  id,
+  label,
+  description,
+  checked,
+  disabled = false,
+  onChange,
+}) => (
+  <div
+    className={`flex items-center justify-between gap-3 py-2 ${
+      disabled ? 'opacity-45' : ''
+    }`}
+  >
+    <div className="min-w-0">
+      <label
+        htmlFor={id}
+        className={`block text-xs font-medium text-zinc-100 ${
+          disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+        }`}
+      >
+        {label}
+      </label>
+      {description && (
+        <p className="text-[11px] text-zinc-400 mt-0.5">{description}</p>
+      )}
+    </div>
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5a93c] ${
+        disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+      } ${
+        checked
+          ? 'bg-[#e5a93c] border-[#e5a93c]'
+          : 'bg-zinc-800 border-white/15'
+      }`}
+    >
+      <span
+        className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  </div>
+);
+
+interface SliderRowProps {
+  id: string;
+  label: string;
+  valueText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  disabled?: boolean;
+  onChange: (val: number) => void;
+}
+
+const SliderRow: React.FC<SliderRowProps> = ({
+  id,
+  label,
+  valueText,
+  value,
+  min,
+  max,
+  step,
+  disabled = false,
+  onChange,
+}) => (
+  <div className={`py-2 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
+    <div className="flex items-center justify-between mb-2">
+      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
+        {label}
+      </label>
+      <span className="text-xs text-zinc-300 font-mono-tabular">
+        {valueText}
+      </span>
+    </div>
+    <input
+      id={id}
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="studio-slider"
+    />
+  </div>
+);
+
+export const StudioInspector: React.FC<StudioInspectorProps> = ({
+  state,
+  activeTab,
+  bookmarks,
+  isOpen,
+  onCloseMobile,
+  onChangeTab,
+  onUpdateScene,
+  onUpdateSchoolProps,
+  onUpdateWindows,
+  onUpdateCurtainWind,
+  onUpdateCamera,
+  onSelectCameraMode,
+  onSaveBookmark,
+  onRecallBookmark,
+  onDeleteBookmark,
+  onUpdateLighting,
+  onUpdateCandles,
+  candleSequenceSettings,
+  candleSequencePlayback,
+  onUpdateCandleSequence,
+  onPlayCandleSequence,
+  onPauseCandleSequence,
+  onResumeCandleSequence,
+  onStopCandleSequence,
+  onReplayCandleSequence,
+  onUpdateMagic,
+  magicBurnRuntime,
+  onTriggerMagicBurnAction,
+  onPlayMagicBurn,
+  onPauseMagicBurn,
+  onReplayMagicBurn,
+  onErrorNotice,
+  onUpdateEnvironment,
+  onSelectTimeOfDay,
+  customTrees,
+  isImportingTree,
+  treeImportError,
+  onUpdateExterior,
+  onImportTreeFiles,
+  onRemoveCustomTree,
+  assets,
+  placedInstances,
+  slotReplacements,
+  selectedAssetId,
+  selectedInstanceId,
+  isImportingAsset,
+  assetImportError,
+  onImportModelFiles,
+  onSelectAsset,
+  onUpdateAssetMeta,
+  onUpdateAssetMaterial,
+  onResetAssetMaterial,
+  onRemoveAsset,
+  onPlaceInstance,
+  onSelectInstance,
+  onUpdateInstanceTransform,
+  onToggleInstanceVisibility,
+  onFocusInstance,
+  onRemoveInstance,
+  onReplaceSlot,
+  skyboxAssets,
+  isSkyboxLoading,
+  skyboxError,
+  onUpdateSkybox,
+  onUploadSkyboxFile,
+  onLoadSkyboxUrl,
+  onAssignSkyboxToTime,
+  onApplySkyboxToAllTimes,
+  onRemoveSkyboxAsset,
+  onClearSkyboxError,
+}) => {
+  const [bookmarkName, setBookmarkName] = useState('');
+  const [showIndividualWindows, setShowIndividualWindows] = useState(false);
+
+  if (!isOpen) return null;
+
+  const handleBookmarkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveBookmark(bookmarkName);
+    setBookmarkName('');
+  };
+
+  const currentTodPreset = TIME_OF_DAY_PRESETS[state.environment.timeOfDay];
+
+  return (
+    <aside
+      aria-label="スタジオ設定パネル"
+      className="fixed inset-y-0 right-0 z-20 w-[330px] max-w-[92vw] md:static md:w-[340px] shrink-0 h-full bg-[#12151c] border-l border-white/10 flex flex-col"
+    >
+      {/* Inspector Header */}
+      <div className="px-4 pt-3.5 pb-3 border-b border-white/10 flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-xs font-semibold tracking-wider text-zinc-100">
+            STUDIO INSPECTOR
+          </h2>
+          <p className="text-[11px] text-zinc-400 mt-0.5">
+            {TAB_SUBTITLES[activeTab]}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="パネルを閉じる"
+          className="md:hidden p-2 rounded-md text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+        >
+          <X className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* 8-Tab Navigation Grid */}
+      <div
+        role="tablist"
+        aria-label="設定カテゴリ"
+        className="grid grid-cols-3 gap-1 p-2 bg-[#0d1016] border-b border-white/10"
+      >
+        {TABS.map((tab) => {
+          const isSelected = activeTab === tab.id;
+          const spanClass = tab.colSpan === 2 ? 'col-span-2' : '';
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => onChangeTab(tab.id)}
+              className={`${spanClass} px-2 py-2 text-[11px] font-semibold tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isSelected
+                  ? 'bg-[#e5a93c] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/8'
+              }`}
+            >
+              {tab.label}
+              {tab.id === 'ASSET MANAGER' && assets.length > 0
+                ? ` (${assets.length})`
+                : ''}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable Tab Content */}
+      <div className="flex-1 overflow-y-auto studio-scroll px-4 py-4 space-y-5">
+        {activeTab === 'SCENE' && (
+          <section className="space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold text-zinc-200 mb-2">
+                教室の家具・オブジェクト
+              </h3>
+              <div className="divide-y divide-white/8">
+                <ToggleRow
+                  id="toggle-other-desks"
+                  label="周囲の生徒用机と椅子を表示"
+                  description="非表示にすると儀式用の机のみ撮影できます"
+                  checked={state.scene.showOtherDesks}
+                  onChange={(v) => onUpdateScene({ showOtherDesks: v })}
+                />
+                <ToggleRow
+                  id="toggle-ritual-chair"
+                  label="儀式用机の椅子を表示"
+                  checked={state.scene.showRitualChair}
+                  onChange={(v) => onUpdateScene({ showRitualChair: v })}
+                />
+                <ToggleRow
+                  id="toggle-chalkboard-notes"
+                  label="黒板の板書を表示"
+                  checked={state.scene.chalkboardNotesVisible}
+                  onChange={(v) => onUpdateScene({ chalkboardNotesVisible: v })}
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10">
+              <h3 className="text-xs font-semibold text-zinc-200 mb-2">
+                黒板周辺の学校設備・掲示物
+              </h3>
+              <div className="divide-y divide-white/8">
+                <ToggleRow
+                  id="toggle-school-clock"
+                  label="時計"
+                  description="黒板上の丸型壁掛けアナログ時計"
+                  checked={state.schoolProps.showClock}
+                  onChange={(v) => onUpdateSchoolProps({ showClock: v })}
+                />
+                <ToggleRow
+                  id="toggle-school-speakers"
+                  label="スピーカー"
+                  description="黒板左右上の校内放送用スピーカー"
+                  checked={state.schoolProps.showSpeakers}
+                  onChange={(v) => onUpdateSchoolProps({ showSpeakers: v })}
+                />
+                <ToggleRow
+                  id="toggle-school-boards"
+                  label="掲示板"
+                  description="黒板左右のコルク・布製掲示板"
+                  checked={state.schoolProps.showBulletinBoards}
+                  onChange={(v) => onUpdateSchoolProps({ showBulletinBoards: v })}
+                />
+                <ToggleRow
+                  id="toggle-school-notices"
+                  label="掲示物"
+                  description="行事予定表・学級目標・ポスター等の貼付物"
+                  checked={state.schoolProps.showNotices}
+                  disabled={!state.schoolProps.showBulletinBoards}
+                  onChange={(v) => onUpdateSchoolProps({ showNotices: v })}
+                />
+                <ToggleRow
+                  id="toggle-school-other"
+                  label="その他の学校設備"
+                  description="時間割表・連絡ボード・チョーク箱・定規等"
+                  checked={state.schoolProps.showOtherEquipment}
+                  onChange={(v) => onUpdateSchoolProps({ showOtherEquipment: v })}
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10">
+              <h3 className="text-xs font-semibold text-zinc-200 mb-2">
+                後方エリアの大型備品
+              </h3>
+              <div className="divide-y divide-white/8">
+                <ToggleRow
+                  id="toggle-rear-bulletin-board"
+                  label="後方掲示板を表示"
+                  description="背面壁の木枠コルク掲示板・時間割・行事掲示物"
+                  checked={state.schoolProps.showRearBulletinBoard}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showRearBulletinBoard: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-cleaning-locker"
+                  label="掃除用具入れを表示"
+                  description="縦長ロッカー・ほうき・モップ・ちりとり・バケツ"
+                  checked={state.schoolProps.showCleaningLocker}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showCleaningLocker: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-open-storage-shelf"
+                  label="オープン収納棚を表示"
+                  description="木製区画棚・ファイル・教材・収納箱"
+                  checked={state.schoolProps.showOpenStorageShelf}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showOpenStorageShelf: v })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-semibold text-zinc-200">
+                  教室の小物・生活感
+                </h3>
+                <span className="text-[10px] text-zinc-400">
+                  バッグ・学校備品・ロッカー荷物
+                </span>
+              </div>
+              <div className="divide-y divide-white/8">
+                <ToggleRow
+                  id="toggle-clutter-master"
+                  label="小物をすべて表示"
+                  description="教室全体の追加小物・生活感アイテムを一括オン/オフ"
+                  checked={state.schoolProps.showClutterMaster}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showClutterMaster: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-student-belongings"
+                  label="生徒の荷物"
+                  description="机横フックのリュック・スクールバッグ・手提げ・傘"
+                  checked={state.schoolProps.showStudentBelongings}
+                  disabled={!state.schoolProps.showClutterMaster}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showStudentBelongings: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-school-equipment"
+                  label="学校備品"
+                  description="教室隅のゴミ箱（分別式）・傘立て・予備の椅子"
+                  checked={state.schoolProps.showSchoolEquipment}
+                  disabled={!state.schoolProps.showClutterMaster}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showSchoolEquipment: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-rear-locker-props"
+                  label="後方ロッカー周辺の小物"
+                  description="ロッカー内の荷物・部活バッグ・段ボール箱"
+                  checked={state.schoolProps.showRearLockerProps}
+                  disabled={!state.schoolProps.showClutterMaster}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showRearLockerProps: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-other-daily-props"
+                  label="その他の日用品"
+                  description="壁際備品・出席簿トレイ・折りたたみ脚立"
+                  checked={state.schoolProps.showOtherDailyProps}
+                  disabled={!state.schoolProps.showClutterMaster}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showOtherDailyProps: v })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <h3 className="text-xs font-semibold text-zinc-200">
+                窓際カーテン
+              </h3>
+              <ToggleRow
+                id="toggle-curtains"
+                label="カーテンを表示"
+                checked={state.scene.showCurtains}
+                onChange={(v) => onUpdateScene({ showCurtains: v })}
+              />
+              <SliderRow
+                id="slider-curtain-open"
+                label="カーテンの開き具合"
+                valueText={`${Math.round(state.scene.curtainOpenness * 100)}%`}
+                value={state.scene.curtainOpenness}
+                min={0}
+                max={1}
+                step={0.02}
+                disabled={!state.scene.showCurtains}
+                onChange={(v) => onUpdateScene({ curtainOpenness: v })}
+              />
+            </div>
+
+            {/* Sliding Classroom Windows */}
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-zinc-200">
+                  窓の開閉（引き違い窓）
+                </h3>
+                <span className="text-[11px] font-mono-tabular text-zinc-400">
+                  {state.windows.individualOpenness
+                    ? '個別設定'
+                    : `${Math.round(state.windows.openness * 100)}%`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateWindows({
+                      isOpen: true,
+                      openness: 1,
+                      individualOpenness: null,
+                    })
+                  }
+                  className={`py-1.5 px-2.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                    !state.windows.individualOpenness && state.windows.openness >= 0.99
+                      ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                      : 'bg-[#171b24] border-white/12 text-zinc-200 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  窓を開ける
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateWindows({
+                      isOpen: false,
+                      openness: 0,
+                      individualOpenness: null,
+                    })
+                  }
+                  className={`py-1.5 px-2.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                    !state.windows.individualOpenness && state.windows.openness <= 0.01
+                      ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                      : 'bg-[#171b24] border-white/12 text-zinc-200 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  窓を閉じる
+                </button>
+              </div>
+
+              <SliderRow
+                id="slider-window-openness"
+                label="開口率（一括）"
+                valueText={`${Math.round(state.windows.openness * 100)}%`}
+                value={state.windows.openness}
+                min={0}
+                max={1}
+                step={0.02}
+                onChange={(v) =>
+                  onUpdateWindows({
+                    openness: v,
+                    isOpen: v > 0.005,
+                    individualOpenness: null,
+                  })
+                }
+              />
+
+              <SliderRow
+                id="slider-window-speed"
+                label="スライド開閉速度"
+                valueText={`${state.windows.animationSpeed.toFixed(1)}x`}
+                value={state.windows.animationSpeed}
+                min={0.25}
+                max={3.0}
+                step={0.05}
+                onChange={(v) => onUpdateWindows({ animationSpeed: v })}
+              />
+
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  aria-expanded={showIndividualWindows}
+                  onClick={() => setShowIndividualWindows((v) => !v)}
+                  className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-2 cursor-pointer"
+                >
+                  {showIndividualWindows
+                    ? '個別ウィンドウ調整を閉じる'
+                    : '各窓を個別に調整する（5箇所）'}
+                </button>
+              </div>
+
+              {showIndividualWindows && (
+                <div className="p-2.5 rounded-lg bg-[#0d1016] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-zinc-300">
+                      前側 #1 〜 廊下側奥 #5
+                    </span>
+                    {state.windows.individualOpenness && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateWindows({ individualOpenness: null })
+                        }
+                        className="text-[10px] text-[#e5a93c] hover:underline cursor-pointer"
+                      >
+                        一括連動に戻す
+                      </button>
+                    )}
+                  </div>
+                  {Array.from({ length: WINDOW_BAY_COUNT }, (_, idx) => {
+                    const val = getTargetBayOpenness(state.windows, idx);
+                    return (
+                      <SliderRow
+                        key={idx}
+                        id={`slider-window-bay-${idx}`}
+                        label={`窓 #${idx + 1}${idx === 0 ? '（黒板側）' : idx === WINDOW_BAY_COUNT - 1 ? '（後側）' : ''}`}
+                        valueText={`${Math.round(val * 100)}%`}
+                        value={val}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        onChange={(v) => {
+                          const base: [number, number, number, number, number] =
+                            state.windows.individualOpenness
+                              ? [...state.windows.individualOpenness]
+                              : [
+                                  state.windows.openness,
+                                  state.windows.openness,
+                                  state.windows.openness,
+                                  state.windows.openness,
+                                  state.windows.openness,
+                                ];
+                          base[idx] = v;
+                          const avg =
+                            (base[0] + base[1] + base[2] + base[3] + base[4]) / 5;
+                          onUpdateWindows({
+                            individualOpenness: base,
+                            openness: avg,
+                            isOpen: base.some((x) => x > 0.005),
+                          });
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Window-Coupled Curtain Wind Animation */}
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <Wind className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                  <span>カーテンの風アニメーション</span>
+                </h3>
+                <span className="text-[11px] text-zinc-400">
+                  {state.curtainWind.enabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
+
+              <ToggleRow
+                id="toggle-curtain-wind"
+                label="風で揺らす"
+                description="窓の開閉量に応じて揺れの強さが連動します"
+                checked={state.curtainWind.enabled}
+                onChange={(v) => onUpdateCurtainWind({ enabled: v })}
+              />
+
+              <div className="space-y-1">
+                <span className="text-xs text-zinc-300">風の強さプリセット</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['weak', 'medium', 'strong'] as WindStrengthPreset[]).map(
+                    (presetKey) => {
+                      const preset = WIND_STRENGTH_PRESETS[presetKey];
+                      const active =
+                        state.curtainWind.enabled &&
+                        matchWindStrengthPreset(state.curtainWind.strength) ===
+                          presetKey;
+                      return (
+                        <button
+                          key={presetKey}
+                          type="button"
+                          disabled={!state.curtainWind.enabled}
+                          onClick={() =>
+                            onUpdateCurtainWind({
+                              enabled: true,
+                              strength: preset.strength,
+                            })
+                          }
+                          className={`py-1.5 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            active
+                              ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                              : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {preset.labelJa}
+                        </button>
+                      );
+                    },
+                  )}
+                </div>
+              </div>
+
+              <SliderRow
+                id="slider-curtain-wind-strength"
+                label="風の強さ"
+                valueText={state.curtainWind.strength.toFixed(2)}
+                value={state.curtainWind.strength}
+                min={0}
+                max={2.0}
+                step={0.05}
+                disabled={!state.curtainWind.enabled}
+                onChange={(v) => onUpdateCurtainWind({ strength: v })}
+              />
+
+              <SliderRow
+                id="slider-curtain-wind-speed"
+                label="風の揺れ速度"
+                valueText={`${state.curtainWind.speed.toFixed(2)}x`}
+                value={state.curtainWind.speed}
+                min={0.2}
+                max={2.5}
+                step={0.05}
+                disabled={!state.curtainWind.enabled}
+                onChange={(v) => onUpdateCurtainWind({ speed: v })}
+              />
+
+              <SliderRow
+                id="slider-curtain-wind-dir"
+                label="風の向き"
+                valueText={
+                  Math.abs(state.curtainWind.directionDeg) < 3
+                    ? '正面 (0°)'
+                    : state.curtainWind.directionDeg < 0
+                      ? `黒板側 (${Math.round(state.curtainWind.directionDeg)}°)`
+                      : `教室奥 (${Math.round(state.curtainWind.directionDeg)}°)`
+                }
+                value={state.curtainWind.directionDeg}
+                min={-65}
+                max={65}
+                step={5}
+                disabled={!state.curtainWind.enabled}
+                onChange={(v) => onUpdateCurtainWind({ directionDeg: v })}
+              />
+
+              <p className="text-[11px] text-zinc-400">
+                {!state.scene.showCurtains
+                  ? 'カーテンが非表示になっています。'
+                  : !state.curtainWind.enabled
+                    ? '風アニメーション停止中（静止状態へ戻ります）。'
+                    : !state.windows.isOpen && state.windows.openness <= 0.01
+                      ? '窓が閉じているため、カーテンはほぼ静止しています。'
+                      : '開いた窓から吹き込む風に合わせてカーテンが揺れています。'}
+              </p>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'CAMERA' && (
+          <section className="space-y-5">
+            <div>
+              <h3 className="text-xs font-semibold text-zinc-200 mb-2.5 flex items-center gap-1.5">
+                <Video className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                <span>撮影モード</span>
+              </h3>
+              <div className="grid grid-cols-2 gap-2">
+                {(['overhead', 'angle', 'closeup', 'free'] as CameraMode[]).map(
+                  (mode) => {
+                    const active = state.camera.mode === mode;
+                    const meta = CAMERA_MODE_LABELS[mode];
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => onSelectCameraMode(mode)}
+                        className={`text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#e5a93c]/16 border-[#e5a93c] text-zinc-100'
+                            : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{meta.labelJa}</div>
+                        <div className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1">
+                          {meta.shortDesc}
+                        </div>
+                      </button>
+                    );
+                  },
+                )}
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-white/10 space-y-1">
+              <SliderRow
+                id="slider-camera-fov"
+                label="画角 (FOV)"
+                valueText={`${state.camera.fov}°`}
+                value={state.camera.fov}
+                min={18}
+                max={85}
+                step={1}
+                onChange={(v) => onUpdateCamera({ fov: v })}
+              />
+              <SliderRow
+                id="slider-camera-damping"
+                label="カメラ操作の滑らかさ"
+                valueText={state.camera.damping.toFixed(2)}
+                value={state.camera.damping}
+                min={0.02}
+                max={0.2}
+                step={0.01}
+                onChange={(v) => onUpdateCamera({ damping: v })}
+              />
+            </div>
+
+            <div className="pt-3 border-t border-white/10 space-y-3">
+              <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                <Bookmark className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                <span>カメラアングル登録・呼び出し</span>
+              </h3>
+
+              <form onSubmit={handleBookmarkSubmit} className="flex gap-2">
+                <label htmlFor="bookmark-name-input" className="sr-only">
+                  アングル名
+                </label>
+                <input
+                  id="bookmark-name-input"
+                  type="text"
+                  value={bookmarkName}
+                  onChange={(e) => setBookmarkName(e.target.value)}
+                  placeholder="アングル名（省略可）"
+                  maxLength={32}
+                  className="flex-1 min-w-0 bg-[#0d1016] border border-white/12 rounded-md px-2.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#e5a93c]"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-2 text-xs font-semibold bg-[#e5a93c] text-zinc-950 rounded-md hover:bg-[#eeb955] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  現在位置を登録
+                </button>
+              </form>
+
+              <div className="space-y-1.5">
+                {bookmarks.map((bm) => {
+                  const isActive = state.camera.activeBookmarkId === bm.id;
+                  return (
+                    <div
+                      key={bm.id}
+                      className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 ${
+                        isActive
+                          ? 'bg-[#e5a93c]/12 border-[#e5a93c]/60'
+                          : 'bg-[#171b24] border-white/8'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onRecallBookmark(bm)}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className="text-xs font-medium text-zinc-100 truncate">
+                          {bm.name}
+                        </div>
+                        <div className="text-[10px] text-zinc-400 font-mono-tabular mt-0.5">
+                          FOV {bm.fov}° · ({bm.position[0].toFixed(1)}, {bm.position[1].toFixed(1)}, {bm.position[2].toFixed(1)})
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteBookmark(bm.id)}
+                        aria-label={`「${bm.name}」を削除`}
+                        className="p-1.5 text-zinc-400 hover:text-rose-400 rounded transition-colors cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'LIGHTING' && (
+          <section className="space-y-5">
+            {/* Quality Preset */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                  <span>描画品質プリセット</span>
+                </span>
+                <span className="text-[11px] font-mono-tabular text-[#e5a93c]">
+                  {state.lighting.qualityPreset}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {QUALITY_PRESET_ORDER.map((q) => {
+                  const active = state.lighting.qualityPreset === q;
+                  return (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => onUpdateLighting({ qualityPreset: q })}
+                      className={`py-1.5 px-1 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                          : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {q}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sunlight */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between mb-1">
+                <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <Sun className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                  <span>太陽光（窓からの自然光）</span>
+                </h3>
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                  <span>色</span>
+                  <input
+                    type="color"
+                    aria-label="太陽光の色"
+                    value={state.lighting.sunColor}
+                    onChange={(e) => onUpdateLighting({ sunColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 pb-1">
+                {SUN_COLOR_SWATCHES.map((sw) => (
+                  <button
+                    key={sw.color}
+                    type="button"
+                    onClick={() => onUpdateLighting({ sunColor: sw.color })}
+                    className={`flex items-center justify-center gap-1 py-1 rounded border text-[10px] cursor-pointer ${
+                      state.lighting.sunColor.toLowerCase() === sw.color.toLowerCase()
+                        ? 'border-[#e5a93c] bg-[#e5a93c]/12 text-white'
+                        : 'border-white/10 bg-[#171b24] text-zinc-300'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/20"
+                      style={{ backgroundColor: sw.color }}
+                    />
+                    <span>{sw.label}</span>
+                  </button>
+                ))}
+              </div>
+              <SliderRow
+                id="slider-sun-intensity"
+                label="太陽光の強さ"
+                valueText={state.lighting.sunIntensity.toFixed(2)}
+                value={state.lighting.sunIntensity}
+                min={0}
+                max={6.0}
+                step={0.1}
+                onChange={(v) => onUpdateLighting({ sunIntensity: v })}
+              />
+              <SliderRow
+                id="slider-sun-elevation"
+                label="太陽光の角度（高度）"
+                valueText={`${Math.round(state.lighting.sunElevationDeg)}°`}
+                value={state.lighting.sunElevationDeg}
+                min={4}
+                max={75}
+                step={1}
+                onChange={(v) => onUpdateLighting({ sunElevationDeg: v })}
+              />
+              <SliderRow
+                id="slider-sun-azimuth"
+                label="太陽光の方向（左右角）"
+                valueText={`${state.lighting.sunAzimuthDeg >= 0 ? '+' : ''}${Math.round(state.lighting.sunAzimuthDeg)}°`}
+                value={state.lighting.sunAzimuthDeg}
+                min={-55}
+                max={55}
+                step={1}
+                onChange={(v) => onUpdateLighting({ sunAzimuthDeg: v })}
+              />
+            </div>
+
+            {/* Shadows */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <h3 className="text-xs font-semibold text-zinc-200">シャドウ</h3>
+              <ToggleRow
+                id="toggle-shadows"
+                label="高品質シャドウを有効化"
+                checked={state.lighting.shadowsEnabled}
+                onChange={(v) => onUpdateLighting({ shadowsEnabled: v })}
+              />
+              <div className={`space-y-1.5 ${!state.lighting.shadowsEnabled ? 'opacity-45 pointer-events-none' : ''}`}>
+                <div className="flex items-center justify-between text-[11px] text-zinc-300">
+                  <span>シャドウマップ品質</span>
+                  <span className="font-mono-tabular text-zinc-400">
+                    {state.lighting.shadowQuality}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {QUALITY_PRESET_ORDER.map((sq: QualityPreset) => {
+                    const active = state.lighting.shadowQuality === sq;
+                    return (
+                      <button
+                        key={sq}
+                        type="button"
+                        onClick={() => onUpdateLighting({ shadowQuality: sq })}
+                        className={`py-1 text-[10px] font-semibold rounded border cursor-pointer ${
+                          active
+                            ? 'bg-[#e5a93c]/20 border-[#e5a93c] text-[#f5c86b]'
+                            : 'bg-[#171b24] border-white/10 text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {sq}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <SliderRow
+                id="slider-shadow-darkness"
+                label="影の濃さ"
+                valueText={`${Math.round(state.lighting.shadowDarkness * 100)}%`}
+                value={state.lighting.shadowDarkness}
+                min={0.1}
+                max={1.0}
+                step={0.05}
+                disabled={!state.lighting.shadowsEnabled}
+                onChange={(v) => onUpdateLighting({ shadowDarkness: v })}
+              />
+              <SliderRow
+                id="slider-shadow-softness"
+                label="影の柔らかさ"
+                valueText={state.lighting.shadowSoftness.toFixed(1)}
+                value={state.lighting.shadowSoftness}
+                min={0.5}
+                max={5.0}
+                step={0.1}
+                disabled={!state.lighting.shadowsEnabled}
+                onChange={(v) => onUpdateLighting({ shadowSoftness: v })}
+              />
+            </div>
+
+            {/* Volumetric Lighting */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <Wind className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                  <span>Volumetric Lighting（光の筋・埃）</span>
+                </h3>
+                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                  <span>色</span>
+                  <input
+                    type="color"
+                    aria-label="光の筋の色"
+                    value={state.lighting.volumetricColor}
+                    onChange={(e) => onUpdateLighting({ volumetricColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+                  />
+                </label>
+              </div>
+              <ToggleRow
+                id="toggle-volumetric"
+                label="窓からの光の筋を表示"
+                checked={state.lighting.volumetricEnabled}
+                onChange={(v) => onUpdateLighting({ volumetricEnabled: v })}
+              />
+              <div className={`grid grid-cols-4 gap-1.5 pb-1 ${!state.lighting.volumetricEnabled ? 'opacity-45 pointer-events-none' : ''}`}>
+                {VOL_COLOR_SWATCHES.map((sw) => (
+                  <button
+                    key={sw.color}
+                    type="button"
+                    onClick={() => onUpdateLighting({ volumetricColor: sw.color })}
+                    className={`flex items-center justify-center gap-1 py-1 rounded border text-[10px] cursor-pointer ${
+                      state.lighting.volumetricColor.toLowerCase() === sw.color.toLowerCase()
+                        ? 'border-[#e5a93c] bg-[#e5a93c]/12 text-white'
+                        : 'border-white/10 bg-[#171b24] text-zinc-300'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/20"
+                      style={{ backgroundColor: sw.color }}
+                    />
+                    <span>{sw.label}</span>
+                  </button>
+                ))}
+              </div>
+              <SliderRow
+                id="slider-vol-intensity"
+                label="光の筋の強さ"
+                valueText={state.lighting.volumetricIntensity.toFixed(2)}
+                value={state.lighting.volumetricIntensity}
+                min={0}
+                max={2.0}
+                step={0.05}
+                disabled={!state.lighting.volumetricEnabled}
+                onChange={(v) => onUpdateLighting({ volumetricIntensity: v })}
+              />
+              <SliderRow
+                id="slider-vol-density"
+                label="光の筋の濃さ"
+                valueText={state.lighting.volumetricDensity.toFixed(2)}
+                value={state.lighting.volumetricDensity}
+                min={0.1}
+                max={2.0}
+                step={0.05}
+                disabled={!state.lighting.volumetricEnabled}
+                onChange={(v) => onUpdateLighting({ volumetricDensity: v })}
+              />
+              <SliderRow
+                id="slider-dust-amount"
+                label="空気中の埃の量"
+                valueText={`${Math.round(state.lighting.dustAmount * 100)}%`}
+                value={state.lighting.dustAmount}
+                min={0}
+                max={1.5}
+                step={0.05}
+                disabled={!state.lighting.volumetricEnabled}
+                onChange={(v) => onUpdateLighting({ dustAmount: v })}
+              />
+            </div>
+
+            {/* Ambient Occlusion */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <h3 className="text-xs font-semibold text-zinc-200">
+                Ambient Occlusion（接地・陰影）
+              </h3>
+              <ToggleRow
+                id="toggle-ao"
+                label="スクリーンスペース AO (GTAO)"
+                checked={state.lighting.aoEnabled}
+                onChange={(v) => onUpdateLighting({ aoEnabled: v })}
+              />
+              <SliderRow
+                id="slider-ao-intensity"
+                label="AO の強さ"
+                valueText={state.lighting.aoIntensity.toFixed(2)}
+                value={state.lighting.aoIntensity}
+                min={0}
+                max={2.0}
+                step={0.05}
+                disabled={!state.lighting.aoEnabled}
+                onChange={(v) => onUpdateLighting({ aoIntensity: v })}
+              />
+              <SliderRow
+                id="slider-ao-radius"
+                label="AO の範囲"
+                valueText={`${state.lighting.aoRadius.toFixed(2)}m`}
+                value={state.lighting.aoRadius}
+                min={0.15}
+                max={1.2}
+                step={0.03}
+                disabled={!state.lighting.aoEnabled}
+                onChange={(v) => onUpdateLighting({ aoRadius: v })}
+              />
+            </div>
+
+            {/* Classroom Ceiling Fluorescent Lights */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Lightbulb className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                <span>教室の天井照明</span>
+              </div>
+              <ToggleRow
+                id="toggle-ceiling-lights"
+                label="天井蛍光灯を点灯"
+                description="オフにすると窓の外光と蝋燭の陰影が際立ちます"
+                checked={state.lighting.ceilingLightsOn}
+                onChange={(v) => onUpdateLighting({ ceilingLightsOn: v })}
+              />
+              <SliderRow
+                id="slider-ceiling-intensity"
+                label="蛍光灯の明るさ"
+                valueText={state.lighting.ceilingIntensity.toFixed(2)}
+                value={state.lighting.ceilingIntensity}
+                min={0.1}
+                max={2.4}
+                step={0.05}
+                disabled={!state.lighting.ceilingLightsOn}
+                onChange={(v) => onUpdateLighting({ ceilingIntensity: v })}
+              />
+              <SliderRow
+                id="slider-ceiling-warmth"
+                label="照明の色温度（昼白色 ↔ 電球色）"
+                valueText={`${Math.round(state.lighting.ceilingWarmth * 100)}%`}
+                value={state.lighting.ceilingWarmth}
+                min={0}
+                max={1}
+                step={0.05}
+                disabled={!state.lighting.ceilingLightsOn}
+                onChange={(v) => onUpdateLighting({ ceilingWarmth: v })}
+              />
+            </div>
+
+            {/* Post-Processing & Cinema Color Grading */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <h3 className="text-xs font-semibold text-zinc-200">
+                映像効果（Bloom・トーンマッピング）
+              </h3>
+              <ToggleRow
+                id="toggle-bloom"
+                label="Bloom（光のにじみ）"
+                checked={state.lighting.bloomEnabled}
+                onChange={(v) => onUpdateLighting({ bloomEnabled: v })}
+              />
+              <SliderRow
+                id="slider-bloom-strength"
+                label="Bloom の強さ"
+                valueText={state.lighting.bloomStrength.toFixed(2)}
+                value={state.lighting.bloomStrength}
+                min={0}
+                max={1.2}
+                step={0.02}
+                disabled={!state.lighting.bloomEnabled}
+                onChange={(v) => onUpdateLighting({ bloomStrength: v })}
+              />
+              <SliderRow
+                id="slider-exposure"
+                label="露出 (Exposure)"
+                valueText={state.lighting.exposure.toFixed(2)}
+                value={state.lighting.exposure}
+                min={0.45}
+                max={2.0}
+                step={0.05}
+                onChange={(v) => onUpdateLighting({ exposure: v })}
+              />
+              <SliderRow
+                id="slider-contrast"
+                label="コントラスト"
+                valueText={state.lighting.contrast.toFixed(2)}
+                value={state.lighting.contrast}
+                min={0.75}
+                max={1.45}
+                step={0.02}
+                onChange={(v) => onUpdateLighting({ contrast: v })}
+              />
+              <SliderRow
+                id="slider-color-tone"
+                label="色調（寒色 ↔ 暖色）"
+                valueText={`${state.lighting.colorTone >= 0 ? '+' : ''}${state.lighting.colorTone.toFixed(2)}`}
+                value={state.lighting.colorTone}
+                min={-1.0}
+                max={1.0}
+                step={0.05}
+                onChange={(v) => onUpdateLighting({ colorTone: v })}
+              />
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'CANDLES' && (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Flame className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+                <span>紙の四隅の蝋燭（4本）</span>
+              </div>
+              <span className="text-[11px] font-mono-tabular text-zinc-400">
+                {state.candles.individualLit.filter(Boolean).length}/4 点灯
+              </span>
+            </div>
+
+            {/* All Candles Ignite / Extinguish */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateCandles({
+                    lit: true,
+                    individualLit: [true, true, true, true],
+                  })
+                }
+                className={`py-2 px-2.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                  state.candles.individualLit.every(Boolean)
+                    ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                    : 'bg-[#171b24] border-white/12 text-zinc-200 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                すべて点火
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateCandles({
+                    lit: false,
+                    individualLit: [false, false, false, false],
+                  })
+                }
+                className={`py-2 px-2.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                  state.candles.individualLit.every((v) => !v)
+                    ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                    : 'bg-[#171b24] border-white/12 text-zinc-200 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                すべて消火
+              </button>
+            </div>
+
+            {/* Individual Candle Ignite / Extinguish */}
+            <div className="p-2.5 rounded-lg bg-[#0d1016] border border-white/10 space-y-2">
+              <span className="block text-[11px] font-semibold text-zinc-300">
+                個別の蝋燭操作
+              </span>
+              <div className="space-y-1.5">
+                {CANDLE_CORNER_LABELS.map((label, idx) => {
+                  const isLit = state.candles.individualLit[idx] ?? state.candles.lit;
+                  return (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-white/6 last:border-b-0"
+                    >
+                      <span className="text-[11px] text-zinc-200 truncate">
+                        {label}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={`${label}を点火`}
+                          aria-pressed={isLit}
+                          onClick={() =>
+                            onUpdateCandles(
+                              setSingleCandleLit(state.candles, idx, true),
+                            )
+                          }
+                          className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                            isLit
+                              ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                              : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          点火
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${label}を消火`}
+                          aria-pressed={!isLit}
+                          onClick={() =>
+                            onUpdateCandles(
+                              setSingleCandleLit(state.candles, idx, false),
+                            )
+                          }
+                          className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                            !isLit
+                              ? 'bg-zinc-200 border-zinc-200 text-zinc-950 font-semibold'
+                              : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          消火
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Timed Candle Ignition / Extinguish Sequence */}
+            <CandleSequencePanel
+              settings={candleSequenceSettings}
+              playback={candleSequencePlayback}
+              individualLit={state.candles.individualLit}
+              onUpdateSettings={onUpdateCandleSequence}
+              onPlay={onPlayCandleSequence}
+              onPause={onPauseCandleSequence}
+              onResume={onResumeCandleSequence}
+              onStop={onStopCandleSequence}
+              onReplay={onReplayCandleSequence}
+            />
+
+            {/* Ignition / Extinguish Animation & Smoke Settings */}
+            <div className="pt-3 border-t border-white/10 space-y-1.5">
+              <h3 className="text-xs font-semibold text-zinc-200">
+                点火・消火アニメーションと煙
+              </h3>
+
+              <ToggleRow
+                id="toggle-candle-transition-anim"
+                label="点火・消火アニメーション"
+                description="虚空からの瞬間発火・風吹き消え・立ち昇る煙を演出します"
+                checked={state.candles.transitionAnimationEnabled}
+                onChange={(v) =>
+                  onUpdateCandles({ transitionAnimationEnabled: v })
+                }
+              />
+
+              <SliderRow
+                id="slider-candle-ignite-speed"
+                label="点火速度（所要時間）"
+                valueText={`${state.candles.igniteDurationSec.toFixed(2)}秒`}
+                value={state.candles.igniteDurationSec}
+                min={0.1}
+                max={1.8}
+                step={0.02}
+                disabled={!state.candles.transitionAnimationEnabled}
+                onChange={(v) => onUpdateCandles({ igniteDurationSec: v })}
+              />
+
+              <SliderRow
+                id="slider-candle-extinguish-speed"
+                label="消火速度（所要時間）"
+                valueText={`${state.candles.extinguishDurationSec.toFixed(2)}秒`}
+                value={state.candles.extinguishDurationSec}
+                min={0.1}
+                max={1.5}
+                step={0.02}
+                disabled={!state.candles.transitionAnimationEnabled}
+                onChange={(v) => onUpdateCandles({ extinguishDurationSec: v })}
+              />
+
+              <ToggleRow
+                id="toggle-candle-smoke"
+                label="煙のエフェクト"
+                description="消火時に芯の先端から細い煙が立ち上ります"
+                checked={state.candles.smokeEnabled}
+                onChange={(v) => onUpdateCandles({ smokeEnabled: v })}
+              />
+
+              <SliderRow
+                id="slider-candle-smoke-density"
+                label="煙の濃さ"
+                valueText={`${Math.round(state.candles.smokeDensity * 100)}%`}
+                value={state.candles.smokeDensity}
+                min={0.1}
+                max={2.0}
+                step={0.05}
+                disabled={!state.candles.smokeEnabled}
+                onChange={(v) => onUpdateCandles({ smokeDensity: v })}
+              />
+
+              <SliderRow
+                id="slider-candle-smoke-duration"
+                label="煙の持続時間"
+                valueText={`${state.candles.smokeDurationSec.toFixed(1)}秒`}
+                value={state.candles.smokeDurationSec}
+                min={1.0}
+                max={5.0}
+                step={0.1}
+                disabled={!state.candles.smokeEnabled}
+                onChange={(v) => onUpdateCandles({ smokeDurationSec: v })}
+              />
+            </div>
+
+            {/* Existing Flame Controls */}
+            <div className="pt-3 border-t border-white/10 space-y-1">
+              <h3 className="text-xs font-semibold text-zinc-200 mb-1">
+                炎の表現・光量
+              </h3>
+
+              <SliderRow
+                id="slider-candle-intensity"
+                label="炎の光量"
+                valueText={state.candles.intensity.toFixed(2)}
+                value={state.candles.intensity}
+                min={0.2}
+                max={3.0}
+                step={0.05}
+                disabled={!state.candles.individualLit.some(Boolean)}
+                onChange={(v) => onUpdateCandles({ intensity: v })}
+              />
+
+              <SliderRow
+                id="slider-candle-flicker"
+                label="炎の揺らぎ速度"
+                valueText={`${state.candles.flickerSpeed.toFixed(1)}x`}
+                value={state.candles.flickerSpeed}
+                min={0}
+                max={2.0}
+                step={0.1}
+                disabled={!state.candles.individualLit.some(Boolean)}
+                onChange={(v) => onUpdateCandles({ flickerSpeed: v })}
+              />
+
+              <SliderRow
+                id="slider-candle-warmth"
+                label="炎の色温度"
+                valueText={`${Math.round(state.candles.warmth * 100)}%`}
+                value={state.candles.warmth}
+                min={0}
+                max={1}
+                step={0.05}
+                disabled={!state.candles.individualLit.some(Boolean)}
+                onChange={(v) => onUpdateCandles({ warmth: v })}
+              />
+
+              <SliderRow
+                id="slider-candle-scale"
+                label="炎のサイズ"
+                valueText={`${Math.round(state.candles.flameScale * 100)}%`}
+                value={state.candles.flameScale}
+                min={0.5}
+                max={1.5}
+                step={0.05}
+                disabled={!state.candles.individualLit.some(Boolean)}
+                onChange={(v) => onUpdateCandles({ flameScale: v })}
+              />
+            </div>
+
+            <div className="pt-3 border-t border-white/10">
+              <span className="block text-xs font-medium text-zinc-200 mb-2.5">
+                蝋（ワックス）の色
+              </span>
+              <div className="grid grid-cols-4 gap-2">
+                {WAX_SWATCHES.map((sw) => {
+                  const active = state.candles.waxColor === sw.color;
+                  return (
+                    <button
+                      key={sw.color}
+                      type="button"
+                      onClick={() => onUpdateCandles({ waxColor: sw.color })}
+                      className={`flex flex-col items-center gap-1.5 py-2 px-1 rounded-md border text-[11px] cursor-pointer transition-colors ${
+                        active
+                          ? 'border-[#e5a93c] bg-[#e5a93c]/12 text-white'
+                          : 'border-white/10 bg-[#171b24] text-zinc-300 hover:border-white/25'
+                      }`}
+                    >
+                      <span
+                        className="w-5 h-5 rounded-full border border-white/25"
+                        style={{ backgroundColor: sw.color }}
+                      />
+                      <span>{sw.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'MAGIC' && (
+          <MagicPaperPanel
+            magic={state.magic}
+            burnRuntime={magicBurnRuntime}
+            onUpdateMagic={onUpdateMagic}
+            onTriggerBurnAction={onTriggerMagicBurnAction}
+            onPlayBurn={onPlayMagicBurn}
+            onPauseBurn={onPauseMagicBurn}
+            onReplayBurn={onReplayMagicBurn}
+            onErrorNotice={onErrorNotice}
+          />
+        )}
+
+        {activeTab === 'ENVIRONMENT' && (
+          <section className="space-y-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+              <Sun className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+              <span>時間帯（空・自然光・影が連動）</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5">
+              {TIME_OF_DAY_ORDER.map((tod) => {
+                const preset = TIME_OF_DAY_PRESETS[tod];
+                const active = state.environment.timeOfDay === tod;
+                return (
+                  <button
+                    key={tod}
+                    type="button"
+                    onClick={() => onSelectTimeOfDay(tod)}
+                    className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#e5a93c]/16 border-[#e5a93c] text-white'
+                        : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="w-5 h-5 rounded-md border border-white/20 shrink-0"
+                        style={{
+                          background: `linear-gradient(180deg, ${preset.skyTopColor} 0%, ${preset.skyHorizonColor} 100%)`,
+                        }}
+                      />
+                      <div className="text-left">
+                        <div className="text-xs font-semibold">
+                          {preset.labelJa}
+                          <span className="ml-1.5 text-[11px] font-normal text-zinc-400">
+                            {preset.labelEn}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs text-zinc-400 font-mono-tabular">
+                      {preset.timeHint}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] text-zinc-400 px-1">
+              演出トーン: {currentTodPreset.shadowDarknessNote}
+            </p>
+
+            <div className="pt-2 border-t border-white/10 space-y-1">
+              <SliderRow
+                id="slider-sun-mult"
+                label="窓から差し込む外光の強さ"
+                valueText={`${Math.round(state.environment.sunIntensityMultiplier * 100)}%`}
+                value={state.environment.sunIntensityMultiplier}
+                min={0.2}
+                max={2.0}
+                step={0.05}
+                onChange={(v) =>
+                  onUpdateEnvironment({ sunIntensityMultiplier: v })
+                }
+              />
+              <SliderRow
+                id="slider-fog-density"
+                label="空気感・フォグ濃度"
+                valueText={state.environment.fogDensity.toFixed(3)}
+                value={state.environment.fogDensity}
+                min={0}
+                max={0.05}
+                step={0.002}
+                onChange={(v) => onUpdateEnvironment({ fogDensity: v })}
+              />
+              <SliderRow
+                id="slider-win-reflection"
+                label="窓ガラスの反射"
+                valueText={`${Math.round(state.environment.windowReflection * 100)}%`}
+                value={state.environment.windowReflection}
+                min={0.05}
+                max={1.0}
+                step={0.05}
+                onChange={(v) => onUpdateEnvironment({ windowReflection: v })}
+              />
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'EXTERIOR' && (
+          <ExteriorPanel
+            timeOfDay={state.environment.timeOfDay}
+            exterior={state.exterior}
+            customTrees={customTrees}
+            isImportingTree={isImportingTree}
+            treeImportError={treeImportError}
+            onSelectTimeOfDay={onSelectTimeOfDay}
+            onUpdateExterior={onUpdateExterior}
+            onImportTreeFiles={onImportTreeFiles}
+            onRemoveCustomTree={onRemoveCustomTree}
+          />
+        )}
+
+        {activeTab === 'SKYBOX' && (
+          <SkyboxPanel
+            timeOfDay={state.environment.timeOfDay}
+            skybox={state.skybox}
+            assets={skyboxAssets}
+            isLoading={isSkyboxLoading}
+            loadError={skyboxError}
+            onSelectTimeOfDay={onSelectTimeOfDay}
+            onUpdateSkybox={onUpdateSkybox}
+            onUploadFile={onUploadSkyboxFile}
+            onLoadFromUrl={onLoadSkyboxUrl}
+            onAssignAssetToTime={onAssignSkyboxToTime}
+            onApplyAssetToAllTimes={onApplySkyboxToAllTimes}
+            onRemoveAsset={onRemoveSkyboxAsset}
+            onClearError={onClearSkyboxError}
+          />
+        )}
+
+        {activeTab === 'ASSET MANAGER' && (
+          <AssetManagerPanel
+            assets={assets}
+            placedInstances={placedInstances}
+            slotReplacements={slotReplacements}
+            selectedAssetId={selectedAssetId}
+            selectedInstanceId={selectedInstanceId}
+            isImporting={isImportingAsset}
+            importError={assetImportError}
+            onImportFiles={onImportModelFiles}
+            onSelectAsset={onSelectAsset}
+            onUpdateAssetMeta={onUpdateAssetMeta}
+            onUpdateAssetMaterial={onUpdateAssetMaterial}
+            onResetAssetMaterial={onResetAssetMaterial}
+            onRemoveAsset={onRemoveAsset}
+            onPlaceInstance={onPlaceInstance}
+            onSelectInstance={onSelectInstance}
+            onUpdateInstanceTransform={onUpdateInstanceTransform}
+            onToggleInstanceVisibility={onToggleInstanceVisibility}
+            onFocusInstance={onFocusInstance}
+            onRemoveInstance={onRemoveInstance}
+            onReplaceSlot={onReplaceSlot}
+          />
+        )}
+      </div>
+    </aside>
+  );
+};

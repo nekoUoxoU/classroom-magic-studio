@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_MATERIAL_OVERRIDE,
+  DEFAULT_SLOT_REPLACEMENTS,
+  clampMaterialOverride,
+  clampTransform,
+  clearAssetFromReplacements,
+  computeFitScale,
+  computeSlotFitScale,
+  createPlacedInstance,
+  detectModelFormat,
+  evaluateAssetBudget,
+  sanitizeAssetName,
+} from './assets';
+import { DESK_DIMENSIONS } from './presets';
+import type { ImportedAssetMeta } from './types';
+
+const SAMPLE_ASSET: ImportedAssetMeta = {
+  id: 'asset-1',
+  name: 'Antique Desk',
+  format: 'glb',
+  fileSizeBytes: 256000,
+  previewUrl: null,
+  author: 'Studio Artist',
+  license: 'CC-BY-4.0',
+  notes: '',
+  stats: {
+    triangles: 4200,
+    meshCount: 3,
+    textureCount: 2,
+    maxTextureSize: 1024,
+    dimensions: [1.4, 1.5, 1.0],
+    pbrChannels: {
+      baseColor: true,
+      roughness: true,
+      metalness: false,
+      normalMap: true,
+      emissiveMap: false,
+    },
+  },
+  materialOverride: DEFAULT_MATERIAL_OVERRIDE,
+  createdAt: 1000,
+};
+
+test('detectModelFormat prioritizes glb/gltf and rejects unsupported files', () => {
+  assert.equal(detectModelFormat('desk.glb'), 'glb');
+  assert.equal(detectModelFormat('CHAIR.GLTF'), 'gltf');
+  assert.equal(detectModelFormat('model.obj'), null);
+  assert.equal(sanitizeAssetName('  my_desk_v2.glb '), 'my_desk_v2');
+});
+
+test('computeFitScale and computeSlotFitScale scale arbitrary dimensions cleanly', () => {
+  const s = computeFitScale([2.0, 4.0, 1.0], 0.8);
+  assert.equal(s, 0.2);
+
+  const [sx, sy, sz] = computeSlotFitScale([1.36, 1.48, 0.96], 'studentDesk');
+  assert.ok(Math.abs(sy - DESK_DIMENSIONS.height / 1.48) < 0.001);
+  assert.ok(sx > 0 && sz > 0);
+});
+
+test('createPlacedInstance places floor and ritualDesk instances within classroom bounds', () => {
+  const floorInst = createPlacedInstance(SAMPLE_ASSET, 0, 'floor');
+  assert.equal(floorInst.transform.position[1], 0);
+  const deskInst = createPlacedInstance(SAMPLE_ASSET, 1, 'ritualDesk');
+  assert.equal(deskInst.transform.position[1], DESK_DIMENSIONS.height);
+});
+
+test('clampTransform and clampMaterialOverride enforce safe ranges', () => {
+  const t = clampTransform({
+    position: [20, -2, -20],
+    rotationDeg: [300, -250, 45],
+    scale: 0.0001,
+  });
+  assert.deepEqual(t.position, [4.7, 0, -6.2]);
+  assert.deepEqual(t.rotationDeg, [180, -180, 45]);
+  assert.equal(t.scale, 0.02);
+
+  const mat = clampMaterialOverride({
+    roughnessFactor: 5,
+    metalnessFactor: -1,
+    normalScale: 2.2,
+    emissiveFactor: 9,
+  });
+  assert.equal(mat.roughnessFactor, 2);
+  assert.equal(mat.metalnessFactor, 0);
+  assert.equal(mat.normalScale, 2.2);
+  assert.equal(mat.emissiveFactor, 3);
+});
+
+test('clearAssetFromReplacements unassigns deleted asset across all slots', () => {
+  const slots = {
+    ...DEFAULT_SLOT_REPLACEMENTS,
+    studentDesk: 'asset-1',
+    candle: 'asset-2',
+  };
+  const updated = clearAssetFromReplacements(slots, 'asset-1');
+  assert.equal(updated.studentDesk, null);
+  assert.equal(updated.candle, 'asset-2');
+});
+
+test('evaluateAssetBudget flags high-poly or oversized-texture models', () => {
+  assert.equal(evaluateAssetBudget(SAMPLE_ASSET.stats).level, 'optimal');
+  assert.equal(
+    evaluateAssetBudget({ ...SAMPLE_ASSET.stats, triangles: 120000 }).level,
+    'heavy',
+  );
+});

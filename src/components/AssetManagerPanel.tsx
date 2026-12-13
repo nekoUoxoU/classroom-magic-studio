@@ -1,0 +1,764 @@
+import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Box,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Loader2,
+  PackagePlus,
+  Replace,
+  RotateCcw,
+  Sliders,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  DEFAULT_MATERIAL_OVERRIDE,
+  REPLACEMENT_SLOT_INFO,
+  evaluateAssetBudget,
+  formatBytes,
+} from '../studio/assets';
+import { DESK_DIMENSIONS } from '../studio/presets';
+import type {
+  AssetMaterialOverride,
+  AssetTransform,
+  ImportedAssetMeta,
+  PlacedAssetInstance,
+  ReplacementSlot,
+  SlotReplacementMap,
+} from '../studio/types';
+
+interface AssetManagerPanelProps {
+  assets: ImportedAssetMeta[];
+  placedInstances: PlacedAssetInstance[];
+  slotReplacements: SlotReplacementMap;
+  selectedAssetId: string | null;
+  selectedInstanceId: string | null;
+  isImporting: boolean;
+  importError: string | null;
+  onImportFiles: (files: FileList | File[]) => void;
+  onSelectAsset: (assetId: string | null) => void;
+  onUpdateAssetMeta: (
+    assetId: string,
+    patch: Partial<Pick<ImportedAssetMeta, 'author' | 'license' | 'notes'>>,
+  ) => void;
+  onUpdateAssetMaterial: (
+    assetId: string,
+    patch: Partial<AssetMaterialOverride>,
+  ) => void;
+  onResetAssetMaterial: (assetId: string) => void;
+  onRemoveAsset: (assetId: string) => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk') => void;
+  onSelectInstance: (instanceId: string | null) => void;
+  onUpdateInstanceTransform: (
+    instanceId: string,
+    patch: Partial<AssetTransform>,
+  ) => void;
+  onToggleInstanceVisibility: (instanceId: string) => void;
+  onFocusInstance: (instanceId: string) => void;
+  onRemoveInstance: (instanceId: string) => void;
+  onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+}
+
+const SLOT_ORDER: ReplacementSlot[] = [
+  'studentDesk',
+  'studentChair',
+  'candle',
+  'chalkboard',
+  'window',
+  'curtain',
+];
+
+interface MiniSliderProps {
+  id: string;
+  label: string;
+  valueText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (val: number) => void;
+}
+
+const MiniSlider: React.FC<MiniSliderProps> = ({
+  id,
+  label,
+  valueText,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}) => (
+  <div className="py-1">
+    <div className="flex items-center justify-between mb-1">
+      <label htmlFor={id} className="text-[11px] font-medium text-zinc-300">
+        {label}
+      </label>
+      <span className="text-[11px] text-zinc-300 font-mono-tabular">
+        {valueText}
+      </span>
+    </div>
+    <input
+      id={id}
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="studio-slider"
+    />
+  </div>
+);
+
+export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
+  assets,
+  placedInstances,
+  slotReplacements,
+  selectedAssetId,
+  selectedInstanceId,
+  isImporting,
+  importError,
+  onImportFiles,
+  onSelectAsset,
+  onUpdateAssetMeta,
+  onUpdateAssetMaterial,
+  onResetAssetMaterial,
+  onRemoveAsset,
+  onPlaceInstance,
+  onSelectInstance,
+  onUpdateInstanceTransform,
+  onToggleInstanceVisibility,
+  onFocusInstance,
+  onRemoveInstance,
+  onReplaceSlot,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const selectedInstance =
+    placedInstances.find((i) => i.id === selectedInstanceId) ?? null;
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      onImportFiles(e.target.files);
+    }
+    e.target.value = '';
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onImportFiles(e.dataTransfer.files);
+    }
+  };
+
+  const updatePosAxis = (
+    inst: PlacedAssetInstance,
+    axis: 0 | 1 | 2,
+    val: number,
+  ) => {
+    const next: [number, number, number] = [...inst.transform.position];
+    next[axis] = val;
+    onUpdateInstanceTransform(inst.id, { position: next });
+  };
+
+  const updateRotAxis = (
+    inst: PlacedAssetInstance,
+    axis: 0 | 1 | 2,
+    val: number,
+  ) => {
+    const next: [number, number, number] = [...inst.transform.rotationDeg];
+    next[axis] = val;
+    onUpdateInstanceTransform(inst.id, { rotationDeg: next });
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* 1. Upload Zone */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+            <PackagePlus className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+            <span>3Dモデル読み込み (GLB / glTF)</span>
+          </h3>
+          <span className="text-[10px] text-zinc-400 font-mono-tabular">
+            {assets.length} 件登録
+          </span>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp"
+          onChange={handleFileChange}
+          className="hidden"
+          aria-label="GLBまたはglTFモデルファイルを選択"
+        />
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={handleDrop}
+          className={`rounded-lg border border-dashed p-3 text-center transition-colors ${
+            dragOver
+              ? 'border-[#e5a93c] bg-[#e5a93c]/10'
+              : 'border-white/15 bg-[#171b24]'
+          }`}
+        >
+          <button
+            type="button"
+            disabled={isImporting}
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold bg-[#e5a93c] text-zinc-950 rounded-md hover:bg-[#eeb955] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            {isImporting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>
+              {isImporting ? 'モデルを読み込み中...' : 'GLB / glTF をアップロード'}
+            </span>
+          </button>
+          <p className="text-[10px] text-zinc-400 mt-2 leading-relaxed">
+            .glb 推奨（.gltf は .bin・テクスチャと同時選択可）
+          </p>
+        </div>
+
+        {importError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-rose-500/40 bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-200"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{importError}</span>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Imported Asset Library */}
+      <section className="pt-3 border-t border-white/10 space-y-2.5">
+        <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+          <Box className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+          <span>読み込んだモデル一覧</span>
+        </h3>
+
+        {assets.length === 0 ? (
+          <p className="text-[11px] text-zinc-400 bg-[#171b24] border border-white/8 rounded-md px-3 py-3">
+            まだ外部モデルは読み込まれていません。GLB/glTFファイルを追加すると、教室への配置や既存家具との置き換えが行えます。
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {assets.map((asset) => {
+              const isSelected = selectedAssetId === asset.id;
+              const budget = evaluateAssetBudget(asset.stats);
+              const channels: string[] = [];
+              if (asset.stats.pbrChannels.baseColor) channels.push('BaseColor');
+              if (asset.stats.pbrChannels.roughness) channels.push('Roughness');
+              if (asset.stats.pbrChannels.metalness) channels.push('Metalness');
+              if (asset.stats.pbrChannels.normalMap) channels.push('Normal');
+              if (asset.stats.pbrChannels.emissiveMap) channels.push('Emissive');
+
+              return (
+                <div
+                  key={asset.id}
+                  className={`rounded-lg border p-2.5 space-y-2.5 transition-colors ${
+                    isSelected
+                      ? 'bg-[#1a1f2b] border-[#e5a93c]/70'
+                      : 'bg-[#171b24] border-white/10'
+                  }`}
+                >
+                  <div className="flex gap-2.5">
+                    {/* 3D Preview Thumbnail */}
+                    <div className="w-[72px] h-[54px] shrink-0 rounded border border-white/10 bg-[#0d1016] overflow-hidden flex items-center justify-center">
+                      {asset.previewUrl ? (
+                        <img
+                          src={asset.previewUrl}
+                          alt={`${asset.name} プレビュー`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Box className="w-5 h-5 text-zinc-500" aria-hidden="true" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-1.5">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-zinc-100 truncate">
+                            {asset.name}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 font-mono-tabular mt-0.5">
+                            {asset.format.toUpperCase()} · {formatBytes(asset.fileSizeBytes)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveAsset(asset.id)}
+                          aria-label={`モデル「${asset.name}」を削除`}
+                          className="p-1 text-zinc-400 hover:text-rose-400 rounded transition-colors cursor-pointer shrink-0"
+                          title="モデルを削除（置換スロットも標準に戻ります）"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      <div className="text-[10px] text-zinc-400 font-mono-tabular mt-1">
+                        {asset.stats.triangles.toLocaleString()} tris ·{' '}
+                        {asset.stats.meshCount} mesh ·{' '}
+                        {asset.stats.textureCount} tex
+                      </div>
+                      <div className="text-[10px] text-zinc-400 truncate mt-0.5">
+                        PBR: {channels.length > 0 ? channels.join(' / ') : 'Standard Color'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {budget.level === 'heavy' && (
+                    <div className="flex items-center gap-1.5 text-[10px] text-amber-300 bg-amber-950/35 border border-amber-500/30 rounded px-2 py-1">
+                      <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>{budget.message}</span>
+                    </div>
+                  )}
+
+                  {/* Placement + Material/License Expand Controls */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onPlaceInstance(asset.id, 'floor')}
+                      className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      床に配置
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlaceInstance(asset.id, 'ritualDesk')}
+                      className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      机上に配置
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectAsset(isSelected ? null : asset.id)}
+                      aria-expanded={isSelected}
+                      className={`flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium border rounded transition-colors whitespace-nowrap cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#e5a93c]/20 border-[#e5a93c] text-[#f5ca73]'
+                          : 'bg-[#12151c] border-white/10 text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <Sliders className="w-3 h-3" aria-hidden="true" />
+                      <span>材質・情報</span>
+                    </button>
+                  </div>
+
+                  {/* Expanded Material Overrides & Author/License Info */}
+                  {isSelected && (
+                    <div className="pt-2.5 border-t border-white/10 space-y-3">
+                      {/* Author & License */}
+                      <div className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold text-zinc-200">
+                          作者・ライセンス情報
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div>
+                            <label
+                              htmlFor={`asset-author-${asset.id}`}
+                              className="block text-[10px] text-zinc-400 mb-0.5"
+                            >
+                              作者
+                            </label>
+                            <input
+                              id={`asset-author-${asset.id}`}
+                              type="text"
+                              value={asset.author}
+                              onChange={(e) =>
+                                onUpdateAssetMeta(asset.id, { author: e.target.value })
+                              }
+                              placeholder="作者名"
+                              className="w-full bg-[#0d1016] border border-white/12 rounded px-2 py-1 text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[#e5a93c]"
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`asset-license-${asset.id}`}
+                              className="block text-[10px] text-zinc-400 mb-0.5"
+                            >
+                              ライセンス
+                            </label>
+                            <input
+                              id={`asset-license-${asset.id}`}
+                              type="text"
+                              value={asset.license}
+                              onChange={(e) =>
+                                onUpdateAssetMeta(asset.id, { license: e.target.value })
+                              }
+                              placeholder="CC-BY / 商用可 など"
+                              className="w-full bg-[#0d1016] border border-white/12 rounded px-2 py-1 text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-[#e5a93c]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* PBR Material Adjustment */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-zinc-200">
+                            PBR マテリアル調整
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onResetAssetMaterial(asset.id)}
+                            className="flex items-center gap-1 text-[10px] text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                            <span>初期化</span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between py-1">
+                          <label
+                            htmlFor={`mat-tint-${asset.id}`}
+                            className="text-[11px] text-zinc-300"
+                          >
+                            ベースカラー補正
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-zinc-400 font-mono-tabular">
+                              {asset.materialOverride.colorTint}
+                            </span>
+                            <input
+                              id={`mat-tint-${asset.id}`}
+                              type="color"
+                              value={asset.materialOverride.colorTint}
+                              onChange={(e) =>
+                                onUpdateAssetMaterial(asset.id, {
+                                  colorTint: e.target.value,
+                                })
+                              }
+                              className="w-6 h-5 bg-transparent border border-white/20 rounded cursor-pointer"
+                            />
+                          </div>
+                        </div>
+
+                        <MiniSlider
+                          id={`mat-rough-${asset.id}`}
+                          label="Roughness 倍率"
+                          valueText={`${asset.materialOverride.roughnessFactor.toFixed(2)}x`}
+                          value={asset.materialOverride.roughnessFactor}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          onChange={(v) =>
+                            onUpdateAssetMaterial(asset.id, { roughnessFactor: v })
+                          }
+                        />
+                        <MiniSlider
+                          id={`mat-metal-${asset.id}`}
+                          label="Metalness 倍率"
+                          valueText={`${asset.materialOverride.metalnessFactor.toFixed(2)}x`}
+                          value={asset.materialOverride.metalnessFactor}
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          onChange={(v) =>
+                            onUpdateAssetMaterial(asset.id, { metalnessFactor: v })
+                          }
+                        />
+                        <MiniSlider
+                          id={`mat-normal-${asset.id}`}
+                          label="Normal Map 強度"
+                          valueText={`${asset.materialOverride.normalScale.toFixed(2)}x`}
+                          value={asset.materialOverride.normalScale}
+                          min={0}
+                          max={3}
+                          step={0.1}
+                          onChange={(v) =>
+                            onUpdateAssetMaterial(asset.id, { normalScale: v })
+                          }
+                        />
+                        <MiniSlider
+                          id={`mat-emissive-${asset.id}`}
+                          label="Emissive 強度"
+                          valueText={`${asset.materialOverride.emissiveFactor.toFixed(2)}x`}
+                          value={asset.materialOverride.emissiveFactor}
+                          min={0}
+                          max={3}
+                          step={0.1}
+                          onChange={(v) =>
+                            onUpdateAssetMaterial(asset.id, { emissiveFactor: v })
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 3. Replace Existing Classroom Objects */}
+      <section className="pt-3 border-t border-white/10 space-y-2.5">
+        <div>
+          <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+            <Replace className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+            <span>既存オブジェクトの置き換え</span>
+          </h3>
+          <p className="text-[10px] text-zinc-400 mt-1">
+            置き換え後も配置・カメラ・照明・蝋燭の炎と光はそのまま機能します
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          {SLOT_ORDER.map((slot) => {
+            const info = REPLACEMENT_SLOT_INFO[slot];
+            const currentId = slotReplacements[slot] ?? '';
+            return (
+              <div
+                key={slot}
+                className="bg-[#171b24] border border-white/10 rounded-md p-2 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={`slot-select-${slot}`}
+                    className="text-[11px] font-semibold text-zinc-200"
+                  >
+                    {info.labelJa}
+                  </label>
+                  {currentId && (
+                    <button
+                      type="button"
+                      onClick={() => onReplaceSlot(slot, null)}
+                      className="text-[10px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      標準に戻す
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  id={`slot-select-${slot}`}
+                  value={currentId}
+                  disabled={assets.length === 0 && !currentId}
+                  onChange={(e) =>
+                    onReplaceSlot(slot, e.target.value ? e.target.value : null)
+                  }
+                  className="w-full bg-[#0d1016] border border-white/12 rounded px-2 py-1.5 text-[11px] text-zinc-100 focus:outline-none focus:border-[#e5a93c] disabled:opacity-50"
+                >
+                  <option value="">標準モデル（デフォルト）</option>
+                  {assets.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.format.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-zinc-400">{info.hint}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4. Placed Scene Instances & Transform Controls */}
+      <section className="pt-3 border-t border-white/10 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-zinc-200">
+            シーン配置済みモデル
+          </h3>
+          <span className="text-[10px] text-zinc-400 font-mono-tabular">
+            {placedInstances.length} 個
+          </span>
+        </div>
+
+        {placedInstances.length === 0 ? (
+          <p className="text-[11px] text-zinc-400">
+            モデル一覧の「床に配置」または「机上に配置」から追加できます。
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {placedInstances.map((inst) => {
+              const isSelected = inst.id === selectedInstanceId;
+              return (
+                <div
+                  key={inst.id}
+                  className={`flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 ${
+                    isSelected
+                      ? 'bg-[#e5a93c]/12 border-[#e5a93c]/70'
+                      : 'bg-[#171b24] border-white/10'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectInstance(inst.id)}
+                    className="flex-1 min-w-0 text-left cursor-pointer"
+                  >
+                    <div className="text-[11px] font-medium text-zinc-100 truncate">
+                      {inst.label}
+                    </div>
+                    <div className="text-[10px] text-zinc-400 font-mono-tabular">
+                      ({inst.transform.position[0].toFixed(2)},{' '}
+                      {inst.transform.position[1].toFixed(2)},{' '}
+                      {inst.transform.position[2].toFixed(2)}) ·{' '}
+                      {inst.transform.scale.toFixed(2)}x
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onFocusInstance(inst.id)}
+                    aria-label={`「${inst.label}」にカメラを合わせる`}
+                    title="カメラをモデルにフォーカス"
+                    className="p-1 text-zinc-400 hover:text-[#e5a93c] rounded cursor-pointer shrink-0"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleInstanceVisibility(inst.id)}
+                    aria-label={
+                      inst.visible
+                        ? `「${inst.label}」を非表示`
+                        : `「${inst.label}」を表示`
+                    }
+                    className="p-1 text-zinc-400 hover:text-white rounded cursor-pointer shrink-0"
+                  >
+                    {inst.visible ? (
+                      <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveInstance(inst.id)}
+                    aria-label={`配置「${inst.label}」を削除`}
+                    className="p-1 text-zinc-400 hover:text-rose-400 rounded cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {selectedInstance && (
+              <div className="bg-[#151922] border border-white/12 rounded-lg p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-zinc-100 truncate">
+                    位置・回転・サイズ調整
+                  </span>
+                  <div className="flex gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => updatePosAxis(selectedInstance, 1, 0)}
+                      className="px-1.5 py-0.5 text-[10px] bg-[#222836] text-zinc-200 rounded hover:bg-[#2c3446] cursor-pointer"
+                    >
+                      床面
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePosAxis(selectedInstance, 1, DESK_DIMENSIONS.height)
+                      }
+                      className="px-1.5 py-0.5 text-[10px] bg-[#222836] text-zinc-200 rounded hover:bg-[#2c3446] cursor-pointer"
+                    >
+                      机面
+                    </button>
+                  </div>
+                </div>
+
+                <MiniSlider
+                  id="inst-pos-x"
+                  label="位置 X (左右)"
+                  valueText={`${selectedInstance.transform.position[0].toFixed(2)} m`}
+                  value={selectedInstance.transform.position[0]}
+                  min={-4.0}
+                  max={4.0}
+                  step={0.02}
+                  onChange={(v) => updatePosAxis(selectedInstance, 0, v)}
+                />
+                <MiniSlider
+                  id="inst-pos-y"
+                  label="位置 Y (高さ)"
+                  valueText={`${selectedInstance.transform.position[1].toFixed(2)} m`}
+                  value={selectedInstance.transform.position[1]}
+                  min={0}
+                  max={2.8}
+                  step={0.02}
+                  onChange={(v) => updatePosAxis(selectedInstance, 1, v)}
+                />
+                <MiniSlider
+                  id="inst-pos-z"
+                  label="位置 Z (前後)"
+                  valueText={`${selectedInstance.transform.position[2].toFixed(2)} m`}
+                  value={selectedInstance.transform.position[2]}
+                  min={-4.8}
+                  max={4.8}
+                  step={0.02}
+                  onChange={(v) => updatePosAxis(selectedInstance, 2, v)}
+                />
+
+                <div className="pt-1.5 border-t border-white/8">
+                  <MiniSlider
+                    id="inst-rot-x"
+                    label="回転 X"
+                    valueText={`${Math.round(selectedInstance.transform.rotationDeg[0])}°`}
+                    value={selectedInstance.transform.rotationDeg[0]}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    onChange={(v) => updateRotAxis(selectedInstance, 0, v)}
+                  />
+                  <MiniSlider
+                    id="inst-rot-y"
+                    label="回転 Y"
+                    valueText={`${Math.round(selectedInstance.transform.rotationDeg[1])}°`}
+                    value={selectedInstance.transform.rotationDeg[1]}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    onChange={(v) => updateRotAxis(selectedInstance, 1, v)}
+                  />
+                  <MiniSlider
+                    id="inst-rot-z"
+                    label="回転 Z"
+                    valueText={`${Math.round(selectedInstance.transform.rotationDeg[2])}°`}
+                    value={selectedInstance.transform.rotationDeg[2]}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    onChange={(v) => updateRotAxis(selectedInstance, 2, v)}
+                  />
+                </div>
+
+                <div className="pt-1.5 border-t border-white/8">
+                  <MiniSlider
+                    id="inst-scale"
+                    label="サイズ (Scale)"
+                    valueText={`${selectedInstance.transform.scale.toFixed(2)}x`}
+                    value={selectedInstance.transform.scale}
+                    min={0.02}
+                    max={5.0}
+                    step={0.02}
+                    onChange={(v) =>
+                      onUpdateInstanceTransform(selectedInstance.id, { scale: v })
+                    }
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

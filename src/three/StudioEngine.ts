@@ -1,0 +1,1513 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  DEFAULT_SLOT_REPLACEMENTS,
+  computeSlotFitScale,
+} from '../studio/assets';
+import {
+  QUALITY_CONFIGS,
+  SUN_TARGET_CENTER,
+  computeSunPosition,
+} from '../studio/lighting';
+import {
+  DEFAULT_MAGIC_CIRCLE_URL,
+  DESK_DIMENSIONS,
+  computeCameraPoseForMode,
+  getEnvironmentPreset,
+  normalizeFov,
+} from '../studio/presets';
+import { computeEffectiveFogDensity } from '../studio/exterior';
+import {
+  applyCandleTargetLit,
+  evaluateCandleVisuals,
+  stepCandleLifecycle,
+} from '../studio/candles';
+import { resolveActiveSkyboxAssetId } from '../studio/skybox';
+import {
+  CURTAIN_PANEL_COUNT,
+  WINDOW_BAY_COUNT,
+  computeCurtainPanelWindowOpenness,
+  computeSlidingSashPositions,
+  computeWindowWindCoupling,
+  getTargetBayOpenness,
+  stepWindowOpenness,
+} from '../studio/windAndWindow';
+import {
+  type MagicBurnRuntimeState,
+  createInitialMagicBurnRuntime,
+} from '../studio/magicBurn';
+import type {
+  AssetMaterialOverride,
+  CameraBookmark,
+  CameraMode,
+  CameraPose,
+  CustomTreeAssetMeta,
+  ImportedAssetMeta,
+  MagicBurnAction,
+  PlacedAssetInstance,
+  ReplacementSlot,
+  SkyboxAssetMeta,
+  SlotReplacementMap,
+  StudioState,
+} from '../studio/types';
+import { AssetLibrary } from './AssetLibrary';
+import { ExteriorSystem } from './ExteriorSystem';
+import { PostProcessPipeline } from './PostProcessPipeline';
+import { SkyboxSystem } from './SkyboxSystem';
+import { VolumetricRig } from './VolumetricRig';
+import { type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
+import {
+  type TextureBundle,
+  createStudioTextures,
+} from './textures';
+import { MagicExportEngine } from './MagicExportEngine';
+import type {
+  MagicExportConfig,
+  MagicExportProgressState,
+} from '../studio/magicExportTypes';
+
+// Pre-allocated scratch objects to guarantee zero GC inside animation loop
+const _tmpVec3A = new THREE.Vector3();
+const _tmpVec3B = new THREE.Vector3();
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export interface StudioEngineCallbacks {
+  onCameraUserMove?: () => void;
+  onMagicImageError?: (msg: string) => void;
+  onPaperImageError?: (msg: string) => void;
+  onMagicBurnChange?: (burnState: MagicBurnRuntimeState) => void;
+  onContextLost?: (lost: boolean) => void;
+}
+
+export class StudioEngine {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private pmremEnv: THREE.WebGLRenderTarget;
+  private textures: TextureBundle;
+  private classroom: ClassroomRig;
+  private exteriorSystem: ExteriorSystem;
+  private skyboxSystem: SkyboxSystem;
+  private volumetricRig: VolumetricRig;
+  private postProcess: PostProcessPipeline;
+  private assetLibrary: AssetLibrary;
+  private placedAssetsGroup: THREE.Group;
+  private placedEntries = new Map<string, { root: THREE.Group; assetId: string }>();
+  private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
+  private isSoftwareGl: boolean;
+  private callbacks: StudioEngineCallbacks;
+
+  // Lighting rig
+  private sunLight: THREE.DirectionalLight;
+  private sunDirVec = new THREE.Vector3(-0.9, 0.25, 0.1).normalize();
+  private hemiLight: THREE.HemisphereLight;
+  private windowFillLight: THREE.PointLight;
+  private ambientLight: THREE.AmbientLight;
+  private fog: THREE.FogExp2;
+  private currentShadowMapSize = 2048;
+  private currentPixelRatio = 1;
+
+  // Camera transition state
+  private transitionActive = false;
+  private transitionTargetPos = new THREE.Vector3();
+  private transitionTargetLook = new THREE.Vector3();
+  private transitionTargetFov = 40;
+
+  // Loop & lifecycle
+  private state: StudioState;
+  private bayCurrentOpenness: number[];
+  private curtainWindElapsedSec = 0;
+  private curtainWindEnvelope = 0;
+  private frameId = 0;
+  private disposed = false;
+  private lastTimeMs = performance.now();
+  private elapsedSimSec = 0;
+  private elapsedWallSec = 0;
+  private resizeObserver: ResizeObserver;
+  private lastNotifiedMagicBurn: MagicBurnRuntimeState =
+    createInitialMagicBurnRuntime();
+  private lastMagicBurnNotifyMs = 0;
+
+  constructor(
+    container: HTMLElement,
+    initialState: StudioState,
+    callbacks: StudioEngineCallbacks = {},
+  ) {
+    this.container = container;
+    (window as unknown as { __STUDIO_ENGINE__?: StudioEngine }).__STUDIO_ENGINE__ = this;
+    this.state = initialState;
+    this.bayCurrentOpenness = Array.from({ length: WINDOW_BAY_COUNT }, (_, i) =>
+      getTargetBayOpenness(initialState.windows, i),
+    );
+    this.curtainWindEnvelope = initialState.curtainWind.enabled
+      ? initialState.curtainWind.strength
+      : 0;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+    const qCfg =
+      QUALITY_CONFIGS[initialState.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = initialState.lighting.exposure;
+    this.currentPixelRatio = this.isSoftwareGl
+      ? 1
+      : Math.min(window.devicePixelRatio, qCfg.pixelRatioCap);
+    this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = initialState.lighting.shadowsEnabled;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const canvas = this.renderer.domElement;
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.setAttribute('data-testid', 'studio-webgl-canvas');
+    container.appendChild(canvas);
+
+    canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.scene = new THREE.Scene();
+
+    // Studio RoomEnvironment reflections (for wood floor, steel desk legs, aluminum frames & glass)
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.pmremEnv = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.pmremEnv.texture;
+    this.scene.environmentIntensity = 0.55;
+    pmremGenerator.dispose();
+
+    // Fog matched to time-of-day horizon
+    const envPreset = getEnvironmentPreset(initialState.environment.timeOfDay);
+    this.fog = new THREE.FogExp2(envPreset.fogColor, initialState.environment.fogDensity);
+    this.scene.fog = this.fog;
+
+    // Camera & OrbitControls
+    const initPose = computeCameraPoseForMode(
+      initialState.camera.mode,
+      initialState.camera.fov,
+    );
+    this.camera = new THREE.PerspectiveCamera(initPose.fov, width / height, 0.05, 155);
+    this.camera.position.set(...initPose.position);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.target.set(...initPose.target);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = initialState.camera.damping;
+    this.controls.screenSpacePanning = true;
+    this.controls.minDistance = 0.25;
+    this.controls.maxDistance = 10.8;
+    this.controls.maxPolarAngle = Math.PI * 0.88;
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    this.controls.update();
+
+    this.controls.addEventListener('start', () => {
+      if (this.transitionActive) {
+        this.transitionActive = false;
+      }
+      this.callbacks.onCameraUserMove?.();
+    });
+
+    // Procedural PBR Textures & Classroom Geometry
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.textures = createStudioTextures(maxAniso);
+    this.classroom = buildClassroomScene(this.textures, this.isSoftwareGl, maxAniso);
+    this.scene.add(this.classroom.root);
+
+    // Independent Exterior Scenery (Sky Shader, Clouds, Trees, Wind, Ridges)
+    this.exteriorSystem = new ExteriorSystem(maxAniso, this.isSoftwareGl);
+    this.scene.add(this.exteriorSystem.root);
+
+    // External Equirectangular Skybox & HDRI IBL System
+    this.skyboxSystem = new SkyboxSystem(this.renderer, maxAniso);
+    this.scene.add(this.skyboxSystem.skyboxMesh);
+
+    // Floating sunlit dust motes
+    this.volumetricRig = new VolumetricRig(this.textures.dustSpriteMap);
+    this.scene.add(this.volumetricRig.points);
+
+    // External 3D Asset Library & Placed Instances Container
+    this.assetLibrary = new AssetLibrary(this.renderer, this.pmremEnv.texture);
+    this.placedAssetsGroup = new THREE.Group();
+    this.placedAssetsGroup.name = 'PlacedAssetsGroup';
+    this.scene.add(this.placedAssetsGroup);
+
+    // Primary Exterior DirectionalLight (sole shadow caster for high performance & crisp window bands)
+    const sCfg =
+      QUALITY_CONFIGS[initialState.lighting.shadowQuality] ?? QUALITY_CONFIGS.HIGH;
+    this.currentShadowMapSize = this.isSoftwareGl
+      ? Math.min(1024, sCfg.shadowMapSize)
+      : sCfg.shadowMapSize;
+
+    this.sunLight = new THREE.DirectionalLight(
+      initialState.lighting.sunColor,
+      initialState.lighting.sunIntensity,
+    );
+    this.sunLight.castShadow = initialState.lighting.shadowsEnabled;
+    this.sunLight.shadow.mapSize.set(
+      this.currentShadowMapSize,
+      this.currentShadowMapSize,
+    );
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 38;
+    // Orthographic shadow frustum wrapped closely around expanded classroom interior
+    this.sunLight.shadow.camera.left = -7.4;
+    this.sunLight.shadow.camera.right = 7.4;
+    this.sunLight.shadow.camera.top = 6.2;
+    this.sunLight.shadow.camera.bottom = -6.2;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.014;
+    this.sunLight.shadow.radius = initialState.lighting.shadowSoftness;
+    this.sunLight.shadow.intensity = initialState.lighting.shadowDarkness;
+    this.sunLight.target.position.set(...SUN_TARGET_CENTER);
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.hemiLight = new THREE.HemisphereLight(
+      envPreset.hemiSkyColor,
+      envPreset.hemiGroundColor,
+      envPreset.hemiIntensity,
+    );
+    this.scene.add(this.hemiLight);
+
+    this.windowFillLight = new THREE.PointLight(
+      envPreset.windowFillColor,
+      envPreset.windowFillIntensity,
+      14,
+      1.3,
+    );
+    this.windowFillLight.position.set(-4.0, 1.85, 0.0);
+    this.scene.add(this.windowFillLight);
+
+    this.ambientLight = new THREE.AmbientLight(
+      envPreset.ambientColor,
+      envPreset.ambientIntensity,
+    );
+    this.scene.add(this.ambientLight);
+
+    // Post-processing composer (GTAO -> Shadow-Raymarched Volumetric Rays -> Bloom -> ACES Output -> Grading)
+    this.postProcess = new PostProcessPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.sunLight,
+      width,
+      height,
+    );
+
+    // Apply initial state (initializes 14:9 parchment paper, magic circle, sliding windows, wind & lights)
+    this.applyState(initialState);
+    this.updateWindowsAndCurtainWind(0);
+
+    // Pre-compile shaders on GPU to eliminate first-frame stutter
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    this.lastTimeMs = performance.now();
+    this.tick();
+  }
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.callbacks.onContextLost?.(true);
+  };
+
+  private handleContextRestored = () => {
+    this.callbacks.onContextLost?.(false);
+    this.lastTimeMs = performance.now();
+    this.tick();
+  };
+
+  public handleResize(): void {
+    if (this.disposed) return;
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    const qCfg =
+      QUALITY_CONFIGS[this.state.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
+    const nextPixelRatio = this.isSoftwareGl
+      ? 1
+      : Math.min(window.devicePixelRatio, qCfg.pixelRatioCap);
+
+    const canvas = this.renderer.domElement;
+    const targetW = Math.floor(width * nextPixelRatio);
+    const targetH = Math.floor(height * nextPixelRatio);
+    if (
+      canvas.width === targetW &&
+      canvas.height === targetH &&
+      this.currentPixelRatio === nextPixelRatio
+    ) {
+      return;
+    }
+
+    this.currentPixelRatio = nextPixelRatio;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.renderer.setSize(width, height);
+    this.postProcess.setSize(width, height, this.currentPixelRatio);
+    this.renderCurrentFrame(0);
+  }
+
+  public triggerMagicAppearAnimation(): void {
+    this.triggerMagicBurnAction('appear');
+  }
+
+  public getMagicBurnState(): MagicBurnRuntimeState {
+    return this.classroom.ritualPaperRig.getBurnState();
+  }
+
+  public getMagicCircleMaps(): {
+    circleMap: THREE.CanvasTexture | null;
+    emissiveMaskMap: THREE.CanvasTexture | null;
+    normalMap: THREE.CanvasTexture | null;
+  } {
+    return this.classroom.ritualPaperRig.getMagicCircleMaps();
+  }
+
+  private exportEngine: MagicExportEngine | null = null;
+
+  public async exportMagicAnimation(
+    config: MagicExportConfig,
+    onProgress: (state: MagicExportProgressState) => void,
+  ): Promise<MagicExportProgressState> {
+    if (!this.exportEngine) {
+      this.exportEngine = new MagicExportEngine();
+    }
+    const maps = this.getMagicCircleMaps();
+    return this.exportEngine.export(config, this.state.magic, maps, onProgress);
+  }
+
+  public cancelMagicExport(): void {
+    this.exportEngine?.cancel();
+  }
+
+  public triggerMagicBurnAction(action: MagicBurnAction): MagicBurnRuntimeState {
+    const next = this.classroom.ritualPaperRig.triggerBurnAction(action);
+    this.notifyMagicBurnImmediate(next);
+    this.renderCurrentFrame(0);
+    return next;
+  }
+
+  public playMagicBurn(): MagicBurnRuntimeState {
+    const next = this.classroom.ritualPaperRig.playBurn();
+    this.notifyMagicBurnImmediate(next);
+    this.renderCurrentFrame(0);
+    return next;
+  }
+
+  public pauseMagicBurn(): MagicBurnRuntimeState {
+    const next = this.classroom.ritualPaperRig.pauseBurn();
+    this.notifyMagicBurnImmediate(next);
+    this.renderCurrentFrame(0);
+    return next;
+  }
+
+  public replayMagicBurn(): MagicBurnRuntimeState {
+    const next = this.classroom.ritualPaperRig.replayBurn();
+    this.notifyMagicBurnImmediate(next);
+    this.renderCurrentFrame(0);
+    return next;
+  }
+
+  private notifyMagicBurnImmediate(next: MagicBurnRuntimeState): void {
+    this.lastNotifiedMagicBurn = next;
+    this.lastMagicBurnNotifyMs = performance.now();
+    this.callbacks.onMagicBurnChange?.(next);
+  }
+
+  private maybeNotifyMagicBurn(next: MagicBurnRuntimeState): void {
+    const changedPhase =
+      next.status !== this.lastNotifiedMagicBurn.status ||
+      next.action !== this.lastNotifiedMagicBurn.action;
+    const now = performance.now();
+    if (
+      changedPhase ||
+      (next.status === 'playing' && now - this.lastMagicBurnNotifyMs >= 110) ||
+      (next.status !== 'playing' &&
+        Math.abs(next.progress - this.lastNotifiedMagicBurn.progress) > 0.001)
+    ) {
+      this.notifyMagicBurnImmediate(next);
+    }
+  }
+
+  public applyState(nextState: StudioState): void {
+    const prevQuality = this.state.lighting.qualityPreset;
+    this.state = nextState;
+
+    // 1. SCENE controls
+    this.classroom.otherDesksGroup.visible = nextState.scene.showOtherDesks;
+    this.classroom.ritualChairGroup.visible = nextState.scene.showRitualChair;
+    this.classroom.curtainsGroup.visible = nextState.scene.showCurtains;
+
+    const open = nextState.scene.curtainOpenness;
+    const widthScale = 1.0 - open * 0.68;
+    for (const panel of this.classroom.curtainPanels) {
+      panel.scale.x = widthScale;
+      const baseZ = Number(panel.userData.baseZ ?? 0);
+      const shift = open * 0.28 * (baseZ >= 0 ? 1 : -1);
+      panel.position.z = baseZ + shift * 0.15;
+    }
+
+    const cbMat = this.classroom.chalkboardMesh.material as THREE.MeshStandardMaterial;
+    const desiredCbMap = nextState.scene.chalkboardNotesVisible
+      ? this.textures.chalkboardWithNotesMap
+      : this.textures.chalkboardCleanMap;
+    if (cbMat.map !== desiredCbMap) {
+      cbMat.map = desiredCbMap;
+      cbMat.needsUpdate = true;
+    }
+
+    // 1b. FRONT-WALL & REAR-AREA SCHOOL PROPS & EQUIPMENT VISIBILITY
+    const sp = nextState.schoolProps;
+    this.classroom.schoolProps.clockGroup.visible = sp.showClock;
+    this.classroom.schoolProps.speakersGroup.visible = sp.showSpeakers;
+    this.classroom.schoolProps.bulletinBoardsGroup.visible = sp.showBulletinBoards;
+    this.classroom.schoolProps.noticesGroup.visible =
+      sp.showBulletinBoards && sp.showNotices;
+    this.classroom.schoolProps.otherEquipmentGroup.visible = sp.showOtherEquipment;
+    this.classroom.rearEquipment.rearBulletinBoardGroup.visible =
+      sp.showRearBulletinBoard;
+    this.classroom.rearEquipment.cleaningLockerGroup.visible =
+      sp.showCleaningLocker;
+    this.classroom.rearEquipment.openStorageShelfGroup.visible =
+      sp.showOpenStorageShelf;
+
+    // 1c. CLASSROOM CLUTTER & LIVED-IN PROPS (Master + 4 Subcategories)
+    const cm = sp.showClutterMaster;
+    this.classroom.clutter.root.visible = cm;
+    this.classroom.clutter.studentBelongingsGroup.visible = cm && sp.showStudentBelongings;
+    this.classroom.clutter.schoolEquipmentGroup.visible = cm && sp.showSchoolEquipment;
+    this.classroom.clutter.rearLockerPropsGroup.visible = cm && sp.showRearLockerProps;
+    this.classroom.clutter.otherDailyPropsGroup.visible = cm && sp.showOtherDailyProps;
+
+    // 2. CAMERA settings
+    this.controls.dampingFactor = nextState.camera.damping;
+    const desiredFov = normalizeFov(nextState.camera.fov);
+    if (!this.transitionActive && Math.abs(this.camera.fov - desiredFov) > 0.1) {
+      this.camera.fov = desiredFov;
+      this.camera.updateProjectionMatrix();
+    } else if (this.transitionActive) {
+      this.transitionTargetFov = desiredFov;
+    }
+
+    // 3. QUALITY & SHADOW RESOLUTION
+    const qCfg =
+      QUALITY_CONFIGS[nextState.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
+    const shadowCfg =
+      QUALITY_CONFIGS[nextState.lighting.shadowQuality] ?? qCfg;
+    const targetShadowSize = this.isSoftwareGl
+      ? Math.min(1024, shadowCfg.shadowMapSize)
+      : shadowCfg.shadowMapSize;
+
+    if (targetShadowSize !== this.currentShadowMapSize) {
+      this.currentShadowMapSize = targetShadowSize;
+      this.sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+      this.sunLight.shadow.needsUpdate = true;
+    }
+
+    if (prevQuality !== nextState.lighting.qualityPreset) {
+      this.handleResize();
+    }
+
+    // 4. ENVIRONMENT, SUNLIGHT & NATURAL WINDOW LIGHTING
+    const preset = getEnvironmentPreset(nextState.environment.timeOfDay);
+    const sunMult = nextState.environment.sunIntensityMultiplier;
+    const sunPos = computeSunPosition(
+      nextState.lighting.sunElevationDeg,
+      nextState.lighting.sunAzimuthDeg,
+      SUN_TARGET_CENTER,
+      18,
+    );
+
+    this.sunDirVec
+      .set(
+        sunPos[0] - SUN_TARGET_CENTER[0],
+        sunPos[1] - SUN_TARGET_CENTER[1],
+        sunPos[2] - SUN_TARGET_CENTER[2],
+      )
+      .normalize();
+
+    this.fog.color.set(
+      nextState.exterior.atmosphere.hazeColorOverride ?? preset.fogColor,
+    );
+    this.fog.density = computeEffectiveFogDensity(nextState.exterior.atmosphere);
+    this.scene.fog = nextState.exterior.atmosphere.fogEnabled ? this.fog : null;
+
+    this.sunLight.color.set(nextState.lighting.sunColor);
+    this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult;
+    this.sunLight.position.set(...sunPos);
+    this.sunLight.target.position.set(...SUN_TARGET_CENTER);
+    this.sunLight.castShadow = nextState.lighting.shadowsEnabled;
+    this.sunLight.shadow.radius = nextState.lighting.shadowSoftness;
+    this.sunLight.shadow.intensity = nextState.lighting.shadowDarkness;
+
+    this.hemiLight.color.set(preset.hemiSkyColor);
+    this.hemiLight.groundColor.set(preset.hemiGroundColor);
+    this.hemiLight.intensity = preset.hemiIntensity * (0.65 + 0.35 * sunMult);
+
+    this.windowFillLight.color.set(nextState.lighting.sunColor);
+    this.windowFillLight.intensity =
+      preset.windowFillIntensity * (0.65 + 0.35 * sunMult);
+
+    this.ambientLight.color.set(preset.ambientColor);
+    this.ambientLight.intensity = preset.ambientIntensity;
+
+    this.syncSkyboxAndEnvironment();
+
+    for (const gMat of this.classroom.windowGlassMaterials) {
+      gMat.envMapIntensity = 0.4 + nextState.environment.windowReflection * 1.6;
+      gMat.reflectivity = 0.2 + nextState.environment.windowReflection * 0.8;
+    }
+
+    // 5. CLASSROOM ARTIFICIAL LIGHTING & EXPOSURE
+    this.renderer.toneMappingExposure = nextState.lighting.exposure;
+    this.renderer.shadowMap.enabled = nextState.lighting.shadowsEnabled;
+
+    _tmpColorA.setHex(0xe2eeff);
+    _tmpColorB.setHex(0xffe0b2);
+    _tmpColorA.lerp(_tmpColorB, nextState.lighting.ceilingWarmth);
+
+    const ceilOn = nextState.lighting.ceilingLightsOn;
+    const ceilInt = ceilOn ? nextState.lighting.ceilingIntensity : 0;
+    this.classroom.ceilingTubeMaterial.emissive.copy(_tmpColorA);
+    this.classroom.ceilingTubeMaterial.emissiveIntensity = ceilOn
+      ? 1.15 + ceilInt * 0.65
+      : 0.0;
+
+    for (const cl of this.classroom.ceilingFillLights) {
+      cl.color.copy(_tmpColorA);
+      cl.intensity = ceilInt * 3.8;
+    }
+
+    // 6. CANDLES (per-candle ignition/extinguish transitions, wax & light sync)
+    _tmpColorA.setHex(0xffb56b);
+    _tmpColorB.setHex(0xff6b1a);
+    _tmpColorA.lerp(_tmpColorB, nextState.candles.warmth);
+
+    this.classroom.candles.forEach((c, idx) => {
+      c.waxMaterial.color.set(nextState.candles.waxColor);
+      c.waxMaterial.emissive.copy(_tmpColorA);
+      c.light.color.copy(_tmpColorA);
+      (c.haloSprite.material as THREE.SpriteMaterial).color.copy(_tmpColorA);
+
+      const targetLit = nextState.candles.individualLit[idx] ?? nextState.candles.lit;
+      c.runtime = applyCandleTargetLit(c.runtime, targetLit, nextState.candles);
+    });
+    this.updateCandleFlicker(0);
+
+    // 7. MAGIC CIRCLE & 14:9 PARCHMENT PAPER
+    this.classroom.ritualPaperRig.syncState(
+      nextState.magic,
+      this.classroom.candles,
+      DEFAULT_MAGIC_CIRCLE_URL,
+      (msg) => this.callbacks.onPaperImageError?.(msg),
+      (msg) => this.callbacks.onMagicImageError?.(msg),
+    );
+    if (this.classroom.ritualPaperRig.getBurnState().status === 'paused') {
+      this.renderCurrentFrame(0);
+    }
+  }
+
+  public setCameraMode(mode: CameraMode, instant = false): void {
+    const pose = computeCameraPoseForMode(mode, this.state.camera.fov);
+    this.moveCameraToPose(pose, instant);
+  }
+
+  public goToBookmark(bookmark: CameraBookmark, instant = false): void {
+    this.moveCameraToPose(
+      {
+        position: bookmark.position,
+        target: bookmark.target,
+        fov: bookmark.fov,
+      },
+      instant,
+    );
+  }
+
+  public moveCameraToPose(pose: CameraPose, instant = false): void {
+    if (instant || this.isSoftwareGl) {
+      this.transitionActive = false;
+      this.camera.position.set(...pose.position);
+      this.controls.target.set(...pose.target);
+      this.camera.fov = normalizeFov(pose.fov);
+      this.camera.updateProjectionMatrix();
+      this.controls.update();
+      this.clampCameraInsideRoom();
+      this.renderCurrentFrame(0);
+      return;
+    }
+
+    this.transitionTargetPos.set(...pose.position);
+    this.transitionTargetLook.set(...pose.target);
+    this.transitionTargetFov = normalizeFov(pose.fov);
+    this.transitionActive = true;
+  }
+
+  public getCurrentCameraPose(): CameraPose {
+    return {
+      position: [
+        this.camera.position.x,
+        this.camera.position.y,
+        this.camera.position.z,
+      ],
+      target: [
+        this.controls.target.x,
+        this.controls.target.y,
+        this.controls.target.z,
+      ],
+      fov: Math.round(this.camera.fov),
+    };
+  }
+
+  public captureSnapshot(): string {
+    this.renderCurrentFrame();
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
+  public getCanvasElement(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  public async importModelFiles(
+    files: FileList | File[],
+  ): Promise<ImportedAssetMeta> {
+    return this.assetLibrary.importFiles(files);
+  }
+
+  public async importTreeFiles(
+    files: FileList | File[],
+  ): Promise<CustomTreeAssetMeta> {
+    return this.exteriorSystem.importTreeFiles(files);
+  }
+
+  public removeCustomTree(treeId: string): void {
+    this.exteriorSystem.removeCustomTree(treeId);
+  }
+
+  private syncSkyboxAndEnvironment(): void {
+    const activeAssetId = resolveActiveSkyboxAssetId(
+      this.state.skybox,
+      this.state.environment.timeOfDay,
+    );
+    if (activeAssetId) {
+      void this.skyboxSystem
+        .ensureTierLoaded(activeAssetId, this.state.skybox.resolutionTier)
+        .then(() => {
+          if (!this.disposed) {
+            this.applySkyboxSyncImmediate();
+          }
+        });
+    }
+    this.applySkyboxSyncImmediate();
+  }
+
+  private applySkyboxSyncImmediate(): void {
+    const activeAssetId = resolveActiveSkyboxAssetId(
+      this.state.skybox,
+      this.state.environment.timeOfDay,
+    );
+    const skySync = this.skyboxSystem.sync(
+      activeAssetId,
+      this.state.skybox,
+      this.camera.position,
+    );
+    this.exteriorSystem.setExternalSkyboxActive(
+      skySync.skyboxVisible,
+      this.state.skybox.keepProceduralForeground,
+    );
+
+    const envByTod: Record<string, number> = {
+      morning: 0.34,
+      day: 0.42,
+      evening: 0.24,
+      night: 0.14,
+      midnight: 0.08,
+    };
+    const baseTodEnv = envByTod[this.state.environment.timeOfDay] ?? 0.24;
+    const ceilingBoost = this.state.lighting.ceilingLightsOn ? 0.24 : 0;
+
+    if (
+      skySync.skyboxVisible &&
+      skySync.activeKind === 'hdri' &&
+      skySync.hdriEnvTexture &&
+      this.state.skybox.envLightingEnabled
+    ) {
+      this.scene.environment = skySync.hdriEnvTexture;
+      this.scene.environmentRotation.set(
+        0,
+        THREE.MathUtils.degToRad(this.state.skybox.envRotationDeg),
+        0,
+      );
+      this.scene.environmentIntensity = Math.min(
+        3.0,
+        this.state.skybox.envIntensity * (0.45 + 0.55 * (baseTodEnv / 0.42)) +
+          ceilingBoost,
+      );
+    } else {
+      this.scene.environment = this.pmremEnv.texture;
+      this.scene.environmentRotation.set(0, 0, 0);
+      this.scene.environmentIntensity = Math.min(
+        0.75,
+        baseTodEnv + ceilingBoost,
+      );
+    }
+  }
+
+  public async loadSkyboxFile(file: File): Promise<{
+    meta: SkyboxAssetMeta;
+    buffer: ArrayBuffer | null;
+  }> {
+    const meta = await this.skyboxSystem.loadFromFile(
+      file,
+      this.state.skybox.resolutionTier,
+    );
+    return { meta, buffer: this.skyboxSystem.getAssetBuffer(meta.id) };
+  }
+
+  public async loadSkyboxUrl(url: string): Promise<{
+    meta: SkyboxAssetMeta;
+    buffer: ArrayBuffer;
+  }> {
+    return this.skyboxSystem.loadFromUrl(url, this.state.skybox.resolutionTier);
+  }
+
+  public async restoreSkyboxRecord(
+    meta: SkyboxAssetMeta,
+    buffer: ArrayBuffer,
+  ): Promise<SkyboxAssetMeta> {
+    const restored = await this.skyboxSystem.restoreStoredRecord(
+      meta,
+      buffer,
+      this.state.skybox.resolutionTier,
+    );
+    this.syncSkyboxAndEnvironment();
+    return restored;
+  }
+
+  public removeSkyboxAsset(assetId: string): void {
+    this.skyboxSystem.removeAsset(assetId);
+    this.syncSkyboxAndEnvironment();
+  }
+
+  public updateAssetMaterial(
+    assetId: string,
+    override: AssetMaterialOverride,
+  ): void {
+    this.assetLibrary.applyMaterialOverride(assetId, override);
+  }
+
+  public removeImportedAsset(assetId: string): void {
+    for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
+      if (entry.assetId === assetId) {
+        this.placedAssetsGroup.remove(entry.root);
+        this.placedEntries.delete(instId);
+      }
+    }
+
+    const nextSlots: SlotReplacementMap = { ...this.appliedSlotAssets };
+    let slotsChanged = false;
+    for (const slot of Object.keys(nextSlots) as ReplacementSlot[]) {
+      if (nextSlots[slot] === assetId) {
+        nextSlots[slot] = null;
+        slotsChanged = true;
+      }
+    }
+    if (slotsChanged) {
+      this.syncSlotReplacements(nextSlots);
+    }
+
+    this.assetLibrary.removeAsset(assetId);
+  }
+
+  public syncPlacedInstances(instances: PlacedAssetInstance[]): void {
+    const activeIds = new Set(instances.map((i) => i.id));
+    for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
+      if (!activeIds.has(instId)) {
+        this.placedAssetsGroup.remove(entry.root);
+        this.placedEntries.delete(instId);
+      }
+    }
+
+    for (const inst of instances) {
+      let entry = this.placedEntries.get(inst.id);
+      if (entry && entry.assetId !== inst.assetId) {
+        this.placedAssetsGroup.remove(entry.root);
+        this.placedEntries.delete(inst.id);
+        entry = undefined;
+      }
+
+      if (!entry) {
+        const clone = this.assetLibrary.cloneTemplate(inst.assetId);
+        if (!clone) continue;
+        const wrapper = new THREE.Group();
+        wrapper.name = `PlacedAsset_${inst.id}`;
+        wrapper.add(clone);
+        this.placedAssetsGroup.add(wrapper);
+        entry = { root: wrapper, assetId: inst.assetId };
+        this.placedEntries.set(inst.id, entry);
+      }
+
+      const [px, py, pz] = inst.transform.position;
+      const [rx, ry, rz] = inst.transform.rotationDeg;
+      entry.root.position.set(px, py, pz);
+      entry.root.rotation.set(
+        THREE.MathUtils.degToRad(rx),
+        THREE.MathUtils.degToRad(ry),
+        THREE.MathUtils.degToRad(rz),
+      );
+      entry.root.scale.setScalar(inst.transform.scale);
+      entry.root.visible = inst.visible;
+    }
+  }
+
+  public syncSlotReplacements(slots: SlotReplacementMap): void {
+    const slotKeys: ReplacementSlot[] = [
+      'studentDesk',
+      'studentChair',
+      'candle',
+      'chalkboard',
+      'window',
+      'curtain',
+    ];
+
+    for (const slot of slotKeys) {
+      const nextAssetId = slots[slot] ?? null;
+      if (nextAssetId === this.appliedSlotAssets[slot]) continue;
+      this.applySlotReplacement(slot, nextAssetId);
+      this.appliedSlotAssets[slot] = nextAssetId;
+    }
+  }
+
+  private clearGroupChildren(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+  }
+
+  private applyGenericSlots(
+    slotAnchors: SlotAnchor[],
+    slotType: ReplacementSlot,
+    assetId: string | null,
+    options: { rotateWidthToZ?: boolean; disableTransparentShadows?: boolean } = {},
+  ): { applied: boolean; scale?: [number, number, number]; dims?: [number, number, number] } {
+    const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
+    if (!record) {
+      for (const s of slotAnchors) {
+        this.clearGroupChildren(s.customAnchor);
+        s.defaultGroup.visible = true;
+      }
+      return { applied: false };
+    }
+
+    const dims = record.meta.stats.dimensions;
+    const scale = computeSlotFitScale(dims, slotType);
+
+    for (const s of slotAnchors) {
+      this.clearGroupChildren(s.customAnchor);
+      const clone = this.assetLibrary.cloneTemplate(record.meta.id);
+      if (!clone) {
+        s.defaultGroup.visible = true;
+        continue;
+      }
+
+      if (options.rotateWidthToZ) {
+        clone.rotation.y = dims[0] >= dims[2] ? Math.PI / 2 : 0;
+      }
+      if (slotType === 'curtain') {
+        clone.rotation.y = dims[2] > dims[0] ? Math.PI / 2 : 0;
+      }
+      if (slotType === 'chalkboard') {
+        clone.position.z = (dims[2] * scale[2]) / 2;
+      }
+      if (options.disableTransparentShadows) {
+        clone.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const hasGlass = mats.some(
+            (m) => m && ((m as THREE.Material).transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0.1),
+          );
+          if (hasGlass) {
+            mesh.castShadow = false;
+          }
+        });
+      }
+
+      clone.scale.set(scale[0], scale[1], scale[2]);
+      s.customAnchor.add(clone);
+      s.defaultGroup.visible = false;
+    }
+
+    return { applied: true, scale, dims };
+  }
+
+  private applySlotReplacement(
+    slot: ReplacementSlot,
+    assetId: string | null,
+  ): void {
+    if (slot === 'studentDesk') {
+      const res = this.applyGenericSlots(
+        this.classroom.deskSlots,
+        'studentDesk',
+        assetId,
+      );
+      if (res.applied && res.scale && res.dims) {
+        const customTopY = Math.max(0.15, res.dims[1] * res.scale[1]);
+        this.classroom.ritualPropsGroup.position.y =
+          customTopY - DESK_DIMENSIONS.height;
+      } else {
+        this.classroom.ritualPropsGroup.position.y = 0;
+      }
+      return;
+    }
+
+    if (slot === 'studentChair') {
+      this.applyGenericSlots(this.classroom.chairSlots, 'studentChair', assetId);
+      return;
+    }
+
+    if (slot === 'chalkboard') {
+      this.applyGenericSlots(
+        [this.classroom.chalkboardSlot],
+        'chalkboard',
+        assetId,
+      );
+      return;
+    }
+
+    if (slot === 'window') {
+      this.applyGenericSlots(this.classroom.windowSlots, 'window', assetId, {
+        rotateWidthToZ: true,
+        disableTransparentShadows: true,
+      });
+      return;
+    }
+
+    if (slot === 'curtain') {
+      this.applyGenericSlots(this.classroom.curtainSlots, 'curtain', assetId, {
+        rotateWidthToZ: false,
+      });
+      return;
+    }
+
+    if (slot === 'candle') {
+      const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
+      for (const c of this.classroom.candles) {
+        this.clearGroupChildren(c.customBodyAnchor);
+        if (!record) {
+          c.defaultBodyGroup.visible = true;
+          c.flameGroup.position.y = c.baseY;
+          c.smokePoints.position.copy(c.wickTipPos);
+          c.light.position.y = c.baseY + 0.048;
+          continue;
+        }
+
+        const clone = this.assetLibrary.cloneTemplate(record.meta.id);
+        if (!clone) {
+          c.defaultBodyGroup.visible = true;
+          c.flameGroup.position.y = c.baseY;
+          c.smokePoints.position.copy(c.wickTipPos);
+          c.light.position.y = c.baseY + 0.048;
+          continue;
+        }
+
+        const dims = record.meta.stats.dimensions;
+        const scale = computeSlotFitScale(dims, 'candle');
+        clone.scale.set(scale[0], scale[1], scale[2]);
+        c.customBodyAnchor.add(clone);
+        c.defaultBodyGroup.visible = false;
+
+        const localTopY = Math.max(0.025, dims[1] * scale[1]) + 0.002;
+        c.flameGroup.position.y = localTopY;
+        c.smokePoints.position.set(0, localTopY + 0.007, 0);
+        c.light.position.y = localTopY + 0.048;
+      }
+    }
+  }
+
+  public focusOnInstance(instanceId: string): void {
+    const entry = this.placedEntries.get(instanceId);
+    if (!entry) return;
+    entry.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(entry.root);
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    if (box.isEmpty()) {
+      center.copy(entry.root.position);
+      size.set(0.5, 0.5, 0.5);
+    } else {
+      box.getCenter(center);
+      box.getSize(size);
+    }
+
+    const radius = Math.max(0.25, size.length() * 0.72);
+    const camPos: [number, number, number] = [
+      THREE.MathUtils.clamp(center.x + radius * 1.15, -4.55, 4.55),
+      THREE.MathUtils.clamp(center.y + radius * 0.75, 0.35, 2.95),
+      THREE.MathUtils.clamp(center.z + radius * 1.35, -5.95, 5.95),
+    ];
+    this.moveCameraToPose(
+      {
+        position: camPos,
+        target: [
+          THREE.MathUtils.clamp(center.x, -4.5, 4.5),
+          THREE.MathUtils.clamp(center.y, 0.1, 2.9),
+          THREE.MathUtils.clamp(center.z, -6.0, 6.0),
+        ],
+        fov: this.state.camera.fov,
+      },
+      false,
+    );
+  }
+
+  private clampCameraInsideRoom(): void {
+    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -4.5, 4.5);
+    this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -5.95, 5.95);
+
+    this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
+    this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);
+    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -6.1, 6.1);
+  }
+
+  private updateCandleFlicker(dt: number): void {
+    const candlesCfg = this.state.candles;
+
+    // Fast-path skip when every candle is completely unlit, ember cooled, and all smoke dissipated
+    const anyWorkNeeded =
+      dt === 0 ||
+      this.classroom.candles.some(
+        (c) =>
+          c.runtime.phase !== 'unlit' ||
+          c.runtime.smokeActive ||
+          c.runtime.emberActive,
+      );
+    if (!anyWorkNeeded) return;
+
+    const speed = candlesCfg.flickerSpeed;
+    const anyFlameRunning = this.classroom.candles.some(
+      (c) => c.runtime.phase !== 'unlit',
+    );
+    if (dt > 0 && anyFlameRunning) {
+      this.elapsedSimSec += dt;
+    }
+
+    const t = this.elapsedSimSec;
+    const baseInt = candlesCfg.intensity;
+    const warmth = candlesCfg.warmth;
+    const alphaLag = dt > 0 ? 1.0 - Math.exp(-6.0 * dt) : 1.0;
+    const viewportHeight =
+      this.renderer.domElement.height ||
+      Math.max(1, this.container.clientHeight * this.currentPixelRatio);
+
+    for (const c of this.classroom.candles) {
+      const wasActive =
+        c.runtime.phase !== 'unlit' ||
+        c.runtime.smokeActive ||
+        c.runtime.emberActive;
+      if (dt > 0 && wasActive) {
+        c.runtime = stepCandleLifecycle(c.runtime, dt, candlesCfg);
+      }
+
+      const visuals = evaluateCandleVisuals(c.runtime, candlesCfg.smokeEnabled);
+
+      // Update wick ember glow (0 when cooled unlit, 1 when steady lit, peaks briefly on ignite/blow-out)
+      if (c.wickMaterial?.uniforms) {
+        c.wickMaterial.uniforms.uEmberGlow.value = visuals.wickEmberGlow;
+      }
+
+      // Update independent smoke ribbon (drifts toward extinguish wind direction; stops completely once dissipated)
+      if (visuals.smokeVisible) {
+        c.smokePoints.visible = true;
+        c.smokeMaterial.uniforms.uSmokeAge.value = visuals.smokeNormalizedAge;
+        c.smokeMaterial.uniforms.uSmokeDensity.value = candlesCfg.smokeDensity;
+        c.smokeMaterial.uniforms.uViewportHeight.value = viewportHeight;
+        c.smokeMaterial.uniforms.uWindSign.value = visuals.smokeWindSign;
+        c.smokeMaterial.uniforms.uWindStrength.value = visuals.smokeWindStrength;
+      } else {
+        c.smokePoints.visible = false;
+      }
+
+      // Skip flame & light math when flame is completely unlit
+      if (c.runtime.phase === 'unlit') {
+        c.flameGroup.visible = false;
+        c.light.visible = false;
+        c.light.intensity = 0;
+        c.waxMaterial.emissiveIntensity = 0;
+        c.laggedTiltX = 0;
+        c.laggedTiltZ = 0;
+        c.light.position.x = c.defaultLightPos.x;
+        c.light.position.z = c.defaultLightPos.z;
+        continue;
+      }
+
+      const p = c.phaseOffset;
+
+      // Update shader uniforms on realistic flame materials
+      if (c.outerMaterial?.uniforms) {
+        const u = c.outerMaterial.uniforms;
+        u.uTime.value = t;
+        u.uFlickerSpeed.value = speed;
+        u.uIntensity.value = baseInt;
+        u.uWarmth.value = warmth;
+        u.uScaleY.value = visuals.flameScaleY;
+        u.uScaleXZ.value = visuals.flameScaleXZ;
+        u.uFlickerBlend.value = visuals.flickerBlend;
+        u.uWindBend.value = visuals.windBend;
+        u.uWindStretch.value = visuals.windStretch;
+        u.uTurbulence.value = visuals.turbulence;
+        u.uEventSeed.value = visuals.eventSeed;
+        u.uFlameAlpha.value = visuals.flameAlpha;
+        u.uBlueBoost.value = visuals.blueBoost;
+        u.uCoolShift.value = visuals.coolShift;
+        u.uDissolve.value = visuals.dissolve;
+      }
+      if (c.innerMaterial?.uniforms) {
+        const u = c.innerMaterial.uniforms;
+        u.uTime.value = t;
+        u.uFlickerSpeed.value = speed;
+        u.uIntensity.value = baseInt;
+        u.uScaleY.value = visuals.flameScaleY;
+        u.uScaleXZ.value = visuals.flameScaleXZ;
+        u.uFlickerBlend.value = visuals.flickerBlend;
+        u.uWindBend.value = visuals.windBend;
+        u.uWindStretch.value = visuals.windStretch;
+        u.uTurbulence.value = visuals.turbulence;
+        u.uEventSeed.value = visuals.eventSeed;
+        u.uCoreAlpha.value = visuals.innerCoreAlpha;
+        u.uDissolve.value = visuals.dissolve;
+      }
+
+      // Root of flame stays anchored on wick; flameScale preserves aspect ratio without scaling candle/wick/smoke
+      c.flameGroup.visible = visuals.flameVisible;
+      c.flameGroup.scale.setScalar(candlesCfg.flameScale);
+      c.flameGroup.rotation.set(0, 0, 0);
+
+      // Flame tilt & sway for light emission coupling (instant response during wind blow-out & ignition jolt)
+      const activeTiltX =
+        (speed > 0.01
+          ? Math.sin(t * 3.2 + p) * 0.0028 + Math.sin(t * 7.1 + p * 1.5) * 0.0012
+          : 0) * visuals.flickerBlend +
+        visuals.lightOffsetX;
+      const activeTiltZ =
+        (speed > 0.01 ? Math.cos(t * 2.7 + p * 0.8) * 0.0022 : 0) *
+          visuals.flickerBlend +
+        visuals.lightOffsetZ;
+
+      const effectiveLag =
+        c.runtime.phase === 'lit' ? alphaLag : Math.min(1.0, alphaLag * 2.8);
+      c.laggedTiltX = THREE.MathUtils.lerp(c.laggedTiltX, activeTiltX, effectiveLag);
+      c.laggedTiltZ = THREE.MathUtils.lerp(c.laggedTiltZ, activeTiltZ, effectiveLag);
+
+      // Shift light position in direction of tilt / wind gust
+      c.light.position.x = c.defaultLightPos.x + c.laggedTiltX * 2.5;
+      c.light.position.z = c.defaultLightPos.z + c.laggedTiltZ * 2.5;
+
+      // Organic multi-harmonic gentle luminosity variation in sync with flame draft
+      const flicker =
+        (speed > 0.01
+          ? Math.sin(t * 3.4 + p) * 0.055 +
+            Math.sin(t * 7.8 + p * 1.6) * 0.035 +
+            Math.cos(t * 14.2 + p * 0.8) * 0.018
+          : 0) * visuals.flickerBlend;
+
+      const swayMag = Math.sqrt(activeTiltX * activeTiltX + activeTiltZ * activeTiltZ);
+      const swayIntensityMod = 1.0 + (swayMag * 28.0 - 0.05) * 0.35 * visuals.flickerBlend;
+
+      const lightVisible = visuals.lightFactor > 0.002;
+      c.light.visible = lightVisible;
+      c.light.intensity = lightVisible
+        ? Math.max(
+            0.0,
+            baseInt *
+              0.18 *
+              c.baseIntensityFactor *
+              (0.96 + flicker * 0.85) *
+              swayIntensityMod *
+              visuals.lightFactor,
+          )
+        : 0;
+
+      c.waxMaterial.emissiveIntensity =
+        (0.06 + baseInt * 0.06) * Math.min(1.15, visuals.lightFactor);
+
+      const haloMat = c.haloSprite.material as THREE.SpriteMaterial;
+      haloMat.opacity = THREE.MathUtils.clamp(
+        (0.15 + baseInt * 0.06 + flicker * 0.25) * visuals.haloFactor,
+        0.0,
+        0.36,
+      );
+    }
+  }
+
+  private updateWindowsAndCurtainWind(dt: number): void {
+    const { windows, curtainWind, scene } = this.state;
+
+    // 1. Smoothly slide each of the 5 double-sash windows along parallel tracks
+    for (const bay of this.classroom.windowBays) {
+      const target = getTargetBayOpenness(windows, bay.bayIndex);
+      const current =
+        dt > 0
+          ? stepWindowOpenness(
+              this.bayCurrentOpenness[bay.bayIndex] ?? target,
+              target,
+              windows.animationSpeed,
+              dt,
+            )
+          : target;
+      this.bayCurrentOpenness[bay.bayIndex] = current;
+
+      const { leftSashZ, rightSashZ } = computeSlidingSashPositions(current);
+      bay.leftSash.position.z = leftSashZ;
+      bay.rightSash.position.z = rightSashZ;
+    }
+
+    // 2. Smoothly damp curtain wind envelope and couple each panel to adjacent window openings
+    const targetStrength = curtainWind.enabled ? curtainWind.strength : 0;
+    if (dt > 0) {
+      const diff = targetStrength - this.curtainWindEnvelope;
+      if (Math.abs(diff) < 0.002) {
+        this.curtainWindEnvelope = targetStrength;
+      } else {
+        const alpha = 1 - Math.exp(-3.4 * dt);
+        this.curtainWindEnvelope += diff * alpha;
+      }
+    }
+
+    const windUniforms = this.classroom.curtainWindUniforms;
+    const isWindVisible =
+      scene.showCurtains &&
+      (curtainWind.enabled || this.curtainWindEnvelope > 0.002);
+
+    if (!isWindVisible || this.curtainWindEnvelope <= 0.002) {
+      if (!curtainWind.enabled) {
+        this.curtainWindEnvelope = 0;
+      }
+      windUniforms.uWindActive.value = 0;
+      windUniforms.uWindStrength.value = 0;
+      return;
+    }
+
+    if (dt > 0) {
+      this.curtainWindElapsedSec += dt * curtainWind.speed;
+    }
+
+    const weights = windUniforms.uPanelWindWeights.value;
+    for (let i = 0; i < CURTAIN_PANEL_COUNT; i++) {
+      const localOpen = computeCurtainPanelWindowOpenness(
+        this.bayCurrentOpenness,
+        i,
+        curtainWind.directionDeg,
+      );
+      weights[i] = computeWindowWindCoupling(localOpen);
+    }
+
+    windUniforms.uWindActive.value = 1;
+    windUniforms.uWindTime.value = this.curtainWindElapsedSec;
+    windUniforms.uWindStrength.value = this.curtainWindEnvelope;
+    windUniforms.uWindDirRad.value = THREE.MathUtils.degToRad(
+      curtainWind.directionDeg,
+    );
+    windUniforms.uCurtainWidthScale.value = 1.0 - scene.curtainOpenness * 0.68;
+  }
+
+  private renderCurrentFrame(dt = 0): void {
+    const qCfg =
+      QUALITY_CONFIGS[this.state.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
+    const shadowsActive =
+      this.state.lighting.shadowsEnabled && this.renderer.shadowMap.enabled;
+    const preset = getEnvironmentPreset(this.state.environment.timeOfDay);
+    const sunDiscIntensity =
+      preset.sunDiscIntensity *
+      Math.min(1.5, Math.max(0.25, this.state.environment.sunIntensityMultiplier));
+
+    const burnState = this.classroom.ritualPaperRig.updateAnimation(
+      dt,
+      this.state.magic,
+    );
+    if (dt > 0) {
+      this.maybeNotifyMagicBurn(burnState);
+    }
+
+    // Sync sun direction, color, and intensity for backlit curtain translucency
+    this.classroom.curtainSunUniforms.uSunDir.value.copy(this.sunDirVec);
+    this.classroom.curtainSunUniforms.uSunColor.value.copy(this.sunLight.color);
+    this.classroom.curtainSunUniforms.uSunIntensity.value = this.sunLight.intensity;
+
+    // Keep infinite Skybox centered on camera so perspective/angle switches never shift or stretch it
+    this.skyboxSystem.skyboxMesh.position.copy(this.camera.position);
+
+    this.exteriorSystem.update(
+      dt,
+      this.state.exterior,
+      this.state.environment.timeOfDay,
+      this.sunDirVec,
+      this.state.lighting.sunColor,
+      sunDiscIntensity,
+    );
+
+    this.volumetricRig.update({
+      elapsedSec: this.elapsedWallSec,
+      enabled: this.state.lighting.volumetricEnabled,
+      dustAmount: this.state.lighting.dustAmount,
+      maxCountForTier: qCfg.dustCount,
+      color: this.state.lighting.volumetricColor,
+      intensity: this.state.lighting.volumetricIntensity,
+      pixelRatio: this.currentPixelRatio,
+      sunLight: this.sunLight,
+      shadowsActive,
+    });
+
+    this.postProcess.syncSettings(
+      this.state.lighting,
+      this.sunDirVec,
+      this.elapsedWallSec,
+      shadowsActive,
+    );
+    this.postProcess.render();
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+    gl.flush();
+    if (!sync) {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const poll = () => {
+      if (this.disposed) {
+        gl.deleteSync(sync);
+        return;
+      }
+      const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (status === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = (): void => {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const maxDt = this.isSoftwareGl ? 0.10 : 0.05;
+    const dt = Math.min(maxDt, Math.max(0.001, (now - this.lastTimeMs) / 1000));
+    this.lastTimeMs = now;
+    this.elapsedWallSec += dt;
+
+    if (this.transitionActive) {
+      const k = 7.5;
+      const alpha = 1 - Math.exp(-k * dt);
+
+      _tmpVec3A.copy(this.camera.position).lerp(this.transitionTargetPos, alpha);
+      _tmpVec3B.copy(this.controls.target).lerp(this.transitionTargetLook, alpha);
+
+      this.camera.position.copy(_tmpVec3A);
+      this.controls.target.copy(_tmpVec3B);
+
+      if (Math.abs(this.camera.fov - this.transitionTargetFov) > 0.05) {
+        this.camera.fov = THREE.MathUtils.lerp(
+          this.camera.fov,
+          this.transitionTargetFov,
+          alpha,
+        );
+        this.camera.updateProjectionMatrix();
+      }
+
+      const posDist = this.camera.position.distanceToSquared(this.transitionTargetPos);
+      const lookDist = this.controls.target.distanceToSquared(this.transitionTargetLook);
+      if (posDist < 0.00004 && lookDist < 0.00004) {
+        this.camera.position.copy(this.transitionTargetPos);
+        this.controls.target.copy(this.transitionTargetLook);
+        this.camera.fov = this.transitionTargetFov;
+        this.camera.updateProjectionMatrix();
+        this.transitionActive = false;
+      }
+    }
+
+    this.controls.update();
+    this.clampCameraInsideRoom();
+    this.updateCandleFlicker(dt);
+    this.updateWindowsAndCurtainWind(dt);
+    this.renderCurrentFrame(dt);
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    this.controls.dispose();
+
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.postProcess.dispose();
+    this.volumetricRig.dispose();
+    this.exteriorSystem.dispose();
+    this.skyboxSystem.dispose();
+    this.assetLibrary.dispose();
+    this.placedEntries.clear();
+    this.pmremEnv.dispose();
+    this.textures.dispose();
+    this.classroom.dispose();
+    this.renderer.dispose();
+
+    if (canvas.parentElement === this.container) {
+      this.container.removeChild(canvas);
+    }
+  }
+}

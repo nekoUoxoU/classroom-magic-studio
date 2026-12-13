@@ -1,0 +1,846 @@
+import React, { useRef } from 'react';
+import {
+  FileImage,
+  Flame,
+  Layers,
+  Pause,
+  Play,
+  RotateCcw,
+  ScrollText,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import {
+  CIRCLE_COLOR_SWATCHES,
+  GLOW_COLOR_SWATCHES,
+  PAPER_EDGE_STYLES,
+  PAPER_TINT_SWATCHES,
+  computePaperDimensions,
+  isSupportedImageFile,
+} from '../studio/magic';
+import {
+  MAGIC_BURN_DIRECTIONS,
+  type MagicBurnRuntimeState,
+} from '../studio/magicBurn';
+import type { MagicBurnAction, MagicSettings } from '../studio/types';
+
+interface MagicPaperPanelProps {
+  magic: MagicSettings;
+  burnRuntime: MagicBurnRuntimeState;
+  onUpdateMagic: (patch: Partial<MagicSettings>) => void;
+  onTriggerBurnAction: (action: MagicBurnAction) => void;
+  onPlayBurn: () => void;
+  onPauseBurn: () => void;
+  onReplayBurn: () => void;
+  onErrorNotice: (msg: string) => void;
+}
+
+interface MiniSliderProps {
+  id: string;
+  label: string;
+  valueText: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  disabled?: boolean;
+  onChange: (val: number) => void;
+}
+
+const MiniSlider: React.FC<MiniSliderProps> = ({
+  id,
+  label,
+  valueText,
+  value,
+  min,
+  max,
+  step,
+  disabled = false,
+  onChange,
+}) => (
+  <div className={`py-1.5 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
+    <div className="flex items-center justify-between mb-1.5">
+      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
+        {label}
+      </label>
+      <span className="text-[11px] text-zinc-300 font-mono-tabular">
+        {valueText}
+      </span>
+    </div>
+    <input
+      id={id}
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(parseFloat(e.target.value))}
+      className="studio-slider"
+    />
+  </div>
+);
+
+interface MiniToggleProps {
+  id: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}
+
+const MiniToggle: React.FC<MiniToggleProps> = ({
+  id,
+  label,
+  description,
+  checked,
+  onChange,
+}) => (
+  <div className="flex items-center justify-between gap-3 py-1.5">
+    <div className="min-w-0">
+      <label
+        htmlFor={id}
+        className="block text-xs font-medium text-zinc-100 cursor-pointer"
+      >
+        {label}
+      </label>
+      {description && (
+        <p className="text-[11px] text-zinc-400 mt-0.5">{description}</p>
+      )}
+    </div>
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5a93c] ${
+        checked
+          ? 'bg-[#e5a93c] border-[#e5a93c]'
+          : 'bg-zinc-800 border-white/15'
+      }`}
+    >
+      <span
+        className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  </div>
+);
+
+export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
+  magic,
+  burnRuntime,
+  onUpdateMagic,
+  onTriggerBurnAction,
+  onPlayBurn,
+  onPauseBurn,
+  onReplayBurn,
+  onErrorNotice,
+}) => {
+  const paperInputRef = useRef<HTMLInputElement | null>(null);
+  const circleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const burnStatusLabel =
+    burnRuntime.status === 'playing'
+      ? '再生中'
+      : burnRuntime.status === 'paused'
+        ? '停止中'
+        : burnRuntime.status === 'completed'
+          ? '完了'
+          : '待機中';
+
+  const dims = computePaperDimensions(magic.paperSize);
+  const activeEdgeMeta = PAPER_EDGE_STYLES.find(
+    (s) => s.id === magic.paperEdgeStyle,
+  );
+
+  const readFileAsDataUrl = (
+    file: File,
+    onLoaded: (dataUrl: string) => void,
+    kindLabel: string,
+  ) => {
+    if (!isSupportedImageFile(file)) {
+      onErrorNotice(
+        `${kindLabel}の形式が未対応です（PNG / JPG / JPEG / WebP を選択してください）。`,
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        onLoaded(reader.result);
+      } else {
+        onErrorNotice(`${kindLabel}の読み込みに失敗しました。`);
+      }
+    };
+    reader.onerror = () => {
+      onErrorNotice(`${kindLabel}の読み込み中にエラーが発生しました。`);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePaperFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    readFileAsDataUrl(
+      file,
+      (dataUrl) => {
+        onUpdateMagic({
+          paperTextureUrl: dataUrl,
+          paperTextureName: file.name,
+        });
+      },
+      '紙テクスチャ画像',
+    );
+  };
+
+  const handleCircleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    readFileAsDataUrl(
+      file,
+      (dataUrl) => {
+        onUpdateMagic({
+          customImageUrl: dataUrl,
+          customImageName: file.name,
+          visible: true,
+        });
+      },
+      '魔法陣画像',
+    );
+  };
+
+  return (
+    <section className="space-y-5">
+      {/* ======================= */}
+      {/* Section 1: 紙の設定       */}
+      {/* ======================= */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+            <ScrollText className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+            <span>紙の設定</span>
+          </h3>
+          <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded bg-[#1b202b] border border-white/10 text-zinc-300">
+            14:9 固定 ({(dims.width * 100).toFixed(1)}×{(dims.depth * 100).toFixed(1)}cm)
+          </span>
+        </div>
+
+        {/* Paper Texture Upload */}
+        <div className="rounded-lg bg-[#161a23] border border-white/10 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
+              <FileImage className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+              <span>紙テクスチャ画像</span>
+            </span>
+            <span className="text-[10px] text-zinc-400">PNG / JPG / WebP</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 truncate">
+            現在: {magic.paperTextureName ?? 'デフォルト（古びた羊皮紙）'}
+          </p>
+          <input
+            ref={paperInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            onChange={handlePaperFileChange}
+            className="hidden"
+            aria-label="紙テクスチャ画像を選択"
+            data-testid="paper-texture-input"
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => paperInputRef.current?.click()}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#1f2533] hover:bg-[#272f40] text-zinc-100 border border-white/15 rounded-md transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+              <span>紙画像を差し替え</span>
+            </button>
+            {magic.paperTextureUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateMagic({
+                    paperTextureUrl: null,
+                    paperTextureName: null,
+                  })
+                }
+                className="flex items-center justify-center gap-1 px-2.5 py-2 text-xs text-zinc-300 bg-[#12151c] hover:text-white border border-white/12 rounded-md cursor-pointer"
+                title="デフォルトの古びた羊皮紙に戻す"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>戻す</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Paper Color Tone */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-200">紙の色味</span>
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+              <span>カスタム</span>
+              <input
+                type="color"
+                aria-label="紙の色味カスタム"
+                value={magic.paperTint}
+                onChange={(e) => onUpdateMagic({ paperTint: e.target.value })}
+                className="w-6 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {PAPER_TINT_SWATCHES.map((sw) => {
+              const active =
+                magic.paperTint.toLowerCase() === sw.color.toLowerCase();
+              return (
+                <button
+                  key={sw.color}
+                  type="button"
+                  onClick={() => onUpdateMagic({ paperTint: sw.color })}
+                  className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded-md border text-[11px] cursor-pointer transition-colors ${
+                    active
+                      ? 'border-[#e5a93c] bg-[#e5a93c]/14 text-white'
+                      : 'border-white/10 bg-[#171b24] text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  <span
+                    className="w-3 h-3 rounded-full border border-black/30 shrink-0"
+                    style={{ backgroundColor: sw.color }}
+                  />
+                  <span className="truncate">{sw.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Paper Edge Style */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-200">端の形状</span>
+            <span className="text-[11px] text-zinc-400">
+              {activeEdgeMeta?.descJa}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {PAPER_EDGE_STYLES.map((style) => {
+              const active = magic.paperEdgeStyle === style.id;
+              return (
+                <button
+                  key={style.id}
+                  type="button"
+                  onClick={() => onUpdateMagic({ paperEdgeStyle: style.id })}
+                  className={`py-1.5 px-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                      : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  {style.labelJa}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Paper Physical & Material Sliders */}
+        <div className="space-y-0.5 pt-1">
+          <MiniSlider
+            id="slider-paper-size"
+            label="紙のサイズ（14:9維持）"
+            valueText={`${Math.round(magic.paperSize * 100)}%`}
+            value={magic.paperSize}
+            min={0.65}
+            max={1.3}
+            step={0.01}
+            onChange={(v) => onUpdateMagic({ paperSize: v })}
+          />
+          <MiniSlider
+            id="slider-paper-aging"
+            label="経年劣化（シミ・色ムラ・焼け）"
+            valueText={`${Math.round(magic.paperAging * 100)}%`}
+            value={magic.paperAging}
+            min={0}
+            max={1}
+            step={0.02}
+            onChange={(v) => onUpdateMagic({ paperAging: v })}
+          />
+          <MiniSlider
+            id="slider-paper-roughness"
+            label="表面の粗さ（繊維の凹凸）"
+            valueText={`${Math.round(magic.paperRoughness * 100)}%`}
+            value={magic.paperRoughness}
+            min={0.15}
+            max={1}
+            step={0.02}
+            onChange={(v) => onUpdateMagic({ paperRoughness: v })}
+          />
+          <MiniSlider
+            id="slider-paper-thickness"
+            label="紙の厚み"
+            valueText={`${(magic.paperThickness * 1000).toFixed(1)}mm`}
+            value={magic.paperThickness}
+            min={0.0008}
+            max={0.006}
+            step={0.0002}
+            onChange={(v) => onUpdateMagic({ paperThickness: v })}
+          />
+          <MiniSlider
+            id="slider-paper-curl"
+            label="紙の反り（四隅の浮き）"
+            valueText={`${Math.round(magic.paperCurl * 100)}%`}
+            value={magic.paperCurl}
+            min={0}
+            max={1}
+            step={0.02}
+            onChange={(v) => onUpdateMagic({ paperCurl: v })}
+          />
+        </div>
+      </div>
+
+      {/* ======================= */}
+      {/* Section 2: 魔法陣の設定    */}
+      {/* ======================= */}
+      <div className="pt-4 border-t border-white/12 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+            <span>魔法陣の設定</span>
+          </h3>
+          <span className="text-[10px] text-zinc-400 flex items-center gap-1">
+            <Layers className="w-3 h-3" aria-hidden="true" />
+            <span>独立レイヤー</span>
+          </span>
+        </div>
+
+        <MiniToggle
+          id="toggle-magic-visible"
+          label="魔法陣を表示"
+          description="非表示にすると無地の紙のみ撮影できます"
+          checked={magic.visible}
+          onChange={(v) => onUpdateMagic({ visible: v })}
+        />
+
+        {/* Magic Circle Image Upload */}
+        <div className="rounded-lg bg-[#161a23] border border-white/10 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-200">
+              魔法陣画像の差し替え
+            </span>
+            <span className="text-[10px] text-zinc-400">透過PNG対応</span>
+          </div>
+          <p className="text-[11px] text-zinc-400 truncate">
+            現在: {magic.customImageName ?? '初期魔法陣（デフォルト）'}
+          </p>
+          <input
+            ref={circleInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            onChange={handleCircleFileChange}
+            className="hidden"
+            aria-label="魔法陣画像ファイルを選択"
+            data-testid="magic-circle-input"
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => circleInputRef.current?.click()}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#1f2533] hover:bg-[#272f40] text-zinc-100 border border-white/15 rounded-md transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+              <span>魔法陣画像をアップロード</span>
+            </button>
+            {magic.customImageUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateMagic({
+                    customImageUrl: null,
+                    customImageName: null,
+                  })
+                }
+                className="flex items-center justify-center gap-1 px-2.5 py-2 text-xs text-zinc-300 bg-[#12151c] hover:text-white border border-white/12 rounded-md cursor-pointer"
+                title="デフォルトの魔法陣に戻す"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>戻す</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Circle Ink / Line Color */}
+        <div
+          className={`space-y-2 ${!magic.visible ? 'opacity-45 pointer-events-none' : ''}`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-200">魔法陣の色</span>
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+              <span>指定色</span>
+              <input
+                type="color"
+                aria-label="魔法陣の色カスタム"
+                value={magic.circleColor ?? '#281811'}
+                onChange={(e) => onUpdateMagic({ circleColor: e.target.value })}
+                className="w-6 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-6 gap-1">
+            {CIRCLE_COLOR_SWATCHES.map((sw) => {
+              const active =
+                sw.color === null
+                  ? magic.circleColor === null
+                  : magic.circleColor?.toLowerCase() === sw.color.toLowerCase();
+              return (
+                <button
+                  key={sw.label}
+                  type="button"
+                  onClick={() => onUpdateMagic({ circleColor: sw.color })}
+                  className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-md border text-[10px] cursor-pointer transition-colors ${
+                    active
+                      ? 'border-[#e5a93c] bg-[#e5a93c]/14 text-white'
+                      : 'border-white/10 bg-[#171b24] text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border border-white/25"
+                    style={{
+                      background:
+                        sw.color ??
+                        'conic-gradient(#d49a3a, #9e1c24, #42a5e8, #281811, #d49a3a)',
+                    }}
+                  />
+                  <span>{sw.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Transform & Blend Controls */}
+        <div
+          className={`space-y-0.5 ${!magic.visible ? 'opacity-45 pointer-events-none' : ''}`}
+        >
+          <MiniSlider
+            id="slider-magic-scale"
+            label="魔法陣の大きさ"
+            valueText={`${Math.round(magic.circleScale * 100)}%`}
+            value={magic.circleScale}
+            min={0.35}
+            max={1.25}
+            step={0.01}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleScale: v })}
+          />
+          <MiniSlider
+            id="slider-magic-offset-x"
+            label="位置 X（左右）"
+            valueText={`${magic.circleOffsetX >= 0 ? '+' : ''}${Math.round(magic.circleOffsetX * 100)}%`}
+            value={magic.circleOffsetX}
+            min={-0.45}
+            max={0.45}
+            step={0.01}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleOffsetX: v })}
+          />
+          <MiniSlider
+            id="slider-magic-offset-y"
+            label="位置 Y（上下）"
+            valueText={`${magic.circleOffsetY >= 0 ? '+' : ''}${Math.round(magic.circleOffsetY * 100)}%`}
+            value={magic.circleOffsetY}
+            min={-0.45}
+            max={0.45}
+            step={0.01}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleOffsetY: v })}
+          />
+          <MiniSlider
+            id="slider-magic-rotation"
+            label="回転角度"
+            valueText={`${Math.round(magic.circleRotationDeg)}°`}
+            value={magic.circleRotationDeg}
+            min={-180}
+            max={180}
+            step={1}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleRotationDeg: v })}
+          />
+          {(magic.circleOffsetX !== 0 ||
+            magic.circleOffsetY !== 0 ||
+            magic.circleRotationDeg !== 0) && (
+            <div className="pt-1 pb-1">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateMagic({
+                    circleOffsetX: 0,
+                    circleOffsetY: 0,
+                    circleRotationDeg: 0,
+                  })
+                }
+                className="text-[11px] text-zinc-300 hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                位置と回転を中央へリセット
+              </button>
+            </div>
+          )}
+          <MiniSlider
+            id="slider-magic-opacity"
+            label="透明度（不透明度）"
+            valueText={`${Math.round(magic.circleOpacity * 100)}%`}
+            value={magic.circleOpacity}
+            min={0}
+            max={1}
+            step={0.02}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleOpacity: v })}
+          />
+          <MiniSlider
+            id="slider-magic-glow"
+            label="発光強度"
+            valueText={magic.glowIntensity.toFixed(2)}
+            value={magic.glowIntensity}
+            min={0}
+            max={2.5}
+            step={0.05}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ glowIntensity: v })}
+          />
+        </div>
+
+        {/* Glow Color */}
+        <div
+          className={`space-y-2 ${!magic.visible ? 'opacity-45 pointer-events-none' : ''}`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-200">発光色</span>
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+              <span>カスタム</span>
+              <input
+                type="color"
+                aria-label="魔法陣の発光色カスタム"
+                value={magic.glowColor}
+                onChange={(e) => onUpdateMagic({ glowColor: e.target.value })}
+                className="w-6 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {GLOW_COLOR_SWATCHES.map((sw) => {
+              const active =
+                magic.glowColor.toLowerCase() === sw.color.toLowerCase();
+              return (
+                <button
+                  key={sw.color}
+                  type="button"
+                  onClick={() => onUpdateMagic({ glowColor: sw.color })}
+                  className={`flex flex-col items-center gap-1 py-1.5 rounded-md border text-[10px] cursor-pointer ${
+                    active
+                      ? 'border-[#e5a93c] bg-[#e5a93c]/14 text-white'
+                      : 'border-white/10 bg-[#171b24] text-zinc-300'
+                  }`}
+                >
+                  <span
+                    className="w-4 h-4 rounded-full border border-white/25"
+                    style={{ backgroundColor: sw.color }}
+                  />
+                  <span>{sw.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Burn Away Appear / Disappear Controls */}
+        <div
+          className={`pt-3 border-t border-white/10 space-y-3 ${
+            !magic.visible ? 'opacity-45 pointer-events-none' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+              <Flame className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+              <span>Burn Away 出現・消失演出</span>
+            </h4>
+            <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded bg-[#1b202b] border border-white/10 text-zinc-300">
+              {burnRuntime.action === 'appear' ? '出現' : '消失'} · {burnStatusLabel}
+            </span>
+          </div>
+
+          {/* Direction Selector */}
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-zinc-200">
+              進行方向
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {MAGIC_BURN_DIRECTIONS.map((dir) => {
+                const active = magic.burnDirection === dir.id;
+                return (
+                  <button
+                    key={dir.id}
+                    type="button"
+                    disabled={!magic.visible}
+                    onClick={() => onUpdateMagic({ burnDirection: dir.id })}
+                    className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                        : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    {dir.labelJa}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Action Buttons: 出現 / 消失 */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!magic.visible}
+              onClick={() => onTriggerBurnAction('appear')}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                burnRuntime.action === 'appear' && burnRuntime.status === 'playing'
+                  ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                  : 'bg-[#1f2533] hover:bg-[#272f40] border-white/15 text-zinc-100'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>出現</span>
+            </button>
+            <button
+              type="button"
+              disabled={!magic.visible}
+              onClick={() => onTriggerBurnAction('disappear')}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                burnRuntime.action === 'disappear' && burnRuntime.status === 'playing'
+                  ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950'
+                  : 'bg-[#1f2533] hover:bg-[#272f40] border-white/15 text-zinc-100'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>消失</span>
+            </button>
+          </div>
+
+          {/* Playback Controls: 再生 / 停止 / 最初から再生 */}
+          <div className="grid grid-cols-[1fr_1fr_1.45fr] gap-1.5">
+            <button
+              type="button"
+              disabled={!magic.visible || burnRuntime.status === 'playing'}
+              onClick={onPlayBurn}
+              className="flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-md border border-white/15 bg-[#171b24] hover:bg-[#222836] text-zinc-100 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Play className="w-3.5 h-3.5 text-[#e5a93c] shrink-0" aria-hidden="true" />
+              <span>再生</span>
+            </button>
+            <button
+              type="button"
+              disabled={!magic.visible || burnRuntime.status !== 'playing'}
+              onClick={onPauseBurn}
+              className="flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-md border border-white/15 bg-[#171b24] hover:bg-[#222836] text-zinc-100 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Pause className="w-3.5 h-3.5 text-[#e5a93c] shrink-0" aria-hidden="true" />
+              <span>停止</span>
+            </button>
+            <button
+              type="button"
+              disabled={!magic.visible}
+              onClick={onReplayBurn}
+              className="flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium rounded-md border border-white/15 bg-[#171b24] hover:bg-[#222836] text-zinc-100 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-[#e5a93c] shrink-0" aria-hidden="true" />
+              <span>最初から再生</span>
+            </button>
+          </div>
+
+          {/* Progress Readout (0..1) */}
+          <div className="rounded-md bg-[#0e1118] border border-white/10 px-2.5 py-2 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-zinc-300">進行度 (0〜1)</span>
+              <span className="font-mono-tabular text-zinc-200">
+                {burnRuntime.progress.toFixed(2)} ({Math.round(burnRuntime.progress * 100)}%)
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+              <div
+                className="h-full bg-[#e5a93c] transition-[width] duration-75"
+                style={{ width: `${Math.round(burnRuntime.progress * 100)}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Burn Parameters */}
+          <div className="space-y-0.5">
+            <MiniSlider
+              id="slider-burn-speed"
+              label="アニメーション速度"
+              valueText={`${magic.burnSpeed.toFixed(2)}x`}
+              value={magic.burnSpeed}
+              min={0.25}
+              max={2.5}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ burnSpeed: v })}
+            />
+            <MiniSlider
+              id="slider-burn-edge-width"
+              label="燃焼境界の幅"
+              valueText={`${Math.round(magic.burnEdgeWidth * 100)}%`}
+              value={magic.burnEdgeWidth}
+              min={0.02}
+              max={0.22}
+              step={0.01}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ burnEdgeWidth: v })}
+            />
+            <MiniSlider
+              id="slider-burn-irregularity"
+              label="境界の不規則さ"
+              valueText={`${Math.round(magic.burnIrregularity * 100)}%`}
+              value={magic.burnIrregularity}
+              min={0}
+              max={1}
+              step={0.02}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ burnIrregularity: v })}
+            />
+          </div>
+
+          {/* Independent Glow Toggles */}
+          <div className="pt-1 border-t border-white/8 divide-y divide-white/8">
+            <MiniToggle
+              id="toggle-burn-glow"
+              label="境界の発光"
+              description="OFFにしてもBurn Awayの出現・消失自体は動作します"
+              checked={magic.burnGlowEnabled}
+              onChange={(v) => onUpdateMagic({ burnGlowEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-circle-glow"
+              label="魔法陣全体の発光"
+              description="境界の発光とは独立してON/OFFできます"
+              checked={magic.circleGlowEnabled}
+              onChange={(v) => onUpdateMagic({ circleGlowEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-magic-animation"
+              label="発光パルス・アニメーション"
+              description="有効にすると魔法陣の輝きが呼吸するように明滅します"
+              checked={magic.animationEnabled}
+              onChange={(v) => onUpdateMagic({ animationEnabled: v })}
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

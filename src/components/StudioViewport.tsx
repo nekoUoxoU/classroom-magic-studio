@@ -1,0 +1,297 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { CAMERA_MODE_LABELS, TIME_OF_DAY_PRESETS } from '../studio/presets';
+import type { MagicBurnRuntimeState } from '../studio/magicBurn';
+import type {
+  AssetMaterialOverride,
+  CameraBookmark,
+  CameraMode,
+  CameraPose,
+  CustomTreeAssetMeta,
+  ImportedAssetMeta,
+  MagicBurnAction,
+  PlacedAssetInstance,
+  SkyboxAssetMeta,
+  SlotReplacementMap,
+  StudioState,
+} from '../studio/types';
+import { StudioEngine } from '../three/StudioEngine';
+
+export interface StudioEngineApi {
+  setCameraMode: (mode: CameraMode, instant?: boolean) => void;
+  goToBookmark: (bookmark: CameraBookmark) => void;
+  getCurrentPose: () => CameraPose | null;
+  captureSnapshot: () => string | null;
+  triggerMagicAppear: () => void;
+  triggerMagicBurnAction: (action: MagicBurnAction) => void;
+  playMagicBurn: () => void;
+  pauseMagicBurn: () => void;
+  replayMagicBurn: () => void;
+  importModelFiles: (files: FileList | File[]) => Promise<ImportedAssetMeta>;
+  importTreeFiles: (files: FileList | File[]) => Promise<CustomTreeAssetMeta>;
+  removeCustomTree: (treeId: string) => void;
+  updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
+  removeImportedAsset: (assetId: string) => void;
+  focusOnInstance: (instanceId: string) => void;
+  loadSkyboxFile: (
+    file: File,
+  ) => Promise<{ meta: SkyboxAssetMeta; buffer: ArrayBuffer | null }>;
+  loadSkyboxUrl: (
+    url: string,
+  ) => Promise<{ meta: SkyboxAssetMeta; buffer: ArrayBuffer }>;
+  restoreSkyboxRecord: (
+    meta: SkyboxAssetMeta,
+    buffer: ArrayBuffer,
+  ) => Promise<SkyboxAssetMeta>;
+  removeSkyboxAsset: (assetId: string) => void;
+}
+
+interface StudioViewportProps {
+  state: StudioState;
+  placedInstances: PlacedAssetInstance[];
+  slotReplacements: SlotReplacementMap;
+  isPanelOpen: boolean;
+  onTogglePanel: () => void;
+  onSelectCameraMode: (mode: CameraMode) => void;
+  onUserCameraMove: () => void;
+  onEngineReady: (api: StudioEngineApi) => void;
+  onPaperImageError: (msg: string) => void;
+  onMagicImageError: (msg: string) => void;
+  onMagicBurnChange: (burnState: MagicBurnRuntimeState) => void;
+}
+
+const CAMERA_MODES: CameraMode[] = ['overhead', 'angle', 'closeup', 'free'];
+
+export const StudioViewport: React.FC<StudioViewportProps> = ({
+  state,
+  placedInstances,
+  slotReplacements,
+  isPanelOpen,
+  onTogglePanel,
+  onSelectCameraMode,
+  onUserCameraMove,
+  onEngineReady,
+  onPaperImageError,
+  onMagicImageError,
+  onMagicBurnChange,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<StudioEngine | null>(null);
+  const initialStateRef = useRef<StudioState>(state);
+  const callbacksRef = useRef({
+    onUserCameraMove,
+    onEngineReady,
+    onPaperImageError,
+    onMagicImageError,
+    onMagicBurnChange,
+  });
+  callbacksRef.current = {
+    onUserCameraMove,
+    onEngineReady,
+    onPaperImageError,
+    onMagicImageError,
+    onMagicBurnChange,
+  };
+
+  const [contextLost, setContextLost] = useState(false);
+
+  // Mount WebGLRenderer & Three.js scene exactly once
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const engine = new StudioEngine(container, initialStateRef.current, {
+      onCameraUserMove: () => callbacksRef.current.onUserCameraMove(),
+      onPaperImageError: (msg) => callbacksRef.current.onPaperImageError(msg),
+      onMagicImageError: (msg) => callbacksRef.current.onMagicImageError(msg),
+      onMagicBurnChange: (burnState) =>
+        callbacksRef.current.onMagicBurnChange(burnState),
+      onContextLost: (lost) => setContextLost(lost),
+    });
+
+    engineRef.current = engine;
+    (window as unknown as { __STUDIO_ENGINE__?: StudioEngine }).__STUDIO_ENGINE__ = engine;
+    callbacksRef.current.onEngineReady({
+      setCameraMode: (mode, instant) => engine.setCameraMode(mode, instant),
+      goToBookmark: (bookmark) => engine.goToBookmark(bookmark),
+      getCurrentPose: () => engine.getCurrentCameraPose(),
+      captureSnapshot: () => engine.captureSnapshot(),
+      triggerMagicAppear: () => engine.triggerMagicAppearAnimation(),
+      triggerMagicBurnAction: (action) => engine.triggerMagicBurnAction(action),
+      playMagicBurn: () => engine.playMagicBurn(),
+      pauseMagicBurn: () => engine.pauseMagicBurn(),
+      replayMagicBurn: () => engine.replayMagicBurn(),
+      importModelFiles: (files) => engine.importModelFiles(files),
+      importTreeFiles: (files) => engine.importTreeFiles(files),
+      removeCustomTree: (treeId) => engine.removeCustomTree(treeId),
+      updateAssetMaterial: (assetId, override) =>
+        engine.updateAssetMaterial(assetId, override),
+      removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
+      focusOnInstance: (instanceId) => engine.focusOnInstance(instanceId),
+      loadSkyboxFile: (file) => engine.loadSkyboxFile(file),
+      loadSkyboxUrl: (url) => engine.loadSkyboxUrl(url),
+      restoreSkyboxRecord: (meta, buffer) =>
+        engine.restoreSkyboxRecord(meta, buffer),
+      removeSkyboxAsset: (assetId) => engine.removeSkyboxAsset(assetId),
+    });
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Push React state updates to StudioEngine without recreating the canvas
+  useEffect(() => {
+    engineRef.current?.applyState(state);
+  }, [state]);
+
+  useEffect(() => {
+    engineRef.current?.syncPlacedInstances(placedInstances);
+  }, [placedInstances]);
+
+  useEffect(() => {
+    engineRef.current?.syncSlotReplacements(slotReplacements);
+  }, [slotReplacements]);
+
+  // Trigger resize when panel collapses/expands
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      engineRef.current?.handleResize();
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [isPanelOpen]);
+
+  const handleCaptureFrame = () => {
+    const dataUrl = engineRef.current?.captureSnapshot();
+    if (!dataUrl) return;
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `classroom-studio-${state.environment.timeOfDay}-${state.camera.mode}.png`;
+    link.click();
+  };
+
+  const todPreset = TIME_OF_DAY_PRESETS[state.environment.timeOfDay];
+
+  return (
+    <div className="relative flex-1 min-w-0 h-full bg-[#090b0f] overflow-hidden">
+      {/* Isolated WebGL Mount Container */}
+      <div
+        ref={mountRef}
+        className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
+        aria-label="3D教室スタジオ ビューポート"
+      />
+
+      {contextLost && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b0d10]/95 p-6 text-center">
+          <div className="max-w-sm border border-white/10 bg-[#13161d] p-6 rounded-lg">
+            <p className="text-sm font-semibold text-zinc-100">
+              WebGLコンテキストが中断されました
+            </p>
+            <p className="mt-2 text-xs text-zinc-400">
+              ブラウザの描画リソース復旧を待機しています。復旧しない場合はページを再読み込みしてください。
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Top Overlay Header Bar (solid/rgba surface, zero backdrop-blur) */}
+      <header className="pointer-events-none absolute top-0 left-0 right-0 z-10 flex items-center justify-between gap-3 px-4 py-3">
+        <div className="pointer-events-auto flex items-center gap-4 bg-[#10131a]/92 border border-white/10 rounded-lg px-3.5 py-2">
+          <h1 className="text-sm font-bold tracking-wider text-zinc-100 whitespace-nowrap shrink-0">
+            CLASSROOM STUDIO
+          </h1>
+          <span className="hidden sm:inline text-xs text-zinc-400 whitespace-nowrap shrink-0 font-mono-tabular">
+            {todPreset.labelJa} {todPreset.timeHint} · FOV {state.camera.fov}°
+          </span>
+        </div>
+
+        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          {/* Quick Camera Mode Switcher */}
+          <nav
+            aria-label="撮影カメラモード"
+            className="hidden md:flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1"
+          >
+            {CAMERA_MODES.map((mode) => {
+              const active = state.camera.mode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onSelectCameraMode(mode)}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[#e5a93c] text-zinc-950 font-semibold'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/8'
+                  }`}
+                >
+                  {CAMERA_MODE_LABELS[mode].labelJa}
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={handleCaptureFrame}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-100 bg-[#10131a]/92 border border-white/10 rounded-lg hover:bg-[#1c212c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="現在のアングルを静止画として書き出し"
+          >
+            <Camera className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+            <span className="hidden sm:inline">静止画撮影</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onTogglePanel}
+            aria-expanded={isPanelOpen}
+            aria-label={isPanelOpen ? '設定パネルを閉じる' : '設定パネルを開く'}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-100 bg-[#10131a]/92 border border-white/10 rounded-lg hover:bg-[#1c212c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isPanelOpen ? (
+              <PanelRightClose className="w-4 h-4 text-zinc-300" aria-hidden="true" />
+            ) : (
+              <PanelRightOpen className="w-4 h-4 text-[#e5a93c]" aria-hidden="true" />
+            )}
+            <span className="hidden lg:inline">
+              {isPanelOpen ? 'パネルを隠す' : '設定を開く'}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Bottom-Left Subtle Camera Control Legend (desktop) */}
+      <div className="pointer-events-none absolute bottom-3 left-4 z-10 hidden sm:flex items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
+        <span>左ドラッグ: 回転</span>
+        <span aria-hidden="true" className="text-zinc-600">·</span>
+        <span>スクロール: ズーム</span>
+        <span aria-hidden="true" className="text-zinc-600">·</span>
+        <span>右ドラッグ: 平行移動</span>
+      </div>
+
+      {/* Mobile Compact Camera Mode Strip */}
+      <nav
+        aria-label="モバイル撮影モード"
+        className="md:hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1"
+      >
+        {CAMERA_MODES.map((mode) => {
+          const active = state.camera.mode === mode;
+          return (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => onSelectCameraMode(mode)}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                active
+                  ? 'bg-[#e5a93c] text-zinc-950 font-semibold'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              {CAMERA_MODE_LABELS[mode].labelJa}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+};

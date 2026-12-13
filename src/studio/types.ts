@@ -1,0 +1,384 @@
+export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight';
+
+export type CameraMode = 'overhead' | 'angle' | 'closeup' | 'free';
+
+export type QualityPreset = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
+
+export type InspectorTab =
+  | 'SCENE'
+  | 'CAMERA'
+  | 'LIGHTING'
+  | 'CANDLES'
+  | 'MAGIC'
+  | 'ENVIRONMENT'
+  | 'EXTERIOR'
+  | 'SKYBOX'
+  | 'ASSET MANAGER';
+
+export type ReplacementSlot =
+  | 'studentDesk'
+  | 'studentChair'
+  | 'candle'
+  | 'chalkboard'
+  | 'window'
+  | 'curtain';
+
+export interface AssetStats {
+  triangles: number;
+  meshCount: number;
+  textureCount: number;
+  maxTextureSize: number;
+  dimensions: [number, number, number];
+  pbrChannels: {
+    baseColor: boolean;
+    roughness: boolean;
+    metalness: boolean;
+    normalMap: boolean;
+    emissiveMap: boolean;
+  };
+}
+
+export interface AssetMaterialOverride {
+  colorTint: string;
+  roughnessFactor: number; // 0.0 - 2.0 (1.0 = original)
+  metalnessFactor: number; // 0.0 - 2.0 (1.0 = original)
+  normalScale: number; // 0.0 - 3.0 (1.0 = original)
+  emissiveFactor: number; // 0.0 - 3.0 (1.0 = original)
+}
+
+export interface ImportedAssetMeta {
+  id: string;
+  name: string;
+  format: 'glb' | 'gltf';
+  fileSizeBytes: number;
+  previewUrl: string | null;
+  author: string;
+  license: string;
+  notes: string;
+  stats: AssetStats;
+  materialOverride: AssetMaterialOverride;
+  createdAt: number;
+}
+
+export interface AssetTransform {
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+  scale: number;
+}
+
+export interface PlacedAssetInstance {
+  id: string;
+  assetId: string;
+  label: string;
+  transform: AssetTransform;
+  visible: boolean;
+}
+
+export type SlotReplacementMap = Record<ReplacementSlot, string | null>;
+
+export interface Vec3Tuple {
+  0: number;
+  1: number;
+  2: number;
+}
+
+export interface CameraBookmark {
+  id: string;
+  name: string;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+  createdAt: number;
+}
+
+export interface SceneSettings {
+  showOtherDesks: boolean;
+  showCurtains: boolean;
+  curtainOpenness: number; // 0 (closed) to 1 (open)
+  chalkboardNotesVisible: boolean;
+  showRitualChair: boolean;
+}
+
+export type WindStrengthPreset = 'weak' | 'medium' | 'strong';
+
+export interface WindowSettings {
+  isOpen: boolean;
+  openness: number; // 0 (closed) to 1 (fully open)
+  animationSpeed: number; // 0.25 to 3.0
+  individualOpenness: [number, number, number, number, number] | null;
+}
+
+export interface CurtainWindSettings {
+  enabled: boolean;
+  strength: number; // 0 to 2.0
+  speed: number; // 0.2 to 2.5
+  directionDeg: number; // -65 to +65 relative to perpendicular window inflow
+}
+
+export interface SchoolPropsSettings {
+  showClock: boolean;
+  showSpeakers: boolean;
+  showBulletinBoards: boolean;
+  showNotices: boolean;
+  showOtherEquipment: boolean;
+  showRearBulletinBoard: boolean;
+  showCleaningLocker: boolean;
+  showOpenStorageShelf: boolean;
+  // 教室の小物・生活感
+  showClutterMaster: boolean;
+  showStudentBelongings: boolean;
+  showSchoolEquipment: boolean;
+  showRearLockerProps: boolean;
+  showOtherDailyProps: boolean;
+}
+
+export interface CameraSettings {
+  mode: CameraMode;
+  fov: number; // 20 - 85
+  damping: number; // 0.02 - 0.2
+  activeBookmarkId: string | null;
+}
+
+export interface LightingSettings {
+  qualityPreset: QualityPreset;
+  // Classroom ceiling lights
+  ceilingLightsOn: boolean;
+  ceilingIntensity: number; // 0 - 2.4
+  ceilingWarmth: number; // 0 (cool daylight) - 1 (warm tungsten)
+  // Directional sunlight entering through left windows
+  sunIntensity: number; // 0 - 6.0
+  sunColor: string;
+  sunElevationDeg: number; // 4 - 75
+  sunAzimuthDeg: number; // -55 to 55
+  // Shadows
+  shadowsEnabled: boolean;
+  shadowQuality: QualityPreset;
+  shadowDarkness: number; // 0.1 - 1.0
+  shadowSoftness: number; // 0.5 - 5.0
+  // Volumetric lighting (God rays + floating dust)
+  volumetricEnabled: boolean;
+  volumetricIntensity: number; // 0 - 2.0
+  volumetricColor: string;
+  volumetricDensity: number; // 0.1 - 2.0
+  dustAmount: number; // 0 - 1.5
+  // Ambient Occlusion
+  aoEnabled: boolean;
+  aoIntensity: number; // 0 - 2.0
+  aoRadius: number; // 0.15 - 1.2
+  // Post-processing & color grading
+  bloomEnabled: boolean;
+  bloomStrength: number; // 0 - 1.2
+  exposure: number; // 0.45 - 2.0
+  contrast: number; // 0.75 - 1.45
+  colorTone: number; // -1.0 (cool) to +1.0 (warm)
+}
+
+export interface CandleSettings {
+  lit: boolean;
+  individualLit: [boolean, boolean, boolean, boolean];
+  intensity: number; // 0 - 3.0
+  flickerSpeed: number; // 0 - 2.0
+  warmth: number; // 0 - 1
+  waxColor: string;
+  flameScale: number; // 0.5 - 1.5
+  transitionAnimationEnabled: boolean;
+  smokeEnabled: boolean;
+  igniteDurationSec: number; // 0.25 - 1.80 (default ~0.70s)
+  extinguishDurationSec: number; // 0.20 - 1.50 (default ~0.50s)
+  smokeDensity: number; // 0.1 - 2.0 (default 1.0)
+  smokeDurationSec: number; // 1.0 - 5.0 (default 2.5s)
+}
+
+export type PaperEdgeStyle = 'normal' | 'deckle' | 'torn' | 'charred';
+
+export type MagicBurnDirection =
+  | 'left-to-right'
+  | 'right-to-left'
+  | 'top-to-bottom'
+  | 'bottom-to-top'
+  | 'center-out';
+
+export type MagicBurnAction = 'appear' | 'disappear';
+
+export type MagicBurnPlaybackStatus = 'idle' | 'playing' | 'paused' | 'completed';
+
+export interface MagicSettings {
+  // Paper geometry & surface settings (14:9 fixed aspect ratio)
+  paperTextureUrl: string | null;
+  paperTextureName: string | null;
+  paperTint: string;
+  paperAging: number; // 0 - 1.0 (stains, foxing, uneven discoloration)
+  paperRoughness: number; // 0.15 - 1.0 (smooth to coarse fiber)
+  paperThickness: number; // 0.0008 - 0.006 meters
+  paperEdgeStyle: PaperEdgeStyle;
+  paperCurl: number; // 0 - 1.0 (corner & edge lift)
+  paperSize: number; // 0.65 - 1.30 uniform scale preserving 14:9
+
+  // Magic circle overlay settings (independent layer)
+  visible: boolean;
+  customImageUrl: string | null;
+  customImageName: string | null;
+  circleColor: string | null; // null = original ink/image color, or hex override
+  circleScale: number; // 0.35 - 1.25
+  circleOffsetX: number; // -0.45 - 0.45
+  circleOffsetY: number; // -0.45 - 0.45
+  circleRotationDeg: number; // -180 - 180
+  circleOpacity: number; // 0 - 1.0
+  glowIntensity: number; // 0 - 2.5
+  glowColor: string;
+  animationEnabled: boolean;
+
+  // Burn Away appear / disappear transition settings
+  burnDirection: MagicBurnDirection;
+  burnSpeed: number; // 0.25 - 2.5
+  burnEdgeWidth: number; // 0.02 - 0.22
+  burnIrregularity: number; // 0.0 - 1.0
+  burnGlowEnabled: boolean;
+  circleGlowEnabled: boolean;
+}
+
+export interface EnvironmentSettings {
+  timeOfDay: TimeOfDay;
+  sunIntensityMultiplier: number; // 0.2 - 2.0
+  fogDensity: number; // 0 - 0.06
+  windowReflection: number; // 0.1 - 1.0
+}
+
+export interface CustomTreeAssetMeta {
+  id: string;
+  name: string;
+  format: 'glb' | 'gltf';
+  triangles: number;
+  meshCount: number;
+}
+
+export interface ExteriorSkySettings {
+  skyColorOverride: string | null;
+  cloudsEnabled: boolean;
+  cloudAmount: number; // 0 - 1.0
+}
+
+export interface ExteriorTreeSettings {
+  selectedTreeId: string; // 'builtin:mixed' | 'builtin:zelkova' | 'builtin:cedar' | 'builtin:sakura' | custom tree id
+  count: number; // 0 - 64
+  heightScale: number; // 0.5 - 2.2
+  sizeScale: number; // 0.5 - 2.0
+  spacing: number; // 2.2 - 8.0
+  distanceFromWindow: number; // 4.0 - 22.0
+  leafColor: string;
+  leafDensity: number; // 0.2 - 1.5
+}
+
+export interface ExteriorWindSettings {
+  enabled: boolean;
+  speed: number; // 0 - 3.0
+  strength: number; // 0 - 2.0
+  directionDeg: number; // 0 - 360
+}
+
+export interface ExteriorAtmosphereSettings {
+  fogEnabled: boolean;
+  hazeStrength: number; // 0 - 0.06
+  hazeColorOverride: string | null;
+  farVisibility: number; // 0.2 - 1.5
+}
+
+export type SkyboxFormat = 'hdr' | 'exr' | 'jpg' | 'png' | 'webp';
+
+export type SkyboxKind = 'hdri' | 'ldr';
+
+export type SkyboxResolutionTier = '1K' | '2K' | '4K';
+
+export type BackgroundRenderMode = 'procedural' | 'skybox';
+
+export interface SkyboxAssetMeta {
+  id: string;
+  name: string;
+  format: SkyboxFormat;
+  kind: SkyboxKind;
+  sourceType: 'file' | 'url';
+  sourceUrl?: string;
+  fileSizeBytes: number;
+  width: number;
+  height: number;
+  previewDataUrl: string | null;
+  createdAt: number;
+}
+
+export type TimeOfDaySkyboxMap = Record<TimeOfDay, string | null>;
+
+export interface SkyboxSettings {
+  backgroundMode: BackgroundRenderMode;
+  keepProceduralForeground: boolean;
+  timeOfDayAssets: TimeOfDaySkyboxMap;
+  resolutionTier: SkyboxResolutionTier;
+  // Background display settings (independent from lighting & camera)
+  backgroundBrightness: number; // 0.0 - 3.0
+  backgroundRotationDeg: number; // 0 - 360
+  backgroundScale: number; // 0.6 - 2.0
+  backgroundBlurriness: number; // 0.0 - 1.0
+  backgroundExposure: number; // 0.2 - 2.5
+  backgroundTone: number; // -1.0 (cool) to +1.0 (warm)
+  // Independent HDRI environment lighting (IBL)
+  envLightingEnabled: boolean;
+  envIntensity: number; // 0.0 - 2.5
+  envColorTint: string;
+  envRotationDeg: number; // 0 - 360
+}
+
+export interface ExteriorSettings {
+  sky: ExteriorSkySettings;
+  trees: ExteriorTreeSettings;
+  wind: ExteriorWindSettings;
+  atmosphere: ExteriorAtmosphereSettings;
+}
+
+export interface StudioState {
+  scene: SceneSettings;
+  schoolProps: SchoolPropsSettings;
+  windows: WindowSettings;
+  curtainWind: CurtainWindSettings;
+  camera: CameraSettings;
+  lighting: LightingSettings;
+  candles: CandleSettings;
+  magic: MagicSettings;
+  environment: EnvironmentSettings;
+  exterior: ExteriorSettings;
+  skybox: SkyboxSettings;
+}
+
+export interface TimeOfDayPreset {
+  id: TimeOfDay;
+  labelJa: string;
+  labelEn: string;
+  timeHint: string;
+  skyTopColor: string;
+  skyHorizonColor: string;
+  skyBottomColor: string;
+  sunDiscColor: string;
+  sunDiscIntensity: number;
+  fogColor: string;
+  fogDensity: number;
+  sunColor: string;
+  sunIntensity: number;
+  sunElevationDeg: number;
+  sunAzimuthDeg: number;
+  sunPosition: [number, number, number];
+  volumetricColor: string;
+  volumetricIntensity: number;
+  hemiSkyColor: string;
+  hemiGroundColor: string;
+  hemiIntensity: number;
+  windowFillColor: string;
+  windowFillIntensity: number;
+  ambientColor: string;
+  ambientIntensity: number;
+  shadowDarknessNote: string;
+  defaultCeilingLightsOn: boolean;
+}
+
+export interface CameraPose {
+  position: [number, number, number];
+  target: [number, number, number];
+  fov: number;
+}
