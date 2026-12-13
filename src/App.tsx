@@ -30,6 +30,11 @@ import {
   type MagicBurnRuntimeState,
   createInitialMagicBurnRuntime,
 } from './studio/magicBurn';
+import {
+  INITIAL_MAGIC_EXPORT_PROGRESS,
+  type MagicExportConfig,
+  type MagicExportProgressState,
+} from './studio/magicExportTypes';
 import { CANDLE_COUNT, clampCandleSettings } from './studio/candles';
 import {
   type CandleSequencePlan,
@@ -838,6 +843,28 @@ export default function App() {
     engineApiRef.current?.replayMagicBurn();
   }, []);
 
+  const handleExportMagicAnimation = useCallback(
+    async (
+      config: MagicExportConfig,
+      onProgress: (progressState: MagicExportProgressState) => void,
+    ): Promise<MagicExportProgressState> => {
+      const api = engineApiRef.current;
+      if (!api) {
+        return {
+          ...INITIAL_MAGIC_EXPORT_PROGRESS,
+          phase: 'error',
+          errorMessage: '3Dエンジンの初期化を待ってから再度お試しください。',
+        };
+      }
+      return api.exportMagicAnimation(config, onProgress);
+    },
+    [],
+  );
+
+  const handleCancelMagicExport = useCallback(() => {
+    engineApiRef.current?.cancelMagicExport();
+  }, []);
+
   // Keyboard shortcuts: 1-4 camera modes, H to hide/show inspector
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1025,6 +1052,8 @@ export default function App() {
         onPlayMagicBurn={handlePlayMagicBurn}
         onPauseMagicBurn={handlePauseMagicBurn}
         onReplayMagicBurn={handleReplayMagicBurn}
+        onExportMagicAnimation={handleExportMagicAnimation}
+        onCancelMagicExport={handleCancelMagicExport}
         onErrorNotice={(msg) => setNotice(msg)}
         onUpdateEnvironment={(patch) =>
           setState((prev) => ({

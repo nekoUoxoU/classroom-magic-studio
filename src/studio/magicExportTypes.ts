@@ -32,14 +32,14 @@ export const MAGIC_EXPORT_PRESETS: MagicExportPresetMeta[] = [
     labelJa: '1080×1080 (1:1 正方形)',
     width: 1080,
     height: 1080,
-    aspectDesc: 'SNS投稿 / 正方形アイコン・素材用',
+    aspectDesc: 'SNS投稿 / 正方形素材用',
   },
   {
     id: '1080x1920',
     labelJa: '1080×1920 (9:16 縦)',
     width: 1080,
     height: 1920,
-    aspectDesc: 'TikTok / YouTube Shorts / リール用',
+    aspectDesc: '縦型ショート動画・リール用',
   },
   {
     id: '1680x1080',
@@ -51,9 +51,9 @@ export const MAGIC_EXPORT_PRESETS: MagicExportPresetMeta[] = [
   {
     id: 'custom',
     labelJa: 'カスタムサイズ',
-    width: 1280,
-    height: 720,
-    aspectDesc: '任意の幅・高さを指定',
+    width: 1680,
+    height: 1080,
+    aspectDesc: '元比率(14:9)維持または任意サイズ',
   },
 ];
 
@@ -71,8 +71,10 @@ export interface MagicExportConfig {
   resolutionPreset: MagicExportResolutionPreset;
   customWidth: number;
   customHeight: number;
+  keepAspectRatio: boolean;
   fps: MagicExportFps;
   durationSec: number;
+  playbackSpeed: number; // 0.25..2.5
   startProgress: number; // 0..1
   endProgress: number; // 0..1
   marginPercent: number; // 5..35
@@ -83,16 +85,18 @@ export interface MagicExportConfig {
 
 export const DEFAULT_MAGIC_EXPORT_CONFIG: MagicExportConfig = {
   resolutionPreset: '1920x1080',
-  customWidth: 1920,
+  customWidth: 1680,
   customHeight: 1080,
+  keepAspectRatio: true,
   fps: 30,
   durationSec: 2.4,
+  playbackSpeed: 1.0,
   startProgress: 0.0,
   endProgress: 1.0,
   marginPercent: 15,
   format: 'png-zip',
   action: 'appear',
-  haloSpread: 0.5,
+  haloSpread: 0.55,
 };
 
 export type MagicExportPhase =
@@ -128,3 +132,10 @@ export const INITIAL_MAGIC_EXPORT_PROGRESS: MagicExportProgressState = {
   outputFileName: '',
   outputFileSizeBytes: 0,
 };
+
+export interface WebmAlphaCapability {
+  supported: boolean;
+  alphaReliable: boolean;
+  mimeType: string | null;
+  noteJa: string;
+}

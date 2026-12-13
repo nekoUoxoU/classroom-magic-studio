@@ -22,7 +22,12 @@ import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
 } from '../studio/magicBurn';
+import type {
+  MagicExportConfig,
+  MagicExportProgressState,
+} from '../studio/magicExportTypes';
 import type { MagicBurnAction, MagicSettings } from '../studio/types';
+import { MagicExportSection } from './MagicExportSection';
 
 interface MagicPaperPanelProps {
   magic: MagicSettings;
@@ -32,6 +37,11 @@ interface MagicPaperPanelProps {
   onPlayBurn: () => void;
   onPauseBurn: () => void;
   onReplayBurn: () => void;
+  onExportMagicAnimation: (
+    config: MagicExportConfig,
+    onProgress: (state: MagicExportProgressState) => void,
+  ) => Promise<MagicExportProgressState>;
+  onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
 }
 
@@ -137,6 +147,8 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
   onPlayBurn,
   onPauseBurn,
   onReplayBurn,
+  onExportMagicAnimation,
+  onCancelMagicExport,
   onErrorNotice,
 }) => {
   const paperInputRef = useRef<HTMLInputElement | null>(null);
@@ -841,6 +853,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           </div>
         </div>
       </div>
+
+      <MagicExportSection
+        magic={magic}
+        onExport={onExportMagicAnimation}
+        onCancelExport={onCancelMagicExport}
+        onErrorNotice={onErrorNotice}
+      />
     </section>
   );
 };

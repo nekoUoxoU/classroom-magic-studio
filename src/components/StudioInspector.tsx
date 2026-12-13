@@ -25,6 +25,10 @@ import {
 import { CANDLE_CORNER_LABELS, setSingleCandleLit } from '../studio/candles';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
+import type {
+  MagicExportConfig,
+  MagicExportProgressState,
+} from '../studio/magicExportTypes';
 import {
   CandleSequencePanel,
   type CandleSequencePlaybackState,
@@ -92,6 +96,11 @@ interface StudioInspectorProps {
   onPlayMagicBurn: () => void;
   onPauseMagicBurn: () => void;
   onReplayMagicBurn: () => void;
+  onExportMagicAnimation: (
+    config: MagicExportConfig,
+    onProgress: (state: MagicExportProgressState) => void,
+  ) => Promise<MagicExportProgressState>;
+  onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
@@ -332,6 +341,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onPlayMagicBurn,
   onPauseMagicBurn,
   onReplayMagicBurn,
+  onExportMagicAnimation,
+  onCancelMagicExport,
   onErrorNotice,
   onUpdateEnvironment,
   onSelectTimeOfDay,
@@ -1676,6 +1687,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onPlayBurn={onPlayMagicBurn}
             onPauseBurn={onPauseMagicBurn}
             onReplayBurn={onReplayMagicBurn}
+            onExportMagicAnimation={onExportMagicAnimation}
+            onCancelMagicExport={onCancelMagicExport}
             onErrorNotice={onErrorNotice}
           />
         )}

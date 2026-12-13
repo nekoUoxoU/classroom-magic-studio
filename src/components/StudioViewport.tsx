@@ -3,6 +3,10 @@ import { Camera, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { CAMERA_MODE_LABELS, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
+  MagicExportConfig,
+  MagicExportProgressState,
+} from '../studio/magicExportTypes';
+import type {
   AssetMaterialOverride,
   CameraBookmark,
   CameraMode,
@@ -27,6 +31,11 @@ export interface StudioEngineApi {
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;
   replayMagicBurn: () => void;
+  exportMagicAnimation: (
+    config: MagicExportConfig,
+    onProgress: (state: MagicExportProgressState) => void,
+  ) => Promise<MagicExportProgressState>;
+  cancelMagicExport: () => void;
   importModelFiles: (files: FileList | File[]) => Promise<ImportedAssetMeta>;
   importTreeFiles: (files: FileList | File[]) => Promise<CustomTreeAssetMeta>;
   removeCustomTree: (treeId: string) => void;
@@ -121,6 +130,9 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       playMagicBurn: () => engine.playMagicBurn(),
       pauseMagicBurn: () => engine.pauseMagicBurn(),
       replayMagicBurn: () => engine.replayMagicBurn(),
+      exportMagicAnimation: (config, onProgress) =>
+        engine.exportMagicAnimation(config, onProgress),
+      cancelMagicExport: () => engine.cancelMagicExport(),
       importModelFiles: (files) => engine.importModelFiles(files),
       importTreeFiles: (files) => engine.importTreeFiles(files),
       removeCustomTree: (treeId) => engine.removeCustomTree(treeId),

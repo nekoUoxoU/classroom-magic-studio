@@ -1,3 +1,4 @@
+import { MAGIC_BURN_BASE_DURATION_SEC } from './magicBurn';
 import { clamp } from './presets';
 import {
   DEFAULT_MAGIC_EXPORT_CONFIG,
@@ -5,19 +6,34 @@ import {
   type MagicExportConfig,
   type MagicExportFps,
   type MagicExportResolutionPreset,
+  type WebmAlphaCapability,
 } from './magicExportTypes';
+
+export const MAGIC_SHEET_ASPECT = 14 / 9;
+
+function toEven(n: number): number {
+  const rounded = Math.round(n);
+  return rounded % 2 === 0 ? rounded : rounded + 1;
+}
+
+export function computeAspectLockedHeight(width: number): number {
+  const safeW = toEven(clamp(width, 398, 3360));
+  return toEven(clamp(Math.round(safeW / MAGIC_SHEET_ASPECT), 256, 2160));
+}
 
 export function computeExportDimensions(config: MagicExportConfig): {
   width: number;
   height: number;
 } {
   if (config.resolutionPreset === 'custom') {
-    const w = Math.round(clamp(config.customWidth, 256, 3840));
-    const h = Math.round(clamp(config.customHeight, 256, 2160));
-    return {
-      width: w % 2 === 0 ? w : w + 1,
-      height: h % 2 === 0 ? h : h + 1,
-    };
+    if (config.keepAspectRatio) {
+      const w = toEven(clamp(config.customWidth, 398, 3360));
+      const h = computeAspectLockedHeight(w);
+      return { width: w, height: h };
+    }
+    const w = toEven(clamp(config.customWidth, 256, 3840));
+    const h = toEven(clamp(config.customHeight, 256, 2160));
+    return { width: w, height: h };
   }
   const preset = MAGIC_EXPORT_PRESETS.find((p) => p.id === config.resolutionPreset);
   if (!preset) {
@@ -26,11 +42,21 @@ export function computeExportDimensions(config: MagicExportConfig): {
   return { width: preset.width, height: preset.height };
 }
 
+export function computeDurationFromSpeed(
+  playbackSpeed: number,
+  startProgress = 0,
+  endProgress = 1,
+): number {
+  const safeSpeed = clamp(playbackSpeed, 0.25, 2.5);
+  const span = Math.max(0.05, Math.abs(endProgress - startProgress));
+  return clamp((MAGIC_BURN_BASE_DURATION_SEC * span) / safeSpeed, 0.3, 10.0);
+}
+
 export function computeExportTotalFrames(
   durationSec: number,
   fps: MagicExportFps,
 ): number {
-  const safeDuration = clamp(durationSec, 0.5, 10.0);
+  const safeDuration = clamp(durationSec, 0.3, 10.0);
   const safeFps = fps === 60 ? 60 : fps === 24 ? 24 : 30;
   return Math.max(2, Math.round(safeDuration * safeFps));
 }
@@ -52,23 +78,21 @@ export function computeCameraFrustum(
   width: number,
   height: number,
   marginPercent: number,
+  subjectAspect = MAGIC_SHEET_ASPECT,
 ): { camWidth: number; camHeight: number } {
   const safeMargin = clamp(marginPercent, 2, 45) / 100;
   const usableFraction = Math.max(0.1, 1.0 - safeMargin * 2);
-  const aspect = width / height;
+  const aspect = Math.max(0.1, width / Math.max(1, height));
+  const safeSubjectAspect = Math.max(0.1, subjectAspect);
 
-  // The circular magic circle inscribed inside the 14:9 sheet has a normalized unit height of 1.0.
-  // We want the circle to fit within the usable fraction of the canvas viewport without clipping.
   let camHeight: number;
   let camWidth: number;
 
-  if (aspect >= 1.0) {
-    // Landscape or Square: constrain by height first
+  if (aspect >= safeSubjectAspect) {
     camHeight = 1.0 / usableFraction;
     camWidth = camHeight * aspect;
   } else {
-    // Portrait (e.g. 1080x1920): constrain by width
-    camWidth = 1.0 / usableFraction;
+    camWidth = safeSubjectAspect / usableFraction;
     camHeight = camWidth / aspect;
   }
 
@@ -91,16 +115,26 @@ export function clampExportConfig(
       ? config.fps
       : DEFAULT_MAGIC_EXPORT_CONFIG.fps;
 
-  const customWidth = Math.round(
-    clamp(config.customWidth ?? DEFAULT_MAGIC_EXPORT_CONFIG.customWidth, 256, 3840),
-  );
-  const customHeight = Math.round(
-    clamp(config.customHeight ?? DEFAULT_MAGIC_EXPORT_CONFIG.customHeight, 256, 2160),
+  const keepAspectRatio =
+    config.keepAspectRatio ?? DEFAULT_MAGIC_EXPORT_CONFIG.keepAspectRatio;
+
+  const customWidth = keepAspectRatio
+    ? toEven(clamp(config.customWidth ?? DEFAULT_MAGIC_EXPORT_CONFIG.customWidth, 398, 3360))
+    : toEven(clamp(config.customWidth ?? DEFAULT_MAGIC_EXPORT_CONFIG.customWidth, 256, 3840));
+
+  const customHeight = keepAspectRatio
+    ? computeAspectLockedHeight(customWidth)
+    : toEven(clamp(config.customHeight ?? DEFAULT_MAGIC_EXPORT_CONFIG.customHeight, 256, 2160));
+
+  const playbackSpeed = clamp(
+    config.playbackSpeed ?? DEFAULT_MAGIC_EXPORT_CONFIG.playbackSpeed,
+    0.25,
+    2.5,
   );
 
   const durationSec = clamp(
     config.durationSec ?? DEFAULT_MAGIC_EXPORT_CONFIG.durationSec,
-    0.5,
+    0.3,
     10.0,
   );
 
@@ -129,8 +163,7 @@ export function clampExportConfig(
   const format =
     config.format === 'webm' ? 'webm' : DEFAULT_MAGIC_EXPORT_CONFIG.format;
 
-  const action =
-    config.action === 'disappear' ? 'disappear' : 'appear';
+  const action = config.action === 'disappear' ? 'disappear' : 'appear';
 
   const haloSpread = clamp(
     config.haloSpread ?? DEFAULT_MAGIC_EXPORT_CONFIG.haloSpread,
@@ -142,14 +175,64 @@ export function clampExportConfig(
     resolutionPreset,
     customWidth,
     customHeight,
+    keepAspectRatio,
     fps,
     durationSec,
+    playbackSpeed,
     startProgress,
     endProgress,
     marginPercent,
     format,
     action,
     haloSpread,
+  };
+}
+
+export function detectWebmAlphaSupport(): WebmAlphaCapability {
+  if (
+    typeof window === 'undefined' ||
+    typeof MediaRecorder === 'undefined' ||
+    typeof HTMLCanvasElement === 'undefined' ||
+    typeof HTMLCanvasElement.prototype.captureStream !== 'function'
+  ) {
+    return {
+      supported: false,
+      alphaReliable: false,
+      mimeType: null,
+      noteJa:
+        'このブラウザ環境ではWebM録画APIが利用できません。透過合成には「透過PNG連番 (ZIP)」をご利用ください。',
+    };
+  }
+
+  const candidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  const supportedMime =
+    candidates.find((m) => {
+      try {
+        return MediaRecorder.isTypeSupported(m);
+      } catch {
+        return false;
+      }
+    }) ?? null;
+
+  if (!supportedMime) {
+    return {
+      supported: false,
+      alphaReliable: false,
+      mimeType: null,
+      noteJa:
+        'このブラウザはWebMコーデックに対応していません。透過合成には「透過PNG連番 (ZIP)」をご利用ください。',
+    };
+  }
+
+  return {
+    supported: true,
+    alphaReliable: false,
+    mimeType: supportedMime,
+    noteJa: `検出コーデック: ${supportedMime}。WebMの透過チャンネル保持はブラウザ実装や動画編集ソフトに依存するため、確実な透過合成（DaVinci Resolve等）には「透過PNG連番 (ZIP)」を推奨します。`,
   };
 }
 
