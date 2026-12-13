@@ -117,6 +117,11 @@ export function replayMagicBurn(
   };
 }
 
+/** Real-time length of a full appear / disappear transition at the given burnSpeed. */
+export function computeMagicBurnDurationSec(burnSpeed: number): number {
+  return MAGIC_BURN_BASE_DURATION_SEC / clamp(burnSpeed, 0.25, 2.5);
+}
+
 /**
  * Steps the Burn Away animation forward by dt seconds at burnSpeed multiplier.
  */
@@ -128,8 +133,7 @@ export function stepMagicBurn(
   if (prev.status !== 'playing' || dt <= 0) {
     return prev;
   }
-  const safeSpeed = clamp(burnSpeed, 0.25, 2.5);
-  const duration = MAGIC_BURN_BASE_DURATION_SEC / safeSpeed;
+  const duration = computeMagicBurnDurationSec(burnSpeed);
   const nextProgress = Math.min(1, prev.progress + dt / duration);
   if (nextProgress >= 1) {
     return {

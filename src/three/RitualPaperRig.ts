@@ -16,6 +16,16 @@ import {
   stepMagicBurn,
   triggerMagicBurnAction,
 } from '../studio/magicBurn';
+import {
+  MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT,
+  MAGIC_PAPER_UV_ASPECT,
+  advanceCircleSpinTime,
+  computeCircleSpinAngle,
+  computeCircleSpinPivotUv,
+  computeCircleTextureSidePx,
+  computeCircleTextureSpan,
+  shouldResetCircleSpin,
+} from '../studio/magicSpin';
 import type {
   MagicBurnAction,
   MagicSettings,
@@ -469,16 +479,9 @@ function generateMagicCircleOverlayMaps(
 ): {
   circleTexture: THREE.CanvasTexture;
   emissiveMaskTexture: THREE.CanvasTexture;
+  /** Side of the square texture in paper heights (uCircleTexSpan). */
+  texSpan: number;
 } {
-  const w = TEX_W;
-  const h = TEX_H;
-
-  const tmpCanvas = document.createElement('canvas');
-  tmpCanvas.width = w;
-  tmpCanvas.height = h;
-  const tCtx = tmpCanvas.getContext('2d')!;
-  tCtx.clearRect(0, 0, w, h);
-
   const srcW =
     'naturalWidth' in imageSource
       ? imageSource.naturalWidth || imageSource.width
@@ -489,9 +492,9 @@ function generateMagicCircleOverlayMaps(
       : imageSource.height;
   const srcAspect = srcW / Math.max(1, srcH);
 
-  // Preserve magic circle's own aspect ratio inside the 14:9 parchment sheet
-  const minDim = Math.min(w, h);
-  const targetDiameter = minDim * settings.circleScale;
+  // Preserve magic circle's own aspect ratio. Size is relative to the sheet height, at the
+  // same pixel density the former 14:9 (1120×720) texture used.
+  const targetDiameter = MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT * settings.circleScale;
   let drawW = targetDiameter;
   let drawH = targetDiameter;
   if (srcAspect > 1) {
@@ -500,8 +503,20 @@ function generateMagicCircleOverlayMaps(
     drawW = targetDiameter * srcAspect;
   }
 
-  const centerX = w * (0.5 + settings.circleOffsetX * 0.8);
-  const centerY = h * (0.5 + settings.circleOffsetY * 0.8);
+  // The circle is baked, centred, into a square texture big enough to hold it at any angle
+  // (static rotation and spin), so nothing is ever cut off. Its placement on the sheet
+  // (offset) and the spin are applied in the shader via uCircleSpinPivot / uCircleSpinAngle.
+  const side = computeCircleTextureSidePx(drawW, drawH);
+  const w = side;
+  const h = side;
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = w;
+  tmpCanvas.height = h;
+  const tCtx = tmpCanvas.getContext('2d')!;
+  tCtx.clearRect(0, 0, w, h);
+
+  const centerX = w / 2;
+  const centerY = h / 2;
   const rotRad = (settings.circleRotationDeg * Math.PI) / 180;
 
   tCtx.save();
@@ -648,7 +663,13 @@ function generateMagicCircleOverlayMaps(
   emissiveMaskTexture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
   emissiveMaskTexture.needsUpdate = true;
 
-  return { circleTexture, emissiveMaskTexture };
+  return { circleTexture, emissiveMaskTexture, texSpan: computeCircleTextureSpan(side) };
+}
+
+/** Side (in paper heights) of a square circle texture built by generateMagicCircleOverlayMaps. */
+export function getCircleTextureSpan(texture: THREE.Texture): number {
+  const image = texture.image as { width?: number } | null;
+  return computeCircleTextureSpan(image?.width || MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT);
 }
 
 export interface MagicBurnShaderUniforms {
@@ -660,6 +681,12 @@ export interface MagicBurnShaderUniforms {
   uBurnTime: { value: number };
   uBurnGlowEnabled: { value: number };
   uCircleGlowEnabled: { value: number };
+  /** Clockwise spin of the circle's own textures (radians); the burn effect stays in paper space. */
+  uCircleSpinAngle: { value: number };
+  /** Spin pivot (circle centre) in paper UV space. */
+  uCircleSpinPivot: { value: THREE.Vector2 };
+  /** Side of the square circle texture, in paper heights. */
+  uCircleTexSpan: { value: number };
 }
 
 export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
@@ -672,6 +699,9 @@ export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
     uBurnTime: { value: 0.0 },
     uBurnGlowEnabled: { value: 1.0 },
     uCircleGlowEnabled: { value: 1.0 },
+    uCircleSpinAngle: { value: 0.0 },
+    uCircleSpinPivot: { value: new THREE.Vector2(0.5, 0.5) },
+    uCircleTexSpan: { value: 1.0 },
   };
 }
 
@@ -684,13 +714,41 @@ export function attachMagicBurnShader(
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
+    // vBurnUv stays in paper space (burn front, flames, sparks). Only the circle's own
+    // textures (ink map + emissive mask) are sampled through circleTexUv: paper UV ->
+    // paper-height units around the circle centre -> clockwise spin -> square circle
+    // texture UV. Affine, so computing it per vertex is exact. The paper normal map keeps
+    // plain paper UVs.
     shader.vertexShader =
-      'varying vec2 vBurnUv;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+      `varying vec2 vBurnUv;
+      uniform float uCircleSpinAngle;
+      uniform vec2 uCircleSpinPivot;
+      uniform float uCircleTexSpan;
+      vec2 circleTexUv(vec2 paperUv) {
+        const float aspect = ${MAGIC_PAPER_UV_ASPECT.toFixed(6)};
+        float c = cos(uCircleSpinAngle);
+        float s = sin(uCircleSpinAngle);
+        vec2 d = (paperUv - uCircleSpinPivot) * vec2(aspect, 1.0);
+        d = vec2(c * d.x - s * d.y, s * d.x + c * d.y);
+        return d / uCircleTexSpan + 0.5;
+      }
+` +
+      shader.vertexShader
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
         vBurnUv = uv;`,
-      );
+        )
+        .replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+        #ifdef USE_MAP
+          vMapUv = circleTexUv(uv);
+        #endif
+        #ifdef USE_EMISSIVEMAP
+          vEmissiveMapUv = circleTexUv(uv);
+        #endif`,
+        );
 
     const burnHeader = /* glsl */ `
       varying vec2 vBurnUv;
@@ -702,6 +760,7 @@ export function attachMagicBurnShader(
       uniform float uBurnTime;
       uniform float uBurnGlowEnabled;
       uniform float uCircleGlowEnabled;
+      uniform float uCircleTexSpan;
 
       float burnHash(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -739,7 +798,7 @@ export function attachMagicBurnShader(
       '#include <map_fragment>',
       `#include <map_fragment>
       #ifdef USE_MAP
-      vec2 strokeTexel = vec2(1.0 / 1120.0, 1.0 / 720.0);
+      vec2 strokeTexel = vec2(1.0 / (uCircleTexSpan * ${MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT.toFixed(1)}));
       float coreRuneAlpha = sampledDiffuseColor.a;
       vec2 dUv1 = strokeTexel * 2.2;
       vec2 dUv2 = strokeTexel * 3.8 * 0.7071;
@@ -894,6 +953,8 @@ export class RitualPaperRig {
   // Burn Away transition runtime & shared shader uniform refs
   private burnRuntime: MagicBurnRuntimeState = createInitialMagicBurnRuntime();
   private animClock = 0;
+  /** Spin timeline (seconds since appear start, wrapped to the spin period). */
+  private circleSpinTime = 0;
   private readonly burnUniforms: MagicBurnShaderUniforms = createMagicBurnShaderUniforms();
 
   constructor(
@@ -1019,6 +1080,10 @@ export class RitualPaperRig {
   }
 
   private applyBurnUniformsFromState(): void {
+    if (shouldResetCircleSpin(this.burnRuntime)) {
+      this.circleSpinTime = 0;
+    }
+    this.burnUniforms.uCircleSpinAngle.value = computeCircleSpinAngle(this.circleSpinTime);
     this.burnUniforms.uBurnProgress.value = this.burnRuntime.progress;
     this.burnUniforms.uBurnAction.value =
       this.burnRuntime.action === 'disappear' ? 1.0 : 0.0;
@@ -1215,7 +1280,7 @@ export class RitualPaperRig {
     if (!force && key === this.lastCircleTexKey) return;
     this.lastCircleTexKey = key;
 
-    const { circleTexture, emissiveMaskTexture } = generateMagicCircleOverlayMaps(
+    const { circleTexture, emissiveMaskTexture, texSpan } = generateMagicCircleOverlayMaps(
       this.magicCircleSource,
       settings,
       this.maxAnisotropy,
@@ -1226,6 +1291,7 @@ export class RitualPaperRig {
 
     this.circleMap = circleTexture;
     this.emissiveMaskMap = emissiveMaskTexture;
+    this.burnUniforms.uCircleTexSpan.value = texSpan;
 
     this.magicCircleMaterial.map = circleTexture;
     this.magicCircleMaterial.emissiveMap = emissiveMaskTexture;
@@ -1238,6 +1304,14 @@ export class RitualPaperRig {
   ): MagicBurnRuntimeState {
     if (dt > 0) {
       this.animClock += dt;
+      // Same dt as the burn progress below, so spin and appear stay on one timeline.
+      this.circleSpinTime = advanceCircleSpinTime(
+        this.circleSpinTime,
+        dt,
+        this.burnRuntime,
+        settings.spinAfterAppear,
+        settings.burnSpeed,
+      );
       if (this.burnRuntime.status === 'playing') {
         this.burnRuntime = stepMagicBurn(
           this.burnRuntime,
@@ -1248,6 +1322,9 @@ export class RitualPaperRig {
     }
 
     this.burnUniforms.uBurnTime.value = this.animClock;
+    this.burnUniforms.uCircleSpinAngle.value = computeCircleSpinAngle(this.circleSpinTime);
+    const pivot = computeCircleSpinPivotUv(settings);
+    this.burnUniforms.uCircleSpinPivot.value.set(pivot.x, pivot.y);
     this.syncBurnSettingsUniforms(settings);
     this.updateBurnMeshVisibility(settings);
 

@@ -200,6 +200,9 @@ export type MagicBurnDirection =
 
 export type MagicBurnAction = 'appear' | 'disappear';
 
+/** What the magic circle's spin does once the appear animation has completed. */
+export type MagicSpinAfterAppear = 'continue' | 'stop';
+
 export type MagicBurnPlaybackStatus = 'idle' | 'playing' | 'paused' | 'completed';
 
 export interface MagicSettings {
@@ -227,6 +230,8 @@ export interface MagicSettings {
   glowIntensity: number; // 0 - 2.5
   glowColor: string;
   animationEnabled: boolean;
+  /** 'continue': keep spinning after appear completes; 'stop': hold the angle reached at completion. */
+  spinAfterAppear: MagicSpinAfterAppear;
 
   // Burn Away appear / disappear transition settings
   burnDirection: MagicBurnDirection;

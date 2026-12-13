@@ -331,6 +331,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     glowIntensity: 0.12,
     glowColor: '#ffb347',
     animationEnabled: true,
+    spinAfterAppear: 'continue',
     burnDirection: 'left-to-right',
     burnSpeed: 1.0,
     burnEdgeWidth: 0.09,

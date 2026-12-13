@@ -2,8 +2,11 @@ import { DESK_DIMENSIONS, clamp } from './presets';
 import type {
   MagicBurnDirection,
   MagicSettings,
+  MagicSpinAfterAppear,
   PaperEdgeStyle,
 } from './types';
+
+const VALID_SPIN_AFTER_APPEAR: ReadonlySet<MagicSpinAfterAppear> = new Set(['continue', 'stop']);
 
 const VALID_BURN_DIRECTIONS: ReadonlySet<MagicBurnDirection> = new Set([
   'left-to-right',
@@ -247,6 +250,10 @@ export function clampMagicSettings(
     circleOpacity: clamp(patch.circleOpacity ?? prev.circleOpacity, 0, 1),
     glowIntensity: clamp(patch.glowIntensity ?? prev.glowIntensity, 0, 2.5),
     burnDirection: nextDir,
+    spinAfterAppear:
+      patch.spinAfterAppear && VALID_SPIN_AFTER_APPEAR.has(patch.spinAfterAppear)
+        ? patch.spinAfterAppear
+        : prev.spinAfterAppear,
     burnSpeed: clamp(patch.burnSpeed ?? prev.burnSpeed, 0.25, 2.5),
     burnEdgeWidth: clamp(patch.burnEdgeWidth ?? prev.burnEdgeWidth, 0.02, 0.22),
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),

@@ -713,6 +713,46 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             </div>
           </div>
 
+          {/* Spin after appear: 継続 / 停止 (spin always starts with the appear and runs during it) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-zinc-200">出現後の回転</span>
+              <span className="text-[10px] text-zinc-500">8秒で1回転 · 時計回り</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="出現後の回転">
+              {(
+                [
+                  { id: 'continue', label: '継続' },
+                  { id: 'stop', label: '停止' },
+                ] as const
+              ).map((opt) => {
+                const active = magic.spinAfterAppear === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={!magic.visible}
+                    onClick={() => onUpdateMagic({ spinAfterAppear: opt.id })}
+                    className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                      active
+                        ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                        : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              {magic.spinAfterAppear === 'stop'
+                ? '出現の開始と同時に回転し、出現が完了した瞬間の角度で止まります（消失中も止まったまま）。'
+                : '出現の開始と同時に回転し、出現の完了後も回り続けます。'}
+              燃焼エフェクトは回転の影響を受けません。
+            </p>
+          </div>
+
           {/* Action Buttons: 出現 / 消失 */}
           <div className="grid grid-cols-2 gap-1.5">
             <button
