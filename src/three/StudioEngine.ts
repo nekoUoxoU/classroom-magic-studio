@@ -33,9 +33,12 @@ import {
 } from '../studio/flameNoise';
 import { resolveActiveSkyboxAssetId } from '../studio/skybox';
 import {
-  CURTAIN_PANEL_COUNT,
+  clampCurtainLayout,
+  computeCurtainWindowOpennessAtZ,
+  computeEffectiveCurtainWidth,
+} from '../studio/curtainLayout';
+import {
   WINDOW_BAY_COUNT,
-  computeCurtainPanelWindowOpenness,
   computeSlidingSashPositions,
   computeWindowWindCoupling,
   getTargetBayOpenness,
@@ -485,12 +488,37 @@ export class StudioEngine {
     this.classroom.ritualChairGroup.visible = nextState.scene.showRitualChair;
     this.classroom.curtainsGroup.visible = nextState.scene.showCurtains;
 
+    // Curtain count / width: settings from before these options existed fall back to 6 x 1.18m
+    const curtainLayout = clampCurtainLayout(
+      nextState.scene.curtainCount,
+      nextState.scene.curtainWidth,
+    );
+    const effectiveCurtainWidth = computeEffectiveCurtainWidth(
+      curtainLayout.curtainCount,
+      curtainLayout.curtainWidth,
+    );
+    if (
+      curtainLayout.curtainCount !== this.classroom.curtainLayout.count ||
+      Math.abs(effectiveCurtainWidth - this.classroom.curtainLayout.width) > 1e-6
+    ) {
+      this.classroom.rebuildCurtainPanels(
+        curtainLayout.curtainCount,
+        curtainLayout.curtainWidth,
+      );
+      // New slot anchors: put a replaced curtain asset back on every panel
+      if (this.appliedSlotAssets.curtain) {
+        this.applySlotReplacement('curtain', this.appliedSlotAssets.curtain);
+      }
+    }
+
     const open = nextState.scene.curtainOpenness;
     const widthScale = 1.0 - open * 0.68;
     for (const panel of this.classroom.curtainPanels) {
       panel.scale.x = widthScale;
       const baseZ = Number(panel.userData.baseZ ?? 0);
-      const shift = open * 0.28 * (baseZ >= 0 ? 1 : -1);
+      // A panel exactly at the room centre (odd counts) has no side to gather toward
+      const side = Math.abs(baseZ) < 1e-6 ? 0 : baseZ > 0 ? 1 : -1;
+      const shift = open * 0.28 * side;
       panel.position.z = baseZ + shift * 0.15;
     }
 
@@ -1351,11 +1379,13 @@ export class StudioEngine {
       this.curtainWindElapsedSec += dt * curtainWind.speed;
     }
 
+    // Each panel follows the windows behind its own position (same result as before for 6 panels)
     const weights = windUniforms.uPanelWindWeights.value;
-    for (let i = 0; i < CURTAIN_PANEL_COUNT; i++) {
-      const localOpen = computeCurtainPanelWindowOpenness(
+    const panels = this.classroom.curtainPanels;
+    for (let i = 0; i < panels.length && i < weights.length; i++) {
+      const localOpen = computeCurtainWindowOpennessAtZ(
         this.bayCurrentOpenness,
-        i,
+        Number(panels[i].userData.baseZ ?? 0),
         curtainWind.directionDeg,
       );
       weights[i] = computeWindowWindCoupling(localOpen);

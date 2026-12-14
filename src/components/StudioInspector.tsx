@@ -23,6 +23,14 @@ import {
   matchWindStrengthPreset,
 } from '../studio/windAndWindow';
 import { CANDLE_CORNER_LABELS, setSingleCandleLit } from '../studio/candles';
+import {
+  CURTAIN_COUNT_MAX,
+  CURTAIN_COUNT_MIN,
+  CURTAIN_WIDTH_MAX,
+  CURTAIN_WIDTH_MIN,
+  clampCurtainLayout,
+  computeEffectiveCurtainWidth,
+} from '../studio/curtainLayout';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
@@ -388,6 +396,16 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
   if (!isOpen) return null;
 
+  // Missing count/width (older settings) show as the default 6 panels x 1.18m
+  const curtainLayout = clampCurtainLayout(
+    state.scene.curtainCount,
+    state.scene.curtainWidth,
+  );
+  const effectiveCurtainWidth = computeEffectiveCurtainWidth(
+    curtainLayout.curtainCount,
+    curtainLayout.curtainWidth,
+  );
+
   const handleBookmarkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveBookmark(bookmarkName);
@@ -645,6 +663,34 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.scene.showCurtains}
                 onChange={(v) => onUpdateScene({ curtainOpenness: v })}
               />
+              <SliderRow
+                id="slider-curtain-count"
+                label="カーテンの枚数"
+                valueText={`${curtainLayout.curtainCount}枚`}
+                value={curtainLayout.curtainCount}
+                min={CURTAIN_COUNT_MIN}
+                max={CURTAIN_COUNT_MAX}
+                step={1}
+                disabled={!state.scene.showCurtains}
+                onChange={(v) => onUpdateScene({ curtainCount: Math.round(v) })}
+              />
+              <SliderRow
+                id="slider-curtain-width"
+                label="カーテン1枚の横幅"
+                valueText={`${curtainLayout.curtainWidth.toFixed(2)} m`}
+                value={curtainLayout.curtainWidth}
+                min={CURTAIN_WIDTH_MIN}
+                max={CURTAIN_WIDTH_MAX}
+                step={0.02}
+                disabled={!state.scene.showCurtains}
+                onChange={(v) => onUpdateScene({ curtainWidth: v })}
+              />
+              {effectiveCurtainWidth < curtainLayout.curtainWidth - 0.005 && (
+                <p className="text-[11px] text-zinc-400">
+                  {curtainLayout.curtainCount}枚では重ならないよう、横幅は
+                  {effectiveCurtainWidth.toFixed(2)} m までに抑えて表示しています。
+                </p>
+              )}
             </div>
 
             {/* Sliding Classroom Windows */}

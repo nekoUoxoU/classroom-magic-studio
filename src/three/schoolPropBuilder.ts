@@ -444,7 +444,7 @@ export function createNoticeCanvasTexture(
     ctx.fillStyle = '#fdf8eb';
     ctx.font = 'bold 26px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('桜ヶ丘祭', w / 2, 64);
+    ctx.fillText('小船祭', w / 2, 64);
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText('AUTUMN FESTIVAL', w / 2, 86);
 

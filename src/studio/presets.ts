@@ -245,6 +245,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     showOtherDesks: true,
     showCurtains: true,
     curtainOpenness: 0.72,
+    curtainCount: 6,
+    curtainWidth: 1.18,
     chalkboardNotesVisible: true,
     showRitualChair: true,
   },

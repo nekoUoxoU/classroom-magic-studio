@@ -14,6 +14,14 @@ import {
   WINDOW_BAY_CENTERS_Z,
   WINDOW_GEOMETRY_SPEC,
 } from '../studio/windAndWindow';
+import { computeWallPillarSpecs } from '../studio/wallPillars';
+import {
+  CURTAIN_COUNT_DEFAULT,
+  CURTAIN_WIDTH_DEFAULT,
+  clampCurtainLayout,
+  computeCurtainPanelCentersZ,
+  computeEffectiveCurtainWidth,
+} from '../studio/curtainLayout';
 import {
   buildCurtainPanelMesh,
   createCurtainMaterials,
@@ -86,6 +94,13 @@ export interface ClassroomRig {
   curtainSlots: SlotAnchor[];
   curtainSunUniforms: CurtainSunUniforms;
   curtainWindUniforms: CurtainWindUniforms;
+  /**
+   * Rebuilds the default curtain panels for a new count / width (clamped to the allowed ranges).
+   * curtainPanels / curtainSlots are updated in place; custom curtain assets must be re-applied.
+   */
+  rebuildCurtainPanels: (count: number, width: number) => void;
+  /** Count and effective width the curtain panels are currently built with. */
+  curtainLayout: { count: number; width: number };
   windowBays: WindowBayRig[];
   windowSlots: SlotAnchor[];
   schoolProps: SchoolPropsRig;
@@ -402,16 +417,31 @@ export function buildClassroomScene(
       opacity: 0.65,
     }),
   );
+  // White painted door leaf (frame + lower panel). A calm off-white a shade below the wall
+  // plaster (#e6e1d6, roughness 0.88) with a similar matte finish, so the door sits in the wall
+  // instead of glowing, while the small tone step keeps its outline and panel readable.
+  const doorWhiteMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xdedad0,
+      roughness: 0.8,
+      metalness: 0.0,
+      envMapIntensity: 0.85,
+    }),
+  );
   for (const dz of [-4.5, 4.5]) {
     const doorGroup = new THREE.Group();
     doorGroup.position.set(halfW - 0.02, 0, dz);
 
-    const frame = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 2.24, 1.28)), trimWoodMat);
+    const frame = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 2.24, 1.28)), doorWhiteMat);
     frame.position.set(0, 1.12, 0);
+    // Receive the same sun shadow as the surrounding wall; without it the light door leaf is
+    // lit by the full evening sun and glows while the wall around it is in shade.
+    frame.receiveShadow = true;
     doorGroup.add(frame);
 
-    const panel = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 1.0, 1.14)), wainscotWoodMat);
+    const panel = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 1.0, 1.14)), doorWhiteMat);
     panel.position.set(-0.02, 0.52, 0);
+    panel.receiveShadow = true;
     doorGroup.add(panel);
 
     const doorGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.03, 1.05, 1.02)), frostedGlassMat);
@@ -677,60 +707,110 @@ export function buildClassroomScene(
 
   const curtainPanels: THREE.Object3D[] = [];
   const curtainSlots: SlotAnchor[] = [];
-  const curtainPositions = [-5.75, -3.45, -1.15, 1.15, 3.45, 5.75];
-  for (let idx = 0; idx < curtainPositions.length; idx++) {
-    const pz = curtainPositions[idx];
-    const slotWrapper = new THREE.Group();
-    slotWrapper.rotation.y = Math.PI / 2;
-    slotWrapper.position.set(winWallX + 0.15, 1.77, pz);
-    slotWrapper.userData.baseZ = pz;
+  // Panel geometries are owned here (not in `disposables`) so a rebuild can free them
+  const curtainPanelGeometries: THREE.BufferGeometry[] = [];
+  const curtainLayout = { count: CURTAIN_COUNT_DEFAULT, width: CURTAIN_WIDTH_DEFAULT };
 
-    const defaultWrap = new THREE.Group();
-    const { panelMesh, geometry, hookXs } = buildCurtainPanelMesh(
-      idx,
-      textures,
-      _isSoftwareGl,
-      {
-        material: curtainMats.material,
-        depthMaterial: curtainMats.depthMaterial,
-      },
-    );
-    track(geometry);
-    defaultWrap.add(panelMesh);
+  const buildCurtainPanels = (requestedCount: number, requestedWidth: number): void => {
+    for (const panel of curtainPanels) curtainsGroup.remove(panel);
+    for (const geo of curtainPanelGeometries) geo.dispose();
+    curtainPanels.length = 0;
+    curtainSlots.length = 0;
+    curtainPanelGeometries.length = 0;
 
-    for (const hx of hookXs) {
-      const runner = new THREE.Mesh(runnerGeo, runnerMat);
-      runner.position.set(hx, 1.85 * 0.5 + 0.004, 0.006);
-      defaultWrap.add(runner);
+    const { curtainCount } = clampCurtainLayout(requestedCount, requestedWidth);
+    const panelWidth = computeEffectiveCurtainWidth(curtainCount, requestedWidth);
+    // Default (6 x 1.18m) gives the original pier-centred positions [-5.75 ... 5.75]
+    const curtainPositions = computeCurtainPanelCentersZ(curtainCount, requestedWidth);
+    curtainLayout.count = curtainCount;
+    curtainLayout.width = panelWidth;
+
+    for (let idx = 0; idx < curtainPositions.length; idx++) {
+      const pz = curtainPositions[idx];
+      const slotWrapper = new THREE.Group();
+      slotWrapper.rotation.y = Math.PI / 2;
+      slotWrapper.position.set(winWallX + 0.15, 1.77, pz);
+      slotWrapper.userData.baseZ = pz;
+
+      const defaultWrap = new THREE.Group();
+      const { panelMesh, geometry, hookXs } = buildCurtainPanelMesh(
+        idx,
+        textures,
+        _isSoftwareGl,
+        {
+          material: curtainMats.material,
+          depthMaterial: curtainMats.depthMaterial,
+        },
+        panelWidth,
+      );
+      curtainPanelGeometries.push(geometry);
+      defaultWrap.add(panelMesh);
+
+      for (const hx of hookXs) {
+        const runner = new THREE.Mesh(runnerGeo, runnerMat);
+        runner.position.set(hx, 1.85 * 0.5 + 0.004, 0.006);
+        defaultWrap.add(runner);
+      }
+
+      const customCurtainAnchor = new THREE.Group();
+      // Bottom-center of curtain panel is at -1.85/2
+      customCurtainAnchor.position.y = -1.85 / 2;
+
+      slotWrapper.add(defaultWrap);
+      slotWrapper.add(customCurtainAnchor);
+      curtainPanels.push(slotWrapper);
+      curtainSlots.push({
+        defaultGroup: defaultWrap,
+        customAnchor: customCurtainAnchor,
+        baseZ: pz,
+      });
+      curtainsGroup.add(slotWrapper);
     }
-
-    const customCurtainAnchor = new THREE.Group();
-    // Bottom-center of curtain panel is at -1.85/2
-    customCurtainAnchor.position.y = -1.85 / 2;
-
-    slotWrapper.add(defaultWrap);
-    slotWrapper.add(customCurtainAnchor);
-    curtainPanels.push(slotWrapper);
-    curtainSlots.push({
-      defaultGroup: defaultWrap,
-      customAnchor: customCurtainAnchor,
-      baseZ: pz,
-    });
-    curtainsGroup.add(slotWrapper);
-  }
+  };
+  buildCurtainPanels(CURTAIN_COUNT_DEFAULT, CURTAIN_WIDTH_DEFAULT);
   root.add(curtainsGroup);
+
+  // =========================================================================
+  // 3b. STRUCTURAL WALL PILLARS (3 on the window wall, 3 on the corridor wall)
+  // =========================================================================
+  // Floor-to-ceiling plaster pilasters in both corners and the middle of each long wall,
+  // let 1cm into the wall and meeting the ceiling beams. Layout lives in studio/wallPillars.
+  const wallPillarsGroup = new THREE.Group();
+  wallPillarsGroup.name = 'WallPillarsGroup';
+  for (const pillarSpec of computeWallPillarSpecs()) {
+    for (const seg of pillarSpec.segments) {
+      const pillar = new THREE.Mesh(
+        track(
+          new THREE.BoxGeometry(seg.xMax - seg.xMin, seg.yMax - seg.yMin, seg.zMax - seg.zMin),
+        ),
+        wallPlasterMat,
+      );
+      pillar.name = `WallPillar_${pillarSpec.id}`;
+      pillar.position.set(
+        (seg.xMin + seg.xMax) / 2,
+        (seg.yMin + seg.yMax) / 2,
+        (seg.zMin + seg.zMax) / 2,
+      );
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      wallPillarsGroup.add(pillar);
+    }
+  }
+  root.add(wallPillarsGroup);
 
   // =========================================================================
   // 4. FRONT CHALKBOARD, PLATFORM, CLOCK & TEACHER PODIUM
   // =========================================================================
   const frontSet = new THREE.Group();
 
-  // Raised wooden platform
+  // Raised wooden platform. Deepened from 1.25m to 1.60m toward the room: the chalkboard-side
+  // edge stays at -halfD + 0.055 and the front edge moves to -halfD + 1.655, so there is
+  // room for a teacher between the chalkboard and the desk. Width and height unchanged.
   const platformMesh = new THREE.Mesh(
-    track(new THREE.BoxGeometry(4.4, 0.12, 1.25)),
+    track(new THREE.BoxGeometry(4.4, 0.12, 1.6)),
     wainscotWoodMat,
   );
-  platformMesh.position.set(0, 0.06, -halfD + 0.68);
+  platformMesh.position.set(0, 0.06, -halfD + 0.855);
   platformMesh.receiveShadow = true;
   platformMesh.castShadow = true;
   frontSet.add(platformMesh);
@@ -1042,8 +1122,12 @@ export function buildClassroomScene(
   otherDesksGroup.name = 'OtherDesksGroup';
 
   // Teacher's Desk on Front Platform
+  // Placed so its 0.65m-deep top leaves 0.84m to the chalk tray (front face z = -halfD + 0.15)
+  // for the teacher to stand, while its front edge (-halfD + 1.64) stays 1.5cm inside the
+  // platform's front edge (-halfD + 1.655), so it sits fully on the 0.12m platform. About
+  // 1.07m remains to the front row of student desks (front edge z = -3.69).
   const teacherDesk = new THREE.Group();
-  teacherDesk.position.set(0, 0.12, -halfD + 0.68);
+  teacherDesk.position.set(0, 0.12, -halfD + 1.315);
   const tTop = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 0.03, 0.65)), trimWoodMat);
   tTop.position.y = 0.74;
   tTop.castShadow = true;
@@ -1257,6 +1341,8 @@ export function buildClassroomScene(
     curtainSlots,
     curtainSunUniforms: curtainMats.sunUniforms,
     curtainWindUniforms: curtainMats.windUniforms,
+    rebuildCurtainPanels: buildCurtainPanels,
+    curtainLayout,
     windowBays,
     windowSlots,
     schoolProps,
@@ -1279,6 +1365,7 @@ export function buildClassroomScene(
       for (const d of disposables) {
         d.dispose();
       }
+      for (const geo of curtainPanelGeometries) geo.dispose();
     },
   };
 }

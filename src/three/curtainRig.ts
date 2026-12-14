@@ -4,6 +4,7 @@ import {
   buildVolumetricCurtainGeometryData,
   type CurtainGeometryBuffers,
 } from '../studio/curtain';
+import { CURTAIN_COUNT_MAX, computeCurtainMeshDetail } from '../studio/curtainLayout';
 import type { TextureBundle } from './textures';
 
 export interface CurtainSunUniforms {
@@ -33,33 +34,38 @@ export interface CurtainSystemHandle {
 
 const PANEL_SEEDS = [1.15, 2.42, 3.78, 5.14, 6.47, 7.83];
 
+/** Per-panel gust seed: the original six seeds, then further deterministic seeds for extra panels. */
+export function getCurtainPanelSeed(slotIndex: number): number {
+  if (slotIndex >= 0 && slotIndex < PANEL_SEEDS.length) return PANEL_SEEDS[slotIndex];
+  return 1.15 + ((Math.max(0, slotIndex) * 1.3367) % 7.0);
+}
+
+/** Size of the per-panel wind weight array in the curtain shaders. */
+export const CURTAIN_MAX_PANELS = CURTAIN_COUNT_MAX;
+
 const CURTAIN_WIND_VERTEX_COMMON = `
 attribute float aCurtainPin;
-attribute vec2 aCurtainPanelMeta;
+attribute vec3 aCurtainPanelMeta;
 uniform float uWindActive;
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform float uWindDirRad;
 uniform float uCurtainWidthScale;
-uniform float uPanelWindWeights[6];
+uniform float uPanelWindWeights[${CURTAIN_COUNT_MAX}];
 
 float getCurtainPanelCoupling(float idx) {
-  if (idx < 0.5) return uPanelWindWeights[0];
-  if (idx < 1.5) return uPanelWindWeights[1];
-  if (idx < 2.5) return uPanelWindWeights[2];
-  if (idx < 3.5) return uPanelWindWeights[3];
-  if (idx < 4.5) return uPanelWindWeights[4];
-  return uPanelWindWeights[5];
+  return uPanelWindWeights[int(clamp(floor(idx + 0.5), 0.0, ${CURTAIN_COUNT_MAX - 1}.0))];
 }
 
-vec3 evalCurtainWindOffset(vec3 p, float pin, vec2 meta, float panelCoupling) {
+// meta = (panel index, gust seed, panel width in metres)
+vec3 evalCurtainWindOffset(vec3 p, float pin, vec3 meta, float panelCoupling) {
   float pinCurve = pow(clamp(pin, 0.0, 1.0), 1.25);
   if (pinCurve < 0.001) return vec3(0.0);
 
   float seed = meta.y;
   float t = uWindTime;
   float vDown = clamp(0.5 - p.y / 1.85, 0.0, 1.0);
-  float uSpan = clamp(p.x / 1.18 + 0.5, 0.0, 1.0);
+  float uSpan = clamp(p.x / max(0.2, meta.z) + 0.5, 0.0, 1.0);
 
   // Non-repeating gust envelope per curtain panel
   float gustA = sin(t * 1.05 + seed * 1.73 + sin(t * 0.45 + seed) * 0.65);
@@ -102,6 +108,7 @@ function createBufferGeometryFromCurtainData(
   data: CurtainGeometryBuffers,
   slotIndex: number,
   seed: number,
+  width: number,
 ): THREE.BufferGeometry {
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
@@ -115,12 +122,13 @@ function createBufferGeometryFromCurtainData(
   geom.setAttribute('aCurtainCavity', new THREE.BufferAttribute(data.cavity, 1));
 
   const vertCount = data.pinWeights.length;
-  const panelMeta = new Float32Array(vertCount * 2);
+  const panelMeta = new Float32Array(vertCount * 3);
   for (let i = 0; i < vertCount; i++) {
-    panelMeta[i * 2] = slotIndex;
-    panelMeta[i * 2 + 1] = seed;
+    panelMeta[i * 3] = slotIndex;
+    panelMeta[i * 3 + 1] = seed;
+    panelMeta[i * 3 + 2] = width;
   }
-  geom.setAttribute('aCurtainPanelMeta', new THREE.BufferAttribute(panelMeta, 2));
+  geom.setAttribute('aCurtainPanelMeta', new THREE.BufferAttribute(panelMeta, 3));
 
   geom.setIndex(new THREE.BufferAttribute(data.indices, 1));
   geom.userData.restPositions = data.restPositions;
@@ -151,7 +159,7 @@ export function createCurtainMaterials(
     uWindSpeed: { value: 1.0 },
     uWindDirRad: { value: 0.31 },
     uCurtainWidthScale: { value: 0.51 },
-    uPanelWindWeights: { value: [1, 1, 1, 1, 1, 1] },
+    uPanelWindWeights: { value: new Array<number>(CURTAIN_COUNT_MAX).fill(1) },
   };
 
   // Sheer-to-light-linen ivory cloth material (matte, zero plastic glare)
@@ -335,20 +343,28 @@ export function buildCurtainPanelMesh(
     material: THREE.MeshPhysicalMaterial;
     depthMaterial: THREE.MeshDepthMaterial;
   },
+  /** Panel width in metres (height stays 1.85m). Folds and columns scale with it. */
+  width: number = DEFAULT_CURTAIN_SPEC.width,
 ): {
   panelMesh: THREE.Mesh;
   geometry: THREE.BufferGeometry;
   hookXs: number[];
 } {
-  const seed = PANEL_SEEDS[slotIndex % PANEL_SEEDS.length];
+  const seed = getCurtainPanelSeed(slotIndex);
+  const detail = computeCurtainMeshDetail(
+    width,
+    isSoftwareGl ? 56 : DEFAULT_CURTAIN_SPEC.segX,
+  );
   const spec = {
     ...DEFAULT_CURTAIN_SPEC,
-    segX: isSoftwareGl ? 56 : DEFAULT_CURTAIN_SPEC.segX,
+    width,
+    pleats: detail.pleats,
+    segX: detail.segX,
     segY: isSoftwareGl ? 26 : DEFAULT_CURTAIN_SPEC.segY,
     seed,
   };
   const data = buildVolumetricCurtainGeometryData(spec);
-  const geometry = createBufferGeometryFromCurtainData(data, slotIndex, seed);
+  const geometry = createBufferGeometryFromCurtainData(data, slotIndex, seed, width);
 
   const mats = shared ?? createCurtainMaterials(textures);
   const panelMesh = new THREE.Mesh(geometry, mats.material);

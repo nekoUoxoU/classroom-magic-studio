@@ -95,6 +95,10 @@ export interface SceneSettings {
   showOtherDesks: boolean;
   showCurtains: boolean;
   curtainOpenness: number; // 0 (closed) to 1 (open)
+  /** Number of window-side curtain panels (2-12). Optional so older settings default to 6. */
+  curtainCount?: number;
+  /** Width of one curtain panel in metres (0.6-2.0). Optional so older settings default to 1.18. */
+  curtainWidth?: number;
   chalkboardNotesVisible: boolean;
   showRitualChair: boolean;
 }
