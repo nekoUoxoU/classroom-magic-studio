@@ -249,6 +249,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     curtainWidth: 1.18,
     chalkboardNotesVisible: true,
     showRitualChair: true,
+    ritualOffsetX: 0,
+    ritualOffsetZ: 0,
   },
   schoolProps: DEFAULT_SCHOOL_PROPS_SETTINGS,
   windows: {
@@ -402,12 +404,17 @@ export function getEnvironmentPreset(timeOfDay: TimeOfDay): TimeOfDayPreset {
   return TIME_OF_DAY_PRESETS[timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
 }
 
+/**
+ * Camera pose for a framing mode. `ritualOffset` is the ritual set's (already clamped)
+ * X / Z offset, so the ritual-desk framings follow the set when it is moved.
+ */
 export function computeCameraPoseForMode(
   mode: CameraMode,
   fov = 40,
+  ritualOffset: { x: number; z: number } = { x: 0, z: 0 },
 ): CameraPose {
-  const rx = RITUAL_DESK_POS.x;
-  const rz = RITUAL_DESK_POS.z;
+  const rx = RITUAL_DESK_POS.x + ritualOffset.x;
+  const rz = RITUAL_DESK_POS.z + ritualOffset.z;
   const topY = DESK_DIMENSIONS.height;
 
   switch (mode) {

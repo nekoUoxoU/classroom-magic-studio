@@ -101,6 +101,10 @@ export interface SceneSettings {
   curtainWidth?: number;
   chalkboardNotesVisible: boolean;
   showRitualChair: boolean;
+  /** Ritual set (desk, paper, candles, chair) offset left/right in metres (-0.5 to 0.5). Optional: older settings stay at 0. */
+  ritualOffsetX?: number;
+  /** Ritual set offset front/back in metres (-0.4 to 0.4). Optional: older settings stay at 0. */
+  ritualOffsetZ?: number;
 }
 
 export type WindStrengthPreset = 'weak' | 'medium' | 'strong';
