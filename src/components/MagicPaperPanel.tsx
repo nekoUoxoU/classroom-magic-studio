@@ -888,11 +888,48 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             </div>
           </div>
 
-          {/* Spin after appear: 継続 / 停止 (spin always starts with the appear and runs during it) */}
+          {/* Spin (clockwise only): speed + ease-in / ease-out, then 継続 / 停止 after the appear */}
+          <MiniSlider
+            id="slider-magic-spin-speed"
+            label="回転速度（時計回り）"
+            valueText={`${Math.round(magic.circleSpinSpeedDeg)}°/秒`}
+            value={magic.circleSpinSpeedDeg}
+            min={0}
+            max={180}
+            step={1}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleSpinSpeedDeg: v })}
+          />
+          <MiniSlider
+            id="slider-magic-spin-ease-in"
+            label="イーズイン時間"
+            valueText={`${magic.circleSpinEaseInSec.toFixed(1)}秒`}
+            value={magic.circleSpinEaseInSec}
+            min={0}
+            max={3}
+            step={0.1}
+            disabled={!magic.visible || magic.circleSpinSpeedDeg <= 0}
+            onChange={(v) => onUpdateMagic({ circleSpinEaseInSec: v })}
+          />
+          <MiniSlider
+            id="slider-magic-spin-ease-out"
+            label="イーズアウト時間"
+            valueText={`${magic.circleSpinEaseOutSec.toFixed(1)}秒`}
+            value={magic.circleSpinEaseOutSec}
+            min={0}
+            max={3}
+            step={0.1}
+            disabled={!magic.visible || magic.circleSpinSpeedDeg <= 0}
+            onChange={(v) => onUpdateMagic({ circleSpinEaseOutSec: v })}
+          />
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-zinc-200">出現後の回転</span>
-              <span className="text-[10px] text-zinc-500">8秒で1回転 · 時計回り</span>
+              <span className="text-[10px] text-zinc-500">
+                {magic.circleSpinSpeedDeg > 0
+                  ? `${(360 / magic.circleSpinSpeedDeg).toFixed(1)}秒で1回転 · 時計回り`
+                  : '回転しません'}
+              </span>
             </div>
             <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="出現後の回転">
               {(
@@ -921,10 +958,12 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               })}
             </div>
             <p className="text-[10px] text-zinc-500 leading-relaxed">
-              {magic.spinAfterAppear === 'stop'
-                ? '出現の開始と同時に回転し、出現が完了した瞬間の角度で止まります（消失中も止まったまま）。'
-                : '出現の開始と同時に回転し、出現の完了後も回り続けます。'}
-              燃焼エフェクトは回転の影響を受けません。
+              {magic.circleSpinSpeedDeg <= 0
+                ? '回転速度0°/秒では回転しません（出現・燃焼・発光はそのまま動きます）。'
+                : magic.spinAfterAppear === 'stop'
+                  ? '出現の開始と同時にイーズインで回り始め、出現が完了した瞬間からイーズアウトで減速して止まります（消失中も止まったまま）。'
+                  : '出現の開始と同時にイーズインで回り始め、出現の完了後も一定速度で回り続けます。'}
+              燃焼エフェクトは回転の影響を受けません。「回転角度」は静止時の向きで、回転速度とは別です。
             </p>
           </div>
 

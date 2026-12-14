@@ -255,8 +255,14 @@ export interface MagicSettings {
   glowIntensity: number; // 0 - 2.5
   glowColor: string;
   animationEnabled: boolean;
-  /** 'continue': keep spinning after appear completes; 'stop': hold the angle reached at completion. */
+  /** 'continue': keep spinning after appear completes; 'stop': ease out from the completion moment. */
   spinAfterAppear: MagicSpinAfterAppear;
+  /** Spin speed, clockwise (0 - 180 °/s, 0 = no spin). Independent of the static circleRotationDeg. */
+  circleSpinSpeedDeg: number;
+  /** Ease-in at the start of the spin (0 - 3 s, 0 = full speed immediately). */
+  circleSpinEaseInSec: number;
+  /** Ease-out when the spin stops (0 - 3 s, 0 = stops instantly). */
+  circleSpinEaseOutSec: number;
 
   // Burn Away appear / disappear transition settings
   burnDirection: MagicBurnDirection;

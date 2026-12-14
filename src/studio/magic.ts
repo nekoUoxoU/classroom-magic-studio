@@ -1,5 +1,11 @@
 import { DESK_DIMENSIONS, clamp } from './presets';
 import {
+  CIRCLE_SPIN_EASE_IN_DEFAULT_SEC,
+  CIRCLE_SPIN_EASE_OUT_DEFAULT_SEC,
+  clampCircleSpinEaseSec,
+  clampCircleSpinSpeedDeg,
+} from './magicSpin';
+import {
   PAPER_IMAGE_OFFSET_LIMIT,
   PAPER_IMAGE_SCALE_MAX,
   PAPER_IMAGE_SCALE_MIN,
@@ -314,6 +320,15 @@ export function clampMagicSettings(
       patch.spinAfterAppear && VALID_SPIN_AFTER_APPEAR.has(patch.spinAfterAppear)
         ? patch.spinAfterAppear
         : prev.spinAfterAppear,
+    circleSpinSpeedDeg: clampCircleSpinSpeedDeg(patch.circleSpinSpeedDeg ?? prev.circleSpinSpeedDeg),
+    circleSpinEaseInSec: clampCircleSpinEaseSec(
+      patch.circleSpinEaseInSec ?? prev.circleSpinEaseInSec,
+      CIRCLE_SPIN_EASE_IN_DEFAULT_SEC,
+    ),
+    circleSpinEaseOutSec: clampCircleSpinEaseSec(
+      patch.circleSpinEaseOutSec ?? prev.circleSpinEaseOutSec,
+      CIRCLE_SPIN_EASE_OUT_DEFAULT_SEC,
+    ),
     burnSpeed: clamp(patch.burnSpeed ?? prev.burnSpeed, 0.25, 2.5),
     burnEdgeWidth: clamp(patch.burnEdgeWidth ?? prev.burnEdgeWidth, 0.02, 0.22),
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),

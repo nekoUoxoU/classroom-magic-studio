@@ -17,12 +17,16 @@ import {
 import {
   MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT,
   MAGIC_PAPER_UV_ASPECT,
-  advanceCircleSpinTime,
-  computeCircleSpinAngle,
+  advanceCircleSpinTracker,
   computeCircleSpinPivotUv,
   computeCircleTextureSidePx,
   computeCircleTextureSpan,
+  createCircleSpinTracker,
+  getTrackerSpinAngle,
+  resetCircleSpinTracker,
   shouldResetCircleSpin,
+  syncCircleSpinSettings,
+  type CircleSpinTracker,
 } from '../studio/magicSpin';
 import type {
   MagicBurnAction,
@@ -546,8 +550,8 @@ export class RitualPaperRig {
   // Burn Away transition runtime & shared shader uniform refs
   private burnRuntime: MagicBurnRuntimeState = createInitialMagicBurnRuntime();
   private animClock = 0;
-  /** Spin timeline (seconds since appear start, wrapped to the spin period). */
-  private circleSpinTime = 0;
+  /** Spin timeline (seconds since appear start) + stop moment; angle is computed analytically. */
+  private circleSpin: CircleSpinTracker = createCircleSpinTracker();
   private readonly burnUniforms: MagicBurnShaderUniforms = createMagicBurnShaderUniforms();
 
   constructor(
@@ -678,9 +682,9 @@ export class RitualPaperRig {
 
   private applyBurnUniformsFromState(): void {
     if (shouldResetCircleSpin(this.burnRuntime)) {
-      this.circleSpinTime = 0;
+      this.circleSpin = resetCircleSpinTracker(this.circleSpin);
     }
-    this.burnUniforms.uCircleSpinAngle.value = computeCircleSpinAngle(this.circleSpinTime);
+    this.burnUniforms.uCircleSpinAngle.value = getTrackerSpinAngle(this.circleSpin);
     this.burnUniforms.uBurnProgress.value = this.burnRuntime.progress;
     this.burnUniforms.uBurnAction.value =
       this.burnRuntime.action === 'disappear' ? 1.0 : 0.0;
@@ -948,14 +952,15 @@ export class RitualPaperRig {
     dt: number,
     settings: MagicSettings,
   ): MagicBurnRuntimeState {
+    // Settings edits (speed / easing / mode) are applied without an angle jump.
+    this.circleSpin = syncCircleSpinSettings(this.circleSpin, settings, this.burnRuntime);
     if (dt > 0) {
       this.animClock += dt;
       // Same dt as the burn progress below, so spin and appear stay on one timeline.
-      this.circleSpinTime = advanceCircleSpinTime(
-        this.circleSpinTime,
+      this.circleSpin = advanceCircleSpinTracker(
+        this.circleSpin,
         dt,
         this.burnRuntime,
-        settings.spinAfterAppear,
         settings.burnSpeed,
       );
       if (this.burnRuntime.status === 'playing') {
@@ -968,7 +973,7 @@ export class RitualPaperRig {
     }
 
     this.burnUniforms.uBurnTime.value = this.animClock;
-    this.burnUniforms.uCircleSpinAngle.value = computeCircleSpinAngle(this.circleSpinTime);
+    this.burnUniforms.uCircleSpinAngle.value = getTrackerSpinAngle(this.circleSpin);
     const pivot = computeCircleSpinPivotUv(settings);
     this.burnUniforms.uCircleSpinPivot.value.set(pivot.x, pivot.y);
     this.syncBurnSettingsUniforms(settings);
