@@ -26,8 +26,31 @@ import type {
   MagicExportConfig,
   MagicExportProgressState,
 } from '../studio/magicExportTypes';
-import type { MagicBurnAction, MagicSettings } from '../studio/types';
+import {
+  PAPER_IMAGE_OFFSET_LIMIT,
+  PAPER_IMAGE_SCALE_MAX,
+  PAPER_IMAGE_SCALE_MIN,
+  PAPER_WHITE_KEY_SOFTNESS_MAX,
+  PAPER_WHITE_KEY_THRESHOLD_MAX,
+} from '../studio/paperImage';
+import type { MagicBurnAction, MagicSettings, PaperImageFit } from '../studio/types';
 import { MagicExportSection } from './MagicExportSection';
+import { PaperImagePreview } from './PaperImagePreview';
+
+const PAPER_IMAGE_FIT_OPTIONS: Array<{ id: PaperImageFit; labelJa: string; descJa: string }> = [
+  { id: 'cover', labelJa: '紙全体を覆う', descJa: '紙いっぱいに広げ、はみ出た部分は切り取ります' },
+  { id: 'contain', labelJa: '画像全体を表示', descJa: '画像全体を紙の中に収めます' },
+];
+
+/** Placement reset (also applied when a new paper image is loaded). */
+const PAPER_IMAGE_PLACEMENT_RESET: Partial<MagicSettings> = {
+  paperImageFit: 'cover',
+  paperImageScaleX: 1,
+  paperImageScaleY: 1,
+  paperImageAspectLocked: true,
+  paperImageOffsetX: 0,
+  paperImageOffsetY: 0,
+};
 
 interface MagicPaperPanelProps {
   magic: MagicSettings;
@@ -203,6 +226,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
         onUpdateMagic({
           paperTextureUrl: dataUrl,
           paperTextureName: file.name,
+          ...PAPER_IMAGE_PLACEMENT_RESET,
         });
       },
       '紙テクスチャ画像',
@@ -289,6 +313,157 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               </button>
             )}
           </div>
+          {magic.paperTextureUrl && (
+            <div
+              className="pt-2 mt-1 border-t border-white/10 space-y-2"
+              data-testid="paper-image-controls"
+            >
+              <PaperImagePreview magic={magic} />
+
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-zinc-200">配置</span>
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="紙画像の配置">
+                  {PAPER_IMAGE_FIT_OPTIONS.map((opt) => {
+                    const active = magic.paperImageFit === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateMagic({ paperImageFit: opt.id })}
+                        className={`py-1.5 px-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                            : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                        }`}
+                        title={opt.descJa}
+                      >
+                        {opt.labelJa}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <MiniToggle
+                id="toggle-paper-image-aspect"
+                label="縦横比を固定"
+                description="元画像の縦横比を保ったまま拡大・縮小します"
+                checked={magic.paperImageAspectLocked}
+                onChange={(locked) =>
+                  onUpdateMagic(
+                    locked
+                      ? { paperImageAspectLocked: true, paperImageScaleY: magic.paperImageScaleX }
+                      : { paperImageAspectLocked: false },
+                  )
+                }
+              />
+              {magic.paperImageAspectLocked ? (
+                <MiniSlider
+                  id="slider-paper-image-scale"
+                  label="画像サイズ"
+                  valueText={`${Math.round(magic.paperImageScaleX * 100)}%`}
+                  value={magic.paperImageScaleX}
+                  min={PAPER_IMAGE_SCALE_MIN}
+                  max={PAPER_IMAGE_SCALE_MAX}
+                  step={0.01}
+                  onChange={(v) => onUpdateMagic({ paperImageScaleX: v, paperImageScaleY: v })}
+                />
+              ) : (
+                <>
+                  <MiniSlider
+                    id="slider-paper-image-scale-x"
+                    label="画像の横幅"
+                    valueText={`${Math.round(magic.paperImageScaleX * 100)}%`}
+                    value={magic.paperImageScaleX}
+                    min={PAPER_IMAGE_SCALE_MIN}
+                    max={PAPER_IMAGE_SCALE_MAX}
+                    step={0.01}
+                    onChange={(v) => onUpdateMagic({ paperImageScaleX: v })}
+                  />
+                  <MiniSlider
+                    id="slider-paper-image-scale-y"
+                    label="画像の高さ"
+                    valueText={`${Math.round(magic.paperImageScaleY * 100)}%`}
+                    value={magic.paperImageScaleY}
+                    min={PAPER_IMAGE_SCALE_MIN}
+                    max={PAPER_IMAGE_SCALE_MAX}
+                    step={0.01}
+                    onChange={(v) => onUpdateMagic({ paperImageScaleY: v })}
+                  />
+                </>
+              )}
+              <MiniSlider
+                id="slider-paper-image-offset-x"
+                label="位置（左右）"
+                valueText={`${Math.round(magic.paperImageOffsetX * 100)}%`}
+                value={magic.paperImageOffsetX}
+                min={-PAPER_IMAGE_OFFSET_LIMIT}
+                max={PAPER_IMAGE_OFFSET_LIMIT}
+                step={0.01}
+                onChange={(v) => onUpdateMagic({ paperImageOffsetX: v })}
+              />
+              <MiniSlider
+                id="slider-paper-image-offset-y"
+                label="位置（前後）"
+                valueText={`${Math.round(magic.paperImageOffsetY * 100)}%`}
+                value={magic.paperImageOffsetY}
+                min={-PAPER_IMAGE_OFFSET_LIMIT}
+                max={PAPER_IMAGE_OFFSET_LIMIT}
+                step={0.01}
+                onChange={(v) => onUpdateMagic({ paperImageOffsetY: v })}
+              />
+              <button
+                type="button"
+                onClick={() => onUpdateMagic(PAPER_IMAGE_PLACEMENT_RESET)}
+                className="w-full flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] text-zinc-300 bg-[#12151c] hover:text-white border border-white/12 rounded-md cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>配置とサイズをリセット</span>
+              </button>
+
+              <div className="pt-1 border-t border-white/10">
+                <MiniToggle
+                  id="toggle-paper-white-key"
+                  label="白背景を除去"
+                  description="透過のない画像の白い背景を「紙のない部分」として抜きます"
+                  checked={magic.paperWhiteKeyEnabled}
+                  onChange={(v) => onUpdateMagic({ paperWhiteKeyEnabled: v })}
+                />
+                {magic.paperWhiteKeyEnabled && (
+                  <>
+                    <MiniSlider
+                      id="slider-paper-white-key-threshold"
+                      label="白判定のしきい値"
+                      valueText={`${Math.round(magic.paperWhiteKeyThreshold * 100)}%`}
+                      value={magic.paperWhiteKeyThreshold}
+                      min={0}
+                      max={PAPER_WHITE_KEY_THRESHOLD_MAX}
+                      step={0.01}
+                      onChange={(v) => onUpdateMagic({ paperWhiteKeyThreshold: v })}
+                    />
+                    <MiniSlider
+                      id="slider-paper-white-key-softness"
+                      label="境界のなめらかさ"
+                      valueText={`${Math.round(magic.paperWhiteKeySoftness * 100)}%`}
+                      value={magic.paperWhiteKeySoftness}
+                      min={0}
+                      max={PAPER_WHITE_KEY_SOFTNESS_MAX}
+                      step={0.01}
+                      onChange={(v) => onUpdateMagic({ paperWhiteKeySoftness: v })}
+                    />
+                    <MiniToggle
+                      id="toggle-paper-white-key-edge-only"
+                      label="外周につながる白だけ除去"
+                      description="画像の内側にある白い文字や模様は残します（オフ：白い部分をすべて除去）"
+                      checked={magic.paperWhiteKeyEdgeOnly}
+                      onChange={(v) => onUpdateMagic({ paperWhiteKeyEdgeOnly: v })}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Paper Color Tone */}

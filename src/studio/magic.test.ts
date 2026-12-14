@@ -7,6 +7,8 @@ import {
   computePaperCurlLift,
   computePaperDimensions,
   computePaperEdgePerturbation,
+  computePaperEdgeUndulation,
+  computePaperSheetLift,
   isSupportedImageFile,
 } from './magic';
 import { DEFAULT_STUDIO_STATE } from './presets';
@@ -82,4 +84,60 @@ test('clampMagicSettings and image format filter enforce safe constraints', () =
   assert.equal(isSupportedImageFile({ name: 'sigil.PNG', type: 'image/png' }), true);
   assert.equal(isSupportedImageFile({ name: 'scan.jpg', type: 'image/jpeg' }), true);
   assert.equal(isSupportedImageFile({ name: 'model.glb', type: '' }), false);
+});
+
+test('sheet lift: flat centre for the magic circle, gentle uneven rise toward the rim only', () => {
+  for (const [nx, nz] of [[0, 0], [0.3, -0.2], [-0.35, 0.3]]) {
+    assert.equal(computePaperSheetLift(nx, nz, 0.8, 'normal'), 0);
+  }
+  let maxLift = 0;
+  const rimLifts = new Set<string>();
+  for (let i = -10; i <= 10; i++) {
+    const nx = i / 10;
+    const v = computePaperEdgeUndulation(nx, 1, 0.8);
+    assert.ok(v >= 0);
+    rimLifts.add(v.toFixed(5));
+    maxLift = Math.max(maxLift, computePaperSheetLift(nx, 1, 1, 'charred'));
+  }
+  assert.ok(rimLifts.size > 5, 'rim lift varies along the edge');
+  assert.ok(maxLift < 0.014, `stays a gentle curl (${maxLift})`);
+  assert.equal(computePaperEdgeUndulation(1, 1, 0), 0, 'no curl -> flat');
+});
+
+test('candles sit on the desk where the custom image cut the paper away', () => {
+  const onPaper = computeCandleCornerPlacements(1.0, 0.0024, 0.4, 'normal', () => true);
+  const noPaper = computeCandleCornerPlacements(1.0, 0.0024, 0.4, 'normal', () => false);
+  for (let i = 0; i < 4; i++) {
+    assert.ok(onPaper[i].yOffset >= 0.0024);
+    assert.equal(noPaper[i].yOffset, 0);
+    assert.equal(onPaper[i].x, noPaper[i].x);
+    assert.equal(onPaper[i].z, noPaper[i].z);
+  }
+});
+
+test('paper image settings: defaults keep the previous cover-fit behaviour and clamp safely', () => {
+  const d = DEFAULT_STUDIO_STATE.magic;
+  assert.equal(d.paperImageFit, 'cover');
+  assert.equal(d.paperImageScaleX, 1);
+  assert.equal(d.paperImageScaleY, 1);
+  assert.equal(d.paperImageAspectLocked, true);
+  assert.equal(d.paperWhiteKeyEnabled, false);
+  assert.equal(d.paperWhiteKeyEdgeOnly, true);
+
+  const c = clampMagicSettings(d, {
+    paperImageScaleX: 99,
+    paperImageScaleY: -1,
+    paperImageOffsetX: 3,
+    paperImageOffsetY: -3,
+    paperWhiteKeyThreshold: 5,
+    paperWhiteKeySoftness: -1,
+    paperImageFit: 'stretch' as never,
+  });
+  assert.equal(c.paperImageScaleX, 3);
+  assert.equal(c.paperImageScaleY, 0.2);
+  assert.equal(c.paperImageOffsetX, 0.5);
+  assert.equal(c.paperImageOffsetY, -0.5);
+  assert.equal(c.paperWhiteKeyThreshold, 0.6);
+  assert.equal(c.paperWhiteKeySoftness, 0);
+  assert.equal(c.paperImageFit, 'cover');
 });

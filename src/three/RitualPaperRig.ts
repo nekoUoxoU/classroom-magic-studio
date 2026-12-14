@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import {
   computeCandleCornerPlacements,
-  computePaperCurlLift,
   computePaperDimensions,
-  computePaperEdgePerturbation,
 } from '../studio/magic';
 import {
   type MagicBurnRuntimeState,
@@ -29,26 +27,22 @@ import {
 import type {
   MagicBurnAction,
   MagicSettings,
-  PaperEdgeStyle,
 } from '../studio/types';
 import type { CandleRig } from './classroomBuilder';
-import { heightCanvasToNormalTexture } from './textures';
+import {
+  type PaperSheetShape,
+  buildPaperContactShadowTexture,
+  buildPaperOverlayGeometry,
+  buildPaperSheetGeometry,
+  generateParchmentMaps,
+  paperMaskHasPaper,
+  rasterizeCustomPaperImage,
+} from './paperSheetBuilder';
 
-const TEX_W = 1120; // Exact 14:9 ratio (1120 / 720 = 14 / 9)
-const TEX_H = 720;
-const SEG_X = 42;
-const SEG_Z = 27;
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** Contact-shadow margin around the sheet on each side (m). */
+const PAPER_SHADOW_MARGIN = 0.018;
+/** Coalesces paper rebuilds while a slider is dragged (ms). */
+const PAPER_REBUILD_COOLDOWN_MS = 90;
 
 function hexToRgb(hex: string): [number, number, number] {
   const c = new THREE.Color(hex);
@@ -57,419 +51,6 @@ function hexToRgb(hex: string): [number, number, number] {
     Math.round(c.g * 255),
     Math.round(c.b * 255),
   ];
-}
-
-/**
- * Builds a watertight 3D subdivided thin sheet with exact 14:9 aspect ratio,
- * physical thickness, organic edge profile (normal/deckle/torn/charred),
- * and smooth corner/edge curl with a grounded flat central belly.
- */
-function buildDeformedPaperGeometry(
-  width: number,
-  depth: number,
-  thickness: number,
-  curl: number,
-  edgeStyle: PaperEdgeStyle,
-): THREE.BufferGeometry {
-  const geom = new THREE.BoxGeometry(1, 1, 1, SEG_X, 1, SEG_Z);
-  const pos = geom.attributes.position;
-  const norm = geom.attributes.normal;
-  const uv = geom.attributes.uv;
-
-  const halfW = width / 2;
-  const halfD = depth / 2;
-
-  for (let i = 0; i < pos.count; i++) {
-    const ux = pos.getX(i); // -0.5 .. 0.5
-    const uy = pos.getY(i); // -0.5 .. 0.5
-    const uz = pos.getZ(i); // -0.5 .. 0.5
-
-    const nx = ux * 2; // -1 .. 1
-    const nz = uz * 2; // -1 .. 1
-
-    const lift = computePaperCurlLift(nx, nz, curl, edgeStyle);
-    const { dx, dz } = computePaperEdgePerturbation(nx, nz, edgeStyle);
-
-    const wx = ux * width + dx;
-    const wz = uz * depth + dz;
-    const wy = uy > 0 ? lift + thickness : lift;
-
-    pos.setXYZ(i, wx, wy, wz);
-
-    // Map side-wall rim UVs cleanly to outer border pixels so edge charring/aging wraps naturally
-    const ny = norm.getY(i);
-    if (Math.abs(ny) < 0.5) {
-      const edgeU = Math.min(0.992, Math.max(0.008, ux + 0.5));
-      const edgeV = Math.min(0.992, Math.max(0.008, 0.5 - uz));
-      uv.setXY(i, edgeU, edgeV);
-    }
-  }
-
-  geom.computeVertexNormals();
-  // Clone uv -> uv1 for optional AO sampling
-  geom.setAttribute('uv1', geom.attributes.uv.clone());
-  return geom;
-}
-
-/**
- * Builds the magic circle overlay mesh matching the exact 3D curl & edge contour
- * of the paper top surface (+0.28mm microscopic clearance + polygonOffset) so the
- * ink never floats like a stiff card above curved corners.
- */
-function buildDeformedMagicOverlayGeometry(
-  width: number,
-  depth: number,
-  thickness: number,
-  curl: number,
-  edgeStyle: PaperEdgeStyle,
-): THREE.BufferGeometry {
-  const geom = new THREE.PlaneGeometry(1, 1, SEG_X, SEG_Z);
-  geom.rotateX(-Math.PI / 2);
-
-  const pos = geom.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const ux = pos.getX(i); // -0.5 .. 0.5
-    const uz = pos.getZ(i); // -0.5 .. 0.5
-
-    const nx = ux * 2;
-    const nz = uz * 2;
-
-    const lift = computePaperCurlLift(nx, nz, curl, edgeStyle);
-    const { dx, dz } = computePaperEdgePerturbation(nx, nz, edgeStyle);
-
-    pos.setXYZ(i, ux * width + dx, lift + thickness + 0.00028, uz * depth + dz);
-  }
-
-  geom.computeVertexNormals();
-  return geom;
-}
-
-function generatePaperPBRMaps(
-  customPaperSource: HTMLImageElement | null,
-  paperTint: string,
-  paperAging: number,
-  paperRoughness: number,
-  edgeStyle: PaperEdgeStyle,
-  maxAnisotropy: number,
-): {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
-  const rand = mulberry32(417791);
-  const w = TEX_W;
-  const h = TEX_H;
-
-  // 1. Albedo Canvas
-  const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = w;
-  colorCanvas.height = h;
-  const cCtx = colorCanvas.getContext('2d')!;
-
-  // 2. Height Canvas (for Normal + Bump)
-  const heightCanvas = document.createElement('canvas');
-  heightCanvas.width = w;
-  heightCanvas.height = h;
-  const hCtx = heightCanvas.getContext('2d')!;
-  hCtx.fillStyle = '#808080';
-  hCtx.fillRect(0, 0, w, h);
-
-  // 3. Roughness Canvas
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = w;
-  roughCanvas.height = h;
-  const rCtx = roughCanvas.getContext('2d')!;
-  const baseRoughByte = Math.round(
-    Math.min(250, Math.max(40, paperRoughness * 238)),
-  );
-  rCtx.fillStyle = `rgb(${baseRoughByte},${baseRoughByte},${baseRoughByte})`;
-  rCtx.fillRect(0, 0, w, h);
-
-  // 4. Self-AO Canvas
-  const aoCanvas = document.createElement('canvas');
-  aoCanvas.width = w;
-  aoCanvas.height = h;
-  const aCtx = aoCanvas.getContext('2d')!;
-  aCtx.fillStyle = '#ffffff';
-  aCtx.fillRect(0, 0, w, h);
-
-  // Base Albedo fill or uploaded custom paper image (cover-cropped cleanly to 14:9)
-  if (customPaperSource) {
-    const srcW = customPaperSource.naturalWidth || customPaperSource.width || w;
-    const srcH = customPaperSource.naturalHeight || customPaperSource.height || h;
-    const srcAspect = srcW / Math.max(1, srcH);
-    const dstAspect = w / h;
-
-    let drawW = w;
-    let drawH = h;
-    let dx = 0;
-    let dy = 0;
-    if (srcAspect > dstAspect) {
-      drawH = h;
-      drawW = h * srcAspect;
-      dx = (w - drawW) / 2;
-    } else {
-      drawW = w;
-      drawH = w / srcAspect;
-      dy = (h - drawH) / 2;
-    }
-
-    cCtx.drawImage(customPaperSource, dx, dy, drawW, drawH);
-
-    // Subtle color tint modulation so paperTint still harmonizes custom textures
-    cCtx.save();
-    cCtx.globalCompositeOperation = 'multiply';
-    cCtx.globalAlpha = 0.55;
-    cCtx.fillStyle = paperTint;
-    cCtx.fillRect(0, 0, w, h);
-    cCtx.restore();
-
-    // Extract gentle tactile height relief from uploaded image luminance
-    hCtx.save();
-    hCtx.globalAlpha = 0.35;
-    hCtx.filter = 'grayscale(100%) contrast(125%)';
-    hCtx.drawImage(customPaperSource, dx, dy, drawW, drawH);
-    hCtx.restore();
-  } else {
-    cCtx.fillStyle = paperTint;
-    cCtx.fillRect(0, 0, w, h);
-  }
-
-  const aging = Math.max(0, Math.min(1, paperAging));
-
-  // Subtle laid-paper horizontal wire lines + soft organic cockling waves in height map
-  for (let y = 0; y < h; y += 6) {
-    const alpha = 0.025 + aging * 0.03;
-    cCtx.fillStyle = `rgba(115, 86, 48, ${alpha})`;
-    cCtx.fillRect(0, y, w, 1);
-
-    hCtx.fillStyle = `rgba(148, 148, 148, 0.22)`;
-    hCtx.fillRect(0, y, w, 1);
-  }
-
-  // Soft large-scale parchment mottling clouds & water rings (uneven tea/age discoloration)
-  const blotchCount = customPaperSource
-    ? Math.round(18 * aging)
-    : 14 + Math.round(44 * aging);
-  for (let i = 0; i < blotchCount; i++) {
-    const px = rand() * w;
-    const py = rand() * h;
-    const rad = 45 + rand() * 145;
-    const g = cCtx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
-    const isLightWash = rand() > 0.62;
-    const strength = (0.04 + rand() * 0.11) * (0.35 + 0.85 * aging);
-    if (isLightWash) {
-      g.addColorStop(0, `rgba(255, 248, 228, ${strength * 0.7})`);
-      g.addColorStop(1, 'rgba(255, 248, 228, 0)');
-    } else {
-      g.addColorStop(0, `rgba(128, 86, 42, ${strength})`);
-      g.addColorStop(0.65, `rgba(112, 74, 34, ${strength * 0.55})`);
-      g.addColorStop(1, 'rgba(112, 74, 34, 0)');
-    }
-    cCtx.fillStyle = g;
-    cCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-
-    // Subtle cockling bump depression/rise
-    const hg = hCtx.createRadialGradient(px, py, 4, px, py, rad * 0.75);
-    const hVal = rand() > 0.5 ? 162 : 98;
-    hg.addColorStop(0, `rgba(${hVal},${hVal},${hVal},0.16)`);
-    hg.addColorStop(1, `rgba(${hVal},${hVal},${hVal},0)`);
-    hCtx.fillStyle = hg;
-    hCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-  }
-
-  // Aged water stains / ring outlines when aging > 0.15
-  const ringCount = Math.round(aging * 6);
-  for (let i = 0; i < ringCount; i++) {
-    const rx = (0.12 + rand() * 0.76) * w;
-    const ry = (0.12 + rand() * 0.76) * h;
-    const r = 24 + rand() * 58;
-    const rg = cCtx.createRadialGradient(rx, ry, r * 0.68, rx, ry, r);
-    rg.addColorStop(0, 'rgba(110, 74, 34, 0)');
-    rg.addColorStop(0.76, `rgba(110, 74, 34, ${0.06 + aging * 0.1})`);
-    rg.addColorStop(1, 'rgba(110, 74, 34, 0)');
-    cCtx.fillStyle = rg;
-    cCtx.beginPath();
-    cCtx.arc(rx, ry, r, 0, Math.PI * 2);
-    cCtx.fill();
-  }
-
-  // Fine foxing speckles & aging grime spots
-  const foxCount = Math.round((customPaperSource ? 140 : 260) * (0.25 + aging));
-  for (let i = 0; i < foxCount; i++) {
-    const fx = rand() * w;
-    const fy = rand() * h;
-    const fr = 0.8 + rand() * 3.6;
-    const op = (0.04 + rand() * 0.14) * (0.2 + 0.9 * aging);
-    cCtx.fillStyle =
-      rand() > 0.35
-        ? `rgba(104, 66, 28, ${op})`
-        : `rgba(72, 46, 22, ${op * 0.9})`;
-    cCtx.beginPath();
-    cCtx.ellipse(fx, fy, fr, fr * (0.7 + rand() * 0.6), rand() * 3, 0, Math.PI * 2);
-    cCtx.fill();
-
-    // Small matte roughness specks at stain spots
-    rCtx.fillStyle = `rgba(235,235,235,${Math.min(0.45, op * 2.2)})`;
-    rCtx.beginPath();
-    rCtx.arc(fx, fy, fr * 1.4, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  // Dense cellulose fiber strands across albedo, height & roughness
-  const fiberCount = customPaperSource ? 1800 : 3400;
-  const fiberHeightStrength = 0.18 + paperRoughness * 0.36;
-  for (let i = 0; i < fiberCount; i++) {
-    const x = rand() * w;
-    const y = rand() * h;
-    const len = 4 + rand() * 14;
-    const ang = rand() * Math.PI * 2;
-    const x2 = x + Math.cos(ang) * len;
-    const y2 = y + Math.sin(ang) * len;
-
-    if (!customPaperSource || aging > 0.25) {
-      const fOp = customPaperSource ? 0.045 : 0.06 + rand() * 0.11;
-      cCtx.strokeStyle =
-        rand() > 0.48
-          ? `rgba(255, 250, 236, ${fOp})`
-          : `rgba(116, 86, 52, ${fOp * (0.55 + aging * 0.7)})`;
-      cCtx.lineWidth = 0.7 + rand() * 0.9;
-      cCtx.beginPath();
-      cCtx.moveTo(x, y);
-      cCtx.lineTo(x2, y2);
-      cCtx.stroke();
-    }
-
-    const hCol = rand() > 0.5 ? 168 : 90;
-    hCtx.strokeStyle = `rgba(${hCol},${hCol},${hCol},${fiberHeightStrength})`;
-    hCtx.lineWidth = 0.8 + rand() * 0.9;
-    hCtx.beginPath();
-    hCtx.moveTo(x, y);
-    hCtx.lineTo(x2, y2);
-    hCtx.stroke();
-
-    const rCol = rand() > 0.5 ? 245 : Math.max(90, baseRoughByte - 35);
-    rCtx.strokeStyle = `rgba(${rCol},${rCol},${rCol},0.16)`;
-    rCtx.lineWidth = 1.0;
-    rCtx.beginPath();
-    rCtx.moveTo(x, y);
-    rCtx.lineTo(x2, y2);
-    rCtx.stroke();
-  }
-
-  // Edge aging vignette + edgeStyle-specific perimeter wear (deckle / torn / charred)
-  const vignetteStrength = 0.08 + aging * 0.28;
-  const edgeGrad = cCtx.createRadialGradient(
-    w / 2,
-    h / 2,
-    Math.min(w, h) * 0.34,
-    w / 2,
-    h / 2,
-    Math.hypot(w, h) * 0.54,
-  );
-  edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  edgeGrad.addColorStop(1, `rgba(74, 48, 22, ${vignetteStrength})`);
-  cCtx.fillStyle = edgeGrad;
-  cCtx.fillRect(0, 0, w, h);
-
-  // Edge border treatment + AO rim
-  const aoBorder = aCtx.createRadialGradient(
-    w / 2,
-    h / 2,
-    Math.min(w, h) * 0.4,
-    w / 2,
-    h / 2,
-    Math.hypot(w, h) * 0.53,
-  );
-  aoBorder.addColorStop(0, 'rgba(255,255,255,0)');
-  aoBorder.addColorStop(1, `rgba(175,165,155,${0.25 + aging * 0.3})`);
-  aCtx.fillStyle = aoBorder;
-  aCtx.fillRect(0, 0, w, h);
-
-  if (edgeStyle === 'deckle') {
-    cCtx.strokeStyle = 'rgba(246, 236, 212, 0.45)';
-    cCtx.lineWidth = 8;
-    cCtx.strokeRect(4, 4, w - 8, h - 8);
-    rCtx.strokeStyle = 'rgb(248,248,248)';
-    rCtx.lineWidth = 10;
-    rCtx.strokeRect(5, 5, w - 10, h - 10);
-  } else if (edgeStyle === 'torn') {
-    cCtx.strokeStyle = 'rgba(130, 98, 62, 0.36)';
-    cCtx.lineWidth = 7;
-    cCtx.strokeRect(3, 3, w - 6, h - 6);
-    cCtx.strokeStyle = 'rgba(248, 238, 218, 0.45)';
-    cCtx.lineWidth = 3;
-    cCtx.strokeRect(2, 2, w - 4, h - 4);
-  } else if (edgeStyle === 'charred') {
-    // Rich realistic scorched edge gradient: warm amber -> dark sepia -> soot charcoal
-    const drawCharSide = (
-      x0: number,
-      y0: number,
-      x1: number,
-      y1: number,
-      rx: number,
-      ry: number,
-      rw: number,
-      rh: number,
-    ) => {
-      const cg = cCtx.createLinearGradient(x0, y0, x1, y1);
-      cg.addColorStop(0, 'rgba(18, 12, 9, 0.96)');
-      cg.addColorStop(0.28, 'rgba(62, 32, 14, 0.72)');
-      cg.addColorStop(0.62, 'rgba(132, 72, 24, 0.34)');
-      cg.addColorStop(1, 'rgba(132, 72, 24, 0)');
-      cCtx.fillStyle = cg;
-      cCtx.fillRect(rx, ry, rw, rh);
-    };
-    const bw = 42;
-    drawCharSide(0, 0, bw, 0, 0, 0, bw, h);
-    drawCharSide(w, 0, w - bw, 0, w - bw, 0, bw, h);
-    drawCharSide(0, 0, 0, bw, 0, 0, w, bw);
-    drawCharSide(0, h, 0, h - bw, 0, h - bw, w, bw);
-
-    // Charred rim is ultra-matte & slightly bubbled in height
-    rCtx.strokeStyle = 'rgb(252,252,252)';
-    rCtx.lineWidth = 26;
-    rCtx.strokeRect(10, 10, w - 20, h - 20);
-  }
-
-  const map = new THREE.CanvasTexture(colorCanvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.ClampToEdgeWrapping;
-  map.wrapT = THREE.ClampToEdgeWrapping;
-  map.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
-  map.needsUpdate = true;
-
-  const bumpMap = new THREE.CanvasTexture(heightCanvas);
-  bumpMap.wrapS = THREE.ClampToEdgeWrapping;
-  bumpMap.wrapT = THREE.ClampToEdgeWrapping;
-  bumpMap.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
-  bumpMap.needsUpdate = true;
-
-  const normalMap = heightCanvasToNormalTexture(
-    heightCanvas,
-    1.1 + paperRoughness * 1.35,
-    maxAnisotropy,
-    1,
-    1,
-  );
-  normalMap.wrapS = THREE.ClampToEdgeWrapping;
-  normalMap.wrapT = THREE.ClampToEdgeWrapping;
-
-  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
-  roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
-  roughnessMap.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
-  roughnessMap.needsUpdate = true;
-
-  const aoMap = new THREE.CanvasTexture(aoCanvas);
-  aoMap.channel = 1;
-  aoMap.wrapS = THREE.ClampToEdgeWrapping;
-  aoMap.wrapT = THREE.ClampToEdgeWrapping;
-  aoMap.needsUpdate = true;
-
-  return { map, normalMap, bumpMap, roughnessMap, aoMap };
 }
 
 function generateMagicCircleOverlayMaps(
@@ -933,6 +514,18 @@ export class RitualPaperRig {
   private paperBumpMap: THREE.CanvasTexture | null = null;
   private paperRoughnessMap: THREE.CanvasTexture | null = null;
   private paperAoMap: THREE.CanvasTexture | null = null;
+  private paperAlphaMap: THREE.CanvasTexture | null = null;
+  /** Paper presence per texel (outline x custom image alpha); null until first build. */
+  private paperMask: Float32Array | null = null;
+  private paperShadowTexture: THREE.CanvasTexture | null = null;
+
+  // Throttled paper rebuild (maps -> mask -> geometry / shadow / candle seating)
+  private paperMapsDirty = true;
+  private paperGeoDirty = true;
+  private paperRebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private paperRebuildPending = false;
+  private latestSettings: MagicSettings | null = null;
+  private latestCandles: CandleRig[] = [];
 
   // Cached Magic Circle maps
   private circleMap: THREE.CanvasTexture | null = null;
@@ -989,6 +582,10 @@ export class RitualPaperRig {
       bumpScale: 0.0012,
       aoMapIntensity: 0.72,
     });
+
+    // Paper presence comes from the alpha map: the outline and transparent parts of a custom
+    // image are cut out (also in the shadow map, which honours alphaMap + alphaTest).
+    this.paperMaterial.alphaTest = 0.5;
 
     this.paperMesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.448, 0.0024, 0.288),
@@ -1096,47 +693,14 @@ export class RitualPaperRig {
     onPaperError?: (msg: string) => void,
     onCircleError?: (msg: string) => void,
   ): void {
-    // 1. Rebuild 3D 14:9 paper & overlay geometry when size/thickness/curl/edgeStyle change
+    this.latestSettings = settings;
+    this.latestCandles = candles;
+
+    // 1. Sheet shape (size / thickness / curl / edge style) -> geometry, overlay, shadow, candles
     const geoKey = `${settings.paperSize.toFixed(3)}|${settings.paperThickness.toFixed(5)}|${settings.paperCurl.toFixed(3)}|${settings.paperEdgeStyle}`;
     if (geoKey !== this.lastGeoKey) {
       this.lastGeoKey = geoKey;
-      const { width, depth } = computePaperDimensions(settings.paperSize);
-
-      const newPaperGeo = buildDeformedPaperGeometry(
-        width,
-        depth,
-        settings.paperThickness,
-        settings.paperCurl,
-        settings.paperEdgeStyle,
-      );
-      this.paperMesh.geometry.dispose();
-      this.paperMesh.geometry = newPaperGeo;
-
-      const newMagicGeo = buildDeformedMagicOverlayGeometry(
-        width,
-        depth,
-        settings.paperThickness,
-        settings.paperCurl,
-        settings.paperEdgeStyle,
-      );
-      this.magicCircleMesh.geometry.dispose();
-      this.magicCircleMesh.geometry = newMagicGeo;
-
-      // Grounding contact shadow tracks exact 14:9 footprint + subtle lift darkening
-      this.paperShadowMesh.scale.set(width + 0.036, depth + 0.036, 1);
-
-      // Keep 4 corner candles seated cleanly at the 14:9 corners on top of the sheet
-      const candleSpots = computeCandleCornerPlacements(
-        settings.paperSize,
-        settings.paperThickness,
-        settings.paperCurl,
-        settings.paperEdgeStyle,
-      );
-      candles.forEach((c, idx) => {
-        const spot = candleSpots[idx];
-        if (!spot) return;
-        c.group.position.set(spot.x, this.deskTopY + spot.yOffset, spot.z);
-      });
+      this.paperGeoDirty = true;
     }
 
     this.paperShadowMaterial.opacity =
@@ -1155,12 +719,14 @@ export class RitualPaperRig {
         img.onload = () => {
           if (this.lastLoadedPaperUrl !== targetPaperUrl) return;
           this.customPaperSource = img;
-          this.rebuildPaperPBRTextures(settings);
+          this.paperMapsDirty = true;
+          this.requestPaperRebuild();
         };
         img.onerror = () => {
           if (this.lastLoadedPaperUrl !== targetPaperUrl) return;
           this.customPaperSource = null;
-          this.rebuildPaperPBRTextures(settings);
+          this.paperMapsDirty = true;
+          this.requestPaperRebuild();
           onPaperError?.(
             '紙テクスチャ画像の読み込みに失敗したためデフォルトの羊皮紙に戻しました。',
           );
@@ -1169,10 +735,14 @@ export class RitualPaperRig {
       }
     }
 
-    // 3. Rebuild Paper PBR Maps when paper settings change
-    const paperTexKey = `${targetPaperUrl ?? 'default'}|${settings.paperTint}|${settings.paperAging.toFixed(2)}|${settings.paperRoughness.toFixed(2)}|${settings.paperEdgeStyle}`;
+    // 3. Paper maps + mask when the surface or the image placement / keying change
+    const paperTexKey = this.computePaperTexKey(settings);
     if (paperTexKey !== this.lastPaperTexKey) {
-      this.rebuildPaperPBRTextures(settings, paperTexKey);
+      this.lastPaperTexKey = paperTexKey;
+      this.paperMapsDirty = true;
+    }
+    if (this.paperMapsDirty || this.paperGeoDirty) {
+      this.requestPaperRebuild();
     }
 
     // 4. Load custom magic circle image if needed (completely independent of paper!)
@@ -1222,37 +792,113 @@ export class RitualPaperRig {
     this.magicCircleMesh.visible = settings.visible && !vis.isCompletelyHidden;
   }
 
-  private rebuildPaperPBRTextures(settings: MagicSettings, keyOverride?: string): void {
-    this.lastPaperTexKey =
-      keyOverride ??
-      `${settings.paperTextureUrl ?? 'default'}|${settings.paperTint}|${settings.paperAging.toFixed(2)}|${settings.paperRoughness.toFixed(2)}|${settings.paperEdgeStyle}`;
+  private computePaperTexKey(settings: MagicSettings): string {
+    const base = `${settings.paperTextureUrl ?? 'default'}|${settings.paperTint}|${settings.paperAging.toFixed(2)}|${settings.paperRoughness.toFixed(2)}|${settings.paperEdgeStyle}`;
+    if (!settings.paperTextureUrl) return base;
+    return `${base}|${settings.paperImageFit}|${settings.paperImageScaleX.toFixed(3)}|${settings.paperImageScaleY.toFixed(3)}|${settings.paperImageOffsetX.toFixed(3)}|${settings.paperImageOffsetY.toFixed(3)}|${settings.paperWhiteKeyEnabled ? `key:${settings.paperWhiteKeyThreshold.toFixed(3)}:${settings.paperWhiteKeySoftness.toFixed(3)}:${settings.paperWhiteKeyEdgeOnly ? 'edge' : 'all'}` : 'nokey'}`;
+  }
 
-    const maps = generatePaperPBRMaps(
-      this.customPaperSource,
-      settings.paperTint,
-      settings.paperAging,
-      settings.paperRoughness,
+  /**
+   * Rebuilds immediately, then at most once per cooldown while settings keep changing
+   * (slider drags), always finishing with the latest settings.
+   */
+  private requestPaperRebuild(): void {
+    if (this.paperRebuildTimer) {
+      this.paperRebuildPending = true;
+      return;
+    }
+    this.flushPaperRebuild();
+    this.paperRebuildTimer = setTimeout(() => {
+      this.paperRebuildTimer = null;
+      if (this.paperRebuildPending) {
+        this.paperRebuildPending = false;
+        this.requestPaperRebuild();
+      }
+    }, PAPER_REBUILD_COOLDOWN_MS);
+  }
+
+  private flushPaperRebuild(): void {
+    const settings = this.latestSettings;
+    if (!settings) return;
+    if (this.paperMapsDirty || !this.paperMask) {
+      this.paperMapsDirty = false;
+      this.rebuildPaperPBRTextures(settings);
+      this.paperGeoDirty = true;
+    }
+    if (this.paperGeoDirty && this.paperMask) {
+      this.paperGeoDirty = false;
+      this.rebuildPaperGeometry(settings, this.paperMask, this.latestCandles);
+    }
+  }
+
+  private rebuildPaperGeometry(settings: MagicSettings, mask: Float32Array, candles: CandleRig[]): void {
+    const { width, depth } = computePaperDimensions(settings.paperSize);
+    const shape: PaperSheetShape = {
+      width,
+      depth,
+      thickness: settings.paperThickness,
+      curl: settings.paperCurl,
+      edgeStyle: settings.paperEdgeStyle,
+    };
+
+    this.paperMesh.geometry.dispose();
+    this.paperMesh.geometry = buildPaperSheetGeometry(shape, mask);
+
+    this.magicCircleMesh.geometry.dispose();
+    this.magicCircleMesh.geometry = buildPaperOverlayGeometry(shape);
+
+    // Grounding contact shadow follows the paper mask (nothing where there is no paper)
+    const shadowTex = buildPaperContactShadowTexture(mask, width, depth, PAPER_SHADOW_MARGIN);
+    this.paperShadowTexture?.dispose();
+    this.paperShadowTexture = shadowTex;
+    this.paperShadowMaterial.map = shadowTex;
+    this.paperShadowMaterial.needsUpdate = true;
+    this.paperShadowMesh.scale.set(width + PAPER_SHADOW_MARGIN * 2, depth + PAPER_SHADOW_MARGIN * 2, 1);
+
+    // Keep 4 corner candles seated at the 14:9 corners: on the sheet where there is paper,
+    // on the desk where the custom image has cut the paper away.
+    const candleSpots = computeCandleCornerPlacements(
+      settings.paperSize,
+      settings.paperThickness,
+      settings.paperCurl,
       settings.paperEdgeStyle,
-      this.maxAnisotropy,
+      (nx, nz) => paperMaskHasPaper(mask, nx, nz),
     );
+    candles.forEach((c, idx) => {
+      const spot = candleSpots[idx];
+      if (!spot) return;
+      c.group.position.set(spot.x, this.deskTopY + spot.yOffset, spot.z);
+    });
+  }
+
+  private rebuildPaperPBRTextures(settings: MagicSettings): void {
+    let imageData: ImageData | null = null;
+    if (settings.paperTextureUrl && this.customPaperSource) {
+      imageData = rasterizeCustomPaperImage(this.customPaperSource, settings);
+    }
+    const maps = generateParchmentMaps(settings, imageData, this.maxAnisotropy);
 
     this.paperMap?.dispose();
     this.paperNormalMap?.dispose();
     this.paperBumpMap?.dispose();
     this.paperRoughnessMap?.dispose();
     this.paperAoMap?.dispose();
+    this.paperAlphaMap?.dispose();
 
     this.paperMap = maps.map;
     this.paperNormalMap = maps.normalMap;
     this.paperBumpMap = maps.bumpMap;
     this.paperRoughnessMap = maps.roughnessMap;
     this.paperAoMap = maps.aoMap;
+    this.paperAlphaMap = maps.alphaMap;
+    this.paperMask = maps.mask;
 
     this.paperMaterial.map = maps.map;
     this.paperMaterial.normalMap = maps.normalMap;
     this.paperMaterial.bumpMap = maps.bumpMap;
     this.paperMaterial.roughnessMap = maps.roughnessMap;
     this.paperMaterial.aoMap = maps.aoMap;
+    this.paperMaterial.alphaMap = maps.alphaMap;
     this.paperMaterial.normalScale.set(
       0.45 + settings.paperRoughness * 0.65,
       0.45 + settings.paperRoughness * 0.65,
@@ -1361,6 +1007,10 @@ export class RitualPaperRig {
     this.paperBumpMap?.dispose();
     this.paperRoughnessMap?.dispose();
     this.paperAoMap?.dispose();
+    this.paperAlphaMap?.dispose();
+    this.paperShadowTexture?.dispose();
+    if (this.paperRebuildTimer) clearTimeout(this.paperRebuildTimer);
+    this.paperRebuildTimer = null;
     this.circleMap?.dispose();
     this.emissiveMaskMap?.dispose();
   }
