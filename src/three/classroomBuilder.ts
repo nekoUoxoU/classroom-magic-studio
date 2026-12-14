@@ -695,6 +695,7 @@ export function buildClassroomScene(
   const curtainMats = createCurtainMaterials(textures);
   track(curtainMats.material);
   track(curtainMats.depthMaterial);
+  track(curtainMats.aoNormalMaterial);
 
   const runnerGeo = track(new THREE.BoxGeometry(0.012, 0.02, 0.012));
   const runnerMat = track(
@@ -740,6 +741,7 @@ export function buildClassroomScene(
         {
           material: curtainMats.material,
           depthMaterial: curtainMats.depthMaterial,
+          aoNormalMaterial: curtainMats.aoNormalMaterial,
         },
         panelWidth,
       );

@@ -5,6 +5,7 @@ import {
   type CurtainGeometryBuffers,
 } from '../studio/curtain';
 import { CURTAIN_COUNT_MAX, computeCurtainMeshDetail } from '../studio/curtainLayout';
+import { registerCurtainAoNormalMaterial } from './curtainAoNormalPass';
 import type { TextureBundle } from './textures';
 
 export interface CurtainSunUniforms {
@@ -104,6 +105,73 @@ vec3 evalCurtainWindOffset(vec3 p, float pin, vec3 meta, float panelCoupling) {
 }
 `;
 
+/**
+ * Wind sway applied to the cloth normal (after <beginnormal_vertex>): evaluates the displacement
+ * once for the vertex and twice more for the bent normal. Shared by the visible cloth and the
+ * AO normal pass so both see exactly the same deformed surface.
+ */
+const CURTAIN_WIND_NORMAL_VERTEX = `  float curtainCoupling = 0.0;
+  vec3 curtainWindDelta = vec3(0.0);
+  if (uWindActive > 0.5) {
+    curtainCoupling = getCurtainPanelCoupling(aCurtainPanelMeta.x);
+    curtainWindDelta = evalCurtainWindOffset(position, aCurtainPin, aCurtainPanelMeta, curtainCoupling);
+    vec3 dU = evalCurtainWindOffset(position + vec3(0.03, 0.0, 0.0), aCurtainPin, aCurtainPanelMeta, curtainCoupling);
+    float pinV = clamp(aCurtainPin + 0.022, 0.0, 1.0);
+    vec3 dV = evalCurtainWindOffset(position + vec3(0.0, -0.04, 0.0), pinV, aCurtainPanelMeta, curtainCoupling);
+    float sx = (dU.z - curtainWindDelta.z) / 0.03;
+    float sy = (curtainWindDelta.z - dV.z) / 0.04;
+    float faceSign = objectNormal.z >= 0.0 ? 1.0 : -1.0;
+    objectNormal = normalize(objectNormal + vec3(-sx, -sy, 0.0) * faceSign * 0.78);
+  }`;
+
+/** Applies the displacement computed in CURTAIN_WIND_NORMAL_VERTEX (after <begin_vertex>). */
+const CURTAIN_WIND_TRANSFORM_VERTEX = `  if (uWindActive > 0.5) {
+    transformed += curtainWindDelta;
+  }`;
+
+/** Binds the shared wind uniform objects to a compiled curtain shader. */
+function bindCurtainWindUniforms(
+  uniforms: Record<string, THREE.IUniform>,
+  windUniforms: CurtainWindUniforms,
+): void {
+  uniforms.uWindActive = windUniforms.uWindActive;
+  uniforms.uWindTime = windUniforms.uWindTime;
+  uniforms.uWindStrength = windUniforms.uWindStrength;
+  uniforms.uWindDirRad = windUniforms.uWindDirRad;
+  uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
+  uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+}
+
+/**
+ * Normal material for the GTAO G-buffer pass: Three's MeshNormalMaterial plus the same wind
+ * displacement and bent normal as the visible cloth, reading the same uniform objects. Without it
+ * the AO pass sees the curtains hanging straight and darkens that rest silhouette while the cloth
+ * itself billows elsewhere.
+ */
+function createCurtainAoNormalMaterial(windUniforms: CurtainWindUniforms): THREE.MeshNormalMaterial {
+  const aoNormalMaterial = new THREE.MeshNormalMaterial();
+  aoNormalMaterial.blending = THREE.NoBlending;
+  aoNormalMaterial.customProgramCacheKey = () => 'classroom-curtain-ao-normal-v1-wind';
+  aoNormalMaterial.onBeforeCompile = (shader) => {
+    bindCurtainWindUniforms(shader.uniforms, windUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', `${CURTAIN_WIND_VERTEX_COMMON}
+
+void main() {`)
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+${CURTAIN_WIND_NORMAL_VERTEX}`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+${CURTAIN_WIND_TRANSFORM_VERTEX}`,
+      );
+  };
+  return aoNormalMaterial;
+}
+
 function createBufferGeometryFromCurtainData(
   data: CurtainGeometryBuffers,
   slotIndex: number,
@@ -143,6 +211,7 @@ export function createCurtainMaterials(
 ): {
   material: THREE.MeshPhysicalMaterial;
   depthMaterial: THREE.MeshDepthMaterial;
+  aoNormalMaterial: THREE.MeshNormalMaterial;
   sunUniforms: CurtainSunUniforms;
   windUniforms: CurtainWindUniforms;
 } {
@@ -187,12 +256,7 @@ export function createCurtainMaterials(
     shader.uniforms.uSunDir = sunUniforms.uSunDir;
     shader.uniforms.uSunColor = sunUniforms.uSunColor;
     shader.uniforms.uSunIntensity = sunUniforms.uSunIntensity;
-    shader.uniforms.uWindActive = windUniforms.uWindActive;
-    shader.uniforms.uWindTime = windUniforms.uWindTime;
-    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
-    shader.uniforms.uWindDirRad = windUniforms.uWindDirRad;
-    shader.uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
-    shader.uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+    bindCurtainWindUniforms(shader.uniforms, windUniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -210,26 +274,12 @@ void main() {`,
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
-  float curtainCoupling = 0.0;
-  vec3 curtainWindDelta = vec3(0.0);
-  if (uWindActive > 0.5) {
-    curtainCoupling = getCurtainPanelCoupling(aCurtainPanelMeta.x);
-    curtainWindDelta = evalCurtainWindOffset(position, aCurtainPin, aCurtainPanelMeta, curtainCoupling);
-    vec3 dU = evalCurtainWindOffset(position + vec3(0.03, 0.0, 0.0), aCurtainPin, aCurtainPanelMeta, curtainCoupling);
-    float pinV = clamp(aCurtainPin + 0.022, 0.0, 1.0);
-    vec3 dV = evalCurtainWindOffset(position + vec3(0.0, -0.04, 0.0), pinV, aCurtainPanelMeta, curtainCoupling);
-    float sx = (dU.z - curtainWindDelta.z) / 0.03;
-    float sy = (curtainWindDelta.z - dV.z) / 0.04;
-    float faceSign = objectNormal.z >= 0.0 ? 1.0 : -1.0;
-    objectNormal = normalize(objectNormal + vec3(-sx, -sy, 0.0) * faceSign * 0.78);
-  }`,
+${CURTAIN_WIND_NORMAL_VERTEX}`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-  if (uWindActive > 0.5) {
-    transformed += curtainWindDelta;
-  }`,
+${CURTAIN_WIND_TRANSFORM_VERTEX}`,
       )
       .replace(
         '#include <worldpos_vertex>',
@@ -290,12 +340,7 @@ void main() {`,
 
   depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v3-wind';
   depthMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uWindActive = windUniforms.uWindActive;
-    shader.uniforms.uWindTime = windUniforms.uWindTime;
-    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
-    shader.uniforms.uWindDirRad = windUniforms.uWindDirRad;
-    shader.uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
-    shader.uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+    bindCurtainWindUniforms(shader.uniforms, windUniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -332,7 +377,9 @@ void main() {`,
       );
   };
 
-  return { material, depthMaterial, sunUniforms, windUniforms };
+  const aoNormalMaterial = createCurtainAoNormalMaterial(windUniforms);
+
+  return { material, depthMaterial, aoNormalMaterial, sunUniforms, windUniforms };
 }
 
 export function buildCurtainPanelMesh(
@@ -342,6 +389,7 @@ export function buildCurtainPanelMesh(
   shared?: {
     material: THREE.MeshPhysicalMaterial;
     depthMaterial: THREE.MeshDepthMaterial;
+    aoNormalMaterial?: THREE.MeshNormalMaterial;
   },
   /** Panel width in metres (height stays 1.85m). Folds and columns scale with it. */
   width: number = DEFAULT_CURTAIN_SPEC.width,
@@ -369,6 +417,10 @@ export function buildCurtainPanelMesh(
   const mats = shared ?? createCurtainMaterials(textures);
   const panelMesh = new THREE.Mesh(geometry, mats.material);
   panelMesh.customDepthMaterial = mats.depthMaterial;
+  if (mats.aoNormalMaterial) {
+    // The GTAO G-buffer pass draws this panel with its wind-deformed shape
+    registerCurtainAoNormalMaterial(panelMesh, mats.aoNormalMaterial);
+  }
   panelMesh.castShadow = true;
   // Disable shadow-map receiving on the 4mm cloth to prevent dithered self-shadow acne;
   // fold self-shadowing is handled smoothly via normals + aCurtainCavity.

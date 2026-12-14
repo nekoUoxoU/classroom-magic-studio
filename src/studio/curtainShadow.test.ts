@@ -7,6 +7,7 @@ import {
   createCurtainMaterials,
   getCurtainPanelSeed,
 } from '../three/curtainRig';
+import { CURTAIN_AO_LAYER, getCurtainAoNormalMaterial } from '../three/curtainAoNormalPass';
 import type { TextureBundle } from '../three/textures';
 import { CURTAIN_COUNT_MAX } from './curtainLayout';
 
@@ -94,4 +95,38 @@ test('extra panels get distinct deterministic seeds; the original six are unchan
   const seeds = Array.from({ length: CURTAIN_COUNT_MAX }, (_, i) => getCurtainPanelSeed(i));
   assert.equal(new Set(seeds.map((s) => s.toFixed(3))).size, CURTAIN_COUNT_MAX);
   assert.equal(getCurtainPanelSeed(8), getCurtainPanelSeed(8));
+});
+
+test('AO normal pass material shares the cloth wind code, normal bending and uniforms', () => {
+  const mats = createCurtainMaterials(fakeTextures);
+  const visible = compile(mats.material, THREE.ShaderLib.physical);
+  const ao = compile(mats.aoNormalMaterial, THREE.ShaderLib.normal);
+
+  assert.match(ao.vertexShader, /vec3 evalCurtainWindOffset\(/);
+  assert.match(ao.vertexShader, /transformed \+= curtainWindDelta/);
+  assert.match(ao.vertexShader, /objectNormal = normalize\(objectNormal \+ vec3\(-sx, -sy, 0\.0\)/);
+  // Same wind definition and the same normal-bending block as the visible cloth (not a copy)
+  const windBlock = (src: string) => {
+    const start = src.indexOf('float curtainCoupling = 0.0;');
+    return src.slice(start, src.indexOf('objectNormal = normalize(', start));
+  };
+  assert.ok(windBlock(ao.vertexShader).length > 200);
+  assert.ok(visible.vertexShader.includes(windBlock(ao.vertexShader).trim()));
+  const common = (src: string) => src.slice(src.indexOf('attribute float aCurtainPin;'), src.indexOf('void main() {'));
+  assert.ok(visible.vertexShader.includes(common(ao.vertexShader).trim()));
+
+  for (const key of ['uWindActive', 'uWindTime', 'uWindStrength', 'uWindDirRad', 'uCurtainWidthScale', 'uPanelWindWeights'] as const) {
+    assert.equal(ao.uniforms[key], mats.windUniforms[key], `ao ${key}`);
+  }
+});
+
+test('every built panel is registered for the wind-aware AO normal pass', () => {
+  const mats = createCurtainMaterials(fakeTextures);
+  for (const [slot, width] of [[0, 1.18], [11, 2.0]] as const) {
+    const { panelMesh, geometry } = buildCurtainPanelMesh(slot, fakeTextures, true, mats, width);
+    assert.equal(getCurtainAoNormalMaterial(panelMesh), mats.aoNormalMaterial);
+    assert.ok(panelMesh.layers.isEnabled(CURTAIN_AO_LAYER));
+    assert.ok(panelMesh.layers.isEnabled(0), 'still drawn by the normal camera / shadow passes');
+    geometry.dispose();
+  }
 });

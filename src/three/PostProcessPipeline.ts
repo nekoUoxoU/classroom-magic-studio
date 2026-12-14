@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { installCurtainAoDeformation } from './curtainAoNormalPass';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -427,6 +428,8 @@ export class PostProcessPipeline {
     this.composer.addPass(this.beautyPass);
 
     this.gtaoPass = new SafeGTAOPass(scene, camera, rtW, rtH);
+    // Wind-swayed curtains enter the AO depth/normal buffer with their deformed shape
+    installCurtainAoDeformation(this.gtaoPass);
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.blendIntensity = 0.95;
     this.composer.addPass(this.gtaoPass);
