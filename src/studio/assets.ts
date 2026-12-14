@@ -127,9 +127,10 @@ export function createPlacedInstance(
   placementMode: 'floor' | 'ritualDesk' = 'floor',
   ritualOffset: { x: number; z: number } = { x: 0, z: 0 },
 ): PlacedAssetInstance {
-  // Placed relative to where the ritual set currently is (instances already placed stay put).
-  const baseX = RITUAL_DESK_POS.x + ritualOffset.x;
-  const baseZ = RITUAL_DESK_POS.z + ritualOffset.z;
+  // 'ritualDesk' follows where the ritual set currently is; 'floor' keeps the original fixed
+  // spot and ignores the ritual offset. Instances already placed are never moved.
+  const deskX = RITUAL_DESK_POS.x + ritualOffset.x;
+  const deskZ = RITUAL_DESK_POS.z + ritualOffset.z;
   const fitScale = computeFitScale(
     asset.stats.dimensions,
     placementMode === 'ritualDesk' ? 0.16 : 0.72,
@@ -138,14 +139,14 @@ export function createPlacedInstance(
   const position: [number, number, number] =
     placementMode === 'ritualDesk'
       ? [
-          Number((baseX + offset * 0.25).toFixed(3)),
+          Number((deskX + offset * 0.25).toFixed(3)),
           Number(DESK_DIMENSIONS.height.toFixed(3)),
-          Number((baseZ + 0.02).toFixed(3)),
+          Number((deskZ + 0.02).toFixed(3)),
         ]
       : [
-          Number((baseX + 0.85 + offset * 0.5).toFixed(3)),
+          Number((RITUAL_DESK_POS.x + 0.85 + offset * 0.5).toFixed(3)),
           0,
-          Number((baseZ + 0.45).toFixed(3)),
+          Number((RITUAL_DESK_POS.z + 0.45).toFixed(3)),
         ];
 
   return {

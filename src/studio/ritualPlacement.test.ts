@@ -116,3 +116,48 @@ test('"place on ritual desk" uses the moved desk position; default matches the o
   assert.ok(Math.abs(moved.transform.position[2] - original.transform.position[2] + 0.3) < 1e-6);
   assert.equal(moved.transform.position[1], original.transform.position[1]);
 });
+
+test('"place on floor" keeps the original fixed spot and ignores the ritual offset', () => {
+  const asset = {
+    id: 'asset-test',
+    name: 'Test',
+    stats: { dimensions: [0.2, 0.2, 0.2] },
+  } as unknown as ImportedAssetMeta;
+  for (let count = 0; count < 6; count++) {
+    const original = createPlacedInstance(asset, count, 'floor');
+    // Pinned to the pre-Phase-A formula so the floor spot can never drift with the set.
+    const slot = (count % 5) * 0.22 - 0.44;
+    assert.deepEqual(original.transform.position, [
+      Number((RITUAL_DESK_POS.x + 0.85 + slot * 0.5).toFixed(3)),
+      0,
+      Number((RITUAL_DESK_POS.z + 0.45).toFixed(3)),
+    ]);
+    for (const offset of [
+      { x: 0.4, z: -0.3 },
+      { x: -0.5, z: 0.4 },
+      { x: 0.5, z: 0.4 },
+    ]) {
+      const moved = createPlacedInstance(asset, count, 'floor', offset);
+      assert.deepEqual(moved.transform.position, original.transform.position);
+      assert.deepEqual(moved.transform.scale, original.transform.scale);
+    }
+  }
+});
+
+test('instances already placed keep their position when the ritual set moves later', () => {
+  const asset = {
+    id: 'asset-test',
+    name: 'Test',
+    stats: { dimensions: [0.2, 0.2, 0.2] },
+  } as unknown as ImportedAssetMeta;
+  const deskInst = createPlacedInstance(asset, 0, 'ritualDesk', ZERO_RITUAL_OFFSET);
+  const floorInst = createPlacedInstance(asset, 0, 'floor', ZERO_RITUAL_OFFSET);
+  const deskBefore = [...deskInst.transform.position];
+  const floorBefore = [...floorInst.transform.position];
+  // Moving the set only affects the next placement, never stored transforms.
+  const nextDesk = createPlacedInstance(asset, 1, 'ritualDesk', { x: 0.3, z: 0.2 });
+  createPlacedInstance(asset, 1, 'floor', { x: 0.3, z: 0.2 });
+  assert.deepEqual(deskInst.transform.position, deskBefore);
+  assert.deepEqual(floorInst.transform.position, floorBefore);
+  assert.ok(Math.abs(nextDesk.transform.position[2] - (deskBefore[2] + 0.2)) < 1e-6);
+});
