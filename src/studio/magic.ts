@@ -1,4 +1,5 @@
 import { DESK_DIMENSIONS, clamp } from './presets';
+import { clampSpinSettings } from './magicSpin';
 import {
   PAPER_IMAGE_OFFSET_LIMIT,
   PAPER_IMAGE_SCALE_MAX,
@@ -281,6 +282,12 @@ export function clampMagicSettings(
     patch.burnDirection && VALID_BURN_DIRECTIONS.has(patch.burnDirection)
       ? patch.burnDirection
       : prev.burnDirection;
+  // Missing spin values (settings from before these options) fall back to the defaults.
+  const spin = clampSpinSettings({
+    spinSpeedDegPerSec: patch.spinSpeedDegPerSec ?? prev.spinSpeedDegPerSec,
+    spinEaseInSec: patch.spinEaseInSec ?? prev.spinEaseInSec,
+    spinEaseOutSec: patch.spinEaseOutSec ?? prev.spinEaseOutSec,
+  });
 
   return {
     ...prev,
@@ -314,6 +321,9 @@ export function clampMagicSettings(
       patch.spinAfterAppear && VALID_SPIN_AFTER_APPEAR.has(patch.spinAfterAppear)
         ? patch.spinAfterAppear
         : prev.spinAfterAppear,
+    spinSpeedDegPerSec: spin.speedDegPerSec,
+    spinEaseInSec: spin.easeInSec,
+    spinEaseOutSec: spin.easeOutSec,
     burnSpeed: clamp(patch.burnSpeed ?? prev.burnSpeed, 0.25, 2.5),
     burnEdgeWidth: clamp(patch.burnEdgeWidth ?? prev.burnEdgeWidth, 0.02, 0.22),
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),

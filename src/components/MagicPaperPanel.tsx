@@ -33,6 +33,13 @@ import {
   PAPER_WHITE_KEY_SOFTNESS_MAX,
   PAPER_WHITE_KEY_THRESHOLD_MAX,
 } from '../studio/paperImage';
+import {
+  MAGIC_SPIN_EASE_MAX_SEC,
+  MAGIC_SPIN_EASE_MIN_SEC,
+  MAGIC_SPIN_SPEED_MAX_DEG,
+  MAGIC_SPIN_SPEED_MIN_DEG,
+  clampSpinSettings,
+} from '../studio/magicSpin';
 import type { MagicBurnAction, MagicSettings, PaperImageFit } from '../studio/types';
 import { MagicExportSection } from './MagicExportSection';
 import { PaperImagePreview } from './PaperImagePreview';
@@ -176,6 +183,8 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
 }) => {
   const paperInputRef = useRef<HTMLInputElement | null>(null);
   const circleInputRef = useRef<HTMLInputElement | null>(null);
+  // Missing spin values (older settings) show as the defaults
+  const spin = clampSpinSettings(magic);
 
   const burnStatusLabel =
     burnRuntime.status === 'playing'
@@ -888,11 +897,51 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             </div>
           </div>
 
+          {/* Spin: speed / ease in / ease out (clockwise, fixed). Starts with the appear. */}
+          <div className="space-y-0.5">
+            <MiniSlider
+              id="slider-magic-spin-speed"
+              label="回転速度（時計回り）"
+              valueText={
+                spin.speedDegPerSec > 0
+                  ? `${Math.round(spin.speedDegPerSec)}°/秒 · ${(360 / spin.speedDegPerSec).toFixed(1)}秒で1回転`
+                  : '0°/秒 · 回転しない'
+              }
+              value={spin.speedDegPerSec}
+              min={MAGIC_SPIN_SPEED_MIN_DEG}
+              max={MAGIC_SPIN_SPEED_MAX_DEG}
+              step={1}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ spinSpeedDegPerSec: v })}
+            />
+            <MiniSlider
+              id="slider-magic-spin-ease-in"
+              label="回転開始のイーズイン"
+              valueText={`${spin.easeInSec.toFixed(1)}秒`}
+              value={spin.easeInSec}
+              min={MAGIC_SPIN_EASE_MIN_SEC}
+              max={MAGIC_SPIN_EASE_MAX_SEC}
+              step={0.1}
+              disabled={!magic.visible || spin.speedDegPerSec <= 0}
+              onChange={(v) => onUpdateMagic({ spinEaseInSec: v })}
+            />
+            <MiniSlider
+              id="slider-magic-spin-ease-out"
+              label="回転停止のイーズアウト"
+              valueText={`${spin.easeOutSec.toFixed(1)}秒`}
+              value={spin.easeOutSec}
+              min={MAGIC_SPIN_EASE_MIN_SEC}
+              max={MAGIC_SPIN_EASE_MAX_SEC}
+              step={0.1}
+              disabled={!magic.visible || spin.speedDegPerSec <= 0}
+              onChange={(v) => onUpdateMagic({ spinEaseOutSec: v })}
+            />
+          </div>
+
           {/* Spin after appear: 継続 / 停止 (spin always starts with the appear and runs during it) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-zinc-200">出現後の回転</span>
-              <span className="text-[10px] text-zinc-500">8秒で1回転 · 時計回り</span>
             </div>
             <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="出現後の回転">
               {(
@@ -921,9 +970,11 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               })}
             </div>
             <p className="text-[10px] text-zinc-500 leading-relaxed">
-              {magic.spinAfterAppear === 'stop'
-                ? '出現の開始と同時に回転し、出現が完了した瞬間の角度で止まります（消失中も止まったまま）。'
-                : '出現の開始と同時に回転し、出現の完了後も回り続けます。'}
+              {spin.speedDegPerSec <= 0
+                ? '回転速度が0°/秒のため回転しません（出現・燃焼・発光は通常どおり動作します）。'
+                : magic.spinAfterAppear === 'stop'
+                  ? '出現の開始と同時にイーズインで回り始め、出現が完了する瞬間にイーズアウトで止まります（消失中も止まったまま）。'
+                  : '出現の開始と同時にイーズインで回り始め、出現の完了後も回り続けます。'}
               燃焼エフェクトは回転の影響を受けません。
             </p>
           </div>

@@ -5,6 +5,7 @@ import {
 } from '../studio/magic';
 import {
   type MagicBurnRuntimeState,
+  computeMagicBurnDurationSec,
   createInitialMagicBurnRuntime,
   directionToShaderCode,
   evaluateMagicBurnVisibility,
@@ -18,11 +19,16 @@ import {
   MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT,
   MAGIC_PAPER_UV_ASPECT,
   advanceCircleSpinTime,
-  computeCircleSpinAngle,
   computeCircleSpinPivotUv,
   computeCircleTextureSidePx,
   computeCircleTextureSpan,
+  computeSpinPlanKey,
+  createCanonicalSpinTrack,
+  evaluateSpinTrack,
+  replanSpinTrack,
   shouldResetCircleSpin,
+  wrapSpinAngle,
+  type SpinTrack,
 } from '../studio/magicSpin';
 import type {
   MagicBurnAction,
@@ -546,8 +552,12 @@ export class RitualPaperRig {
   // Burn Away transition runtime & shared shader uniform refs
   private burnRuntime: MagicBurnRuntimeState = createInitialMagicBurnRuntime();
   private animClock = 0;
-  /** Spin timeline (seconds since appear start, wrapped to the spin period). */
+  /** Spin timeline (seconds since appear start; holds while paused / idle). */
   private circleSpinTime = 0;
+  /** Analytic spin plan evaluated at circleSpinTime (ease in / constant / ease out). */
+  private circleSpinTrack: SpinTrack = { startTime: 0, startAngle: 0, startVel: 0, segments: [] };
+  /** Settings the spin plan was built for; a change re-plans from the current angle. */
+  private circleSpinPlanKey: string | null = null;
   private readonly burnUniforms: MagicBurnShaderUniforms = createMagicBurnShaderUniforms();
 
   constructor(
@@ -679,8 +689,16 @@ export class RitualPaperRig {
   private applyBurnUniformsFromState(): void {
     if (shouldResetCircleSpin(this.burnRuntime)) {
       this.circleSpinTime = 0;
+      // Appear (re)starts from the beginning: at rest, angle 0, canonical plan.
+      if (this.latestSettings) {
+        const appearSec = computeMagicBurnDurationSec(this.latestSettings.burnSpeed);
+        this.circleSpinTrack = createCanonicalSpinTrack(this.latestSettings, appearSec);
+        this.circleSpinPlanKey = computeSpinPlanKey(this.latestSettings, appearSec);
+      } else {
+        this.circleSpinPlanKey = null;
+      }
     }
-    this.burnUniforms.uCircleSpinAngle.value = computeCircleSpinAngle(this.circleSpinTime);
+    this.burnUniforms.uCircleSpinAngle.value = this.currentSpinAngle();
     this.burnUniforms.uBurnProgress.value = this.burnRuntime.progress;
     this.burnUniforms.uBurnAction.value =
       this.burnRuntime.action === 'disappear' ? 1.0 : 0.0;
@@ -951,13 +969,7 @@ export class RitualPaperRig {
     if (dt > 0) {
       this.animClock += dt;
       // Same dt as the burn progress below, so spin and appear stay on one timeline.
-      this.circleSpinTime = advanceCircleSpinTime(
-        this.circleSpinTime,
-        dt,
-        this.burnRuntime,
-        settings.spinAfterAppear,
-        settings.burnSpeed,
-      );
+      this.circleSpinTime = advanceCircleSpinTime(this.circleSpinTime, dt, this.burnRuntime);
       if (this.burnRuntime.status === 'playing') {
         this.burnRuntime = stepMagicBurn(
           this.burnRuntime,
@@ -967,8 +979,9 @@ export class RitualPaperRig {
       }
     }
 
+    this.syncSpinPlan(settings);
     this.burnUniforms.uBurnTime.value = this.animClock;
-    this.burnUniforms.uCircleSpinAngle.value = computeCircleSpinAngle(this.circleSpinTime);
+    this.burnUniforms.uCircleSpinAngle.value = this.currentSpinAngle();
     const pivot = computeCircleSpinPivotUv(settings);
     this.burnUniforms.uCircleSpinPivot.value.set(pivot.x, pivot.y);
     this.syncBurnSettingsUniforms(settings);
@@ -992,6 +1005,31 @@ export class RitualPaperRig {
     }
 
     return this.burnRuntime;
+  }
+
+  /**
+   * Keeps the spin plan in step with the settings. Before any appear the canonical plan is
+   * used; mid-animation a change re-plans from the exact current angle and velocity.
+   */
+  private syncSpinPlan(settings: MagicSettings): void {
+    const appearSec = computeMagicBurnDurationSec(settings.burnSpeed);
+    const key = computeSpinPlanKey(settings, appearSec);
+    if (key === this.circleSpinPlanKey) return;
+    this.circleSpinTrack =
+      this.circleSpinPlanKey === null || this.circleSpinTime <= 0
+        ? createCanonicalSpinTrack(settings, appearSec)
+        : replanSpinTrack(
+            this.circleSpinTrack,
+            this.circleSpinTime,
+            settings,
+            this.burnRuntime,
+            appearSec,
+          );
+    this.circleSpinPlanKey = key;
+  }
+
+  private currentSpinAngle(): number {
+    return wrapSpinAngle(evaluateSpinTrack(this.circleSpinTrack, this.circleSpinTime).angle);
   }
 
   public dispose(): void {

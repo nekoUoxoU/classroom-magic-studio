@@ -1,64 +1,343 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
+import { attachMagicBurnShader, createMagicBurnShaderUniforms } from '../three/RitualPaperRig';
 import { clampMagicSettings } from './magic';
 import {
   computeMagicBurnDurationSec,
   createInitialMagicBurnRuntime,
-  MAGIC_BURN_BASE_DURATION_SEC,
   pauseMagicBurn,
-  playMagicBurn,
-  replayMagicBurn,
   stepMagicBurn,
   triggerMagicBurnAction,
   type MagicBurnRuntimeState,
 } from './magicBurn';
 import {
-  MAGIC_CIRCLE_SPIN_PERIOD_SEC,
   MAGIC_CIRCLE_TEX_PADDING_PX,
+  MAGIC_SPIN_EASE_DEFAULT_SEC,
+  MAGIC_SPIN_SPEED_DEFAULT_DEG,
   advanceCircleSpinTime,
-  computeCircleSpinAngle,
+  clampSpinSettings,
   computeCircleSpinPivotUv,
   computeCircleTextureSidePx,
   computeCircleTextureSpan,
-  computeExportSpinTime,
+  computeExportSpinAngle,
   computeExportSpinTimeOffset,
+  computeSpinPlanKey,
+  computeStopModeEases,
+  createCanonicalSpinTrack,
+  evaluateSpinTrack,
   paperUvToCircleTexUv,
+  replanSpinTrack,
   shouldResetCircleSpin,
-  wrapCircleSpinTime,
+  spinSmoothstepIntegral,
+  wrapSpinAngle,
+  type MagicSpinSettings,
+  type SpinTrack,
 } from './magicSpin';
 import { DEFAULT_STUDIO_STATE } from './presets';
-import type { MagicSpinAfterAppear } from './types';
+import type { MagicSettings } from './types';
 
 const close = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ ${b}`);
 const A = 14 / 9;
+const DEG = Math.PI / 180;
 
-/** Runs the live preview loop (spin advanced with the pre-step state, then the burn is stepped). */
+const spinSettings = (patch: Partial<MagicSpinSettings> = {}): MagicSpinSettings => ({
+  spinAfterAppear: 'continue',
+  spinSpeedDegPerSec: 45,
+  spinEaseInSec: 0.8,
+  spinEaseOutSec: 0.8,
+  ...patch,
+});
+
+/** Former (pre-ease) behaviour: one clockwise turn per 8 s, angle = 45°/s × t. */
+const legacyAngle = (t: number) => (((t % 8) + 8) % 8) / 8 * Math.PI * 2;
+
+/** Angle difference on the circle, in (-π, π]. */
+const angleDiff = (a: number, b: number) => {
+  const d = wrapSpinAngle(a - b);
+  return d > Math.PI ? d - 2 * Math.PI : d;
+};
+
+/**
+ * Runs the live preview the way RitualPaperRig does: the spin clock is advanced with the
+ * pre-step burn state, the burn is stepped, and the angle is evaluated on the track.
+ */
 function runLive(
   rt: MagicBurnRuntimeState,
-  spin: number,
+  clock: number,
+  track: SpinTrack,
   seconds: number,
-  mode: MagicSpinAfterAppear,
-  speed: number,
+  burnSpeed: number,
   dt = 1 / 60,
-): { rt: MagicBurnRuntimeState; spin: number } {
+): { rt: MagicBurnRuntimeState; clock: number } {
   for (let t = 0; t < seconds - 1e-9; t += dt) {
-    spin = advanceCircleSpinTime(spin, dt, rt, mode, speed);
-    if (rt.status === 'playing') rt = stepMagicBurn(rt, dt, speed);
+    clock = advanceCircleSpinTime(clock, dt, rt);
+    if (rt.status === 'playing') rt = stepMagicBurn(rt, dt, burnSpeed);
   }
-  return { rt, spin };
+  return { rt, clock };
 }
 
-test('spin: one full turn every 8 s at constant speed', () => {
-  assert.equal(MAGIC_CIRCLE_SPIN_PERIOD_SEC, 8);
-  close(computeCircleSpinAngle(0), 0);
-  close(computeCircleSpinAngle(2), Math.PI / 2);
-  close(computeCircleSpinAngle(4), Math.PI);
-  close(computeCircleSpinAngle(8), 0);
-  close(computeCircleSpinAngle(9), Math.PI / 4);
-  const steps = [0, 1, 2, 3, 4, 5, 6].map((i) => computeCircleSpinAngle(i / 30));
-  for (let i = 1; i < steps.length; i++) close(steps[i] - steps[i - 1], (Math.PI * 2) / (8 * 30));
-  close(wrapCircleSpinTime(-1), 7);
-  assert.equal(wrapCircleSpinTime(Number.NaN), 0);
+test('settings: speed 0-180°/s (45), ease in / out 0-3 s (0.8), older settings get defaults', () => {
+  const m = DEFAULT_STUDIO_STATE.magic;
+  assert.equal(m.spinSpeedDegPerSec, 45);
+  assert.equal(m.spinEaseInSec, 0.8);
+  assert.equal(m.spinEaseOutSec, 0.8);
+  assert.equal(MAGIC_SPIN_SPEED_DEFAULT_DEG, 45);
+  assert.equal(MAGIC_SPIN_EASE_DEFAULT_SEC, 0.8);
+  const c = clampMagicSettings(m, { spinSpeedDegPerSec: 999, spinEaseInSec: -1, spinEaseOutSec: 7 });
+  assert.equal(c.spinSpeedDegPerSec, 180);
+  assert.equal(c.spinEaseInSec, 0);
+  assert.equal(c.spinEaseOutSec, 3);
+  assert.equal(clampMagicSettings(m, { spinSpeedDegPerSec: -5 }).spinSpeedDegPerSec, 0);
+  assert.deepEqual(clampSpinSettings({}), { speedDegPerSec: 45, easeInSec: 0.8, easeOutSec: 0.8 });
+  assert.deepEqual(clampSpinSettings({ spinSpeedDegPerSec: Number.NaN }).speedDegPerSec, 45);
+  const legacy = { ...m } as Partial<MagicSettings>;
+  delete legacy.spinSpeedDegPerSec;
+  delete legacy.spinEaseInSec;
+  delete legacy.spinEaseOutSec;
+  const migrated = clampMagicSettings(legacy as MagicSettings, {});
+  assert.equal(migrated.spinSpeedDegPerSec, 45);
+  assert.equal(migrated.spinEaseInSec, 0.8);
+  assert.equal(migrated.spinEaseOutSec, 0.8);
+  // The static rotation stays its own setting.
+  assert.equal(clampMagicSettings(m, { spinSpeedDegPerSec: 0 }).circleRotationDeg, m.circleRotationDeg);
+  assert.equal(clampMagicSettings(m, { circleRotationDeg: 30 }).spinSpeedDegPerSec, 45);
+  assert.equal(clampMagicSettings(m, { spinAfterAppear: 'reverse' as never }).spinAfterAppear, 'continue');
+});
+
+test('smoothstep integral: x³ − x⁴/2, 1/2 at the end of a ramp', () => {
+  close(spinSmoothstepIntegral(0), 0);
+  close(spinSmoothstepIntegral(1), 0.5);
+  close(spinSmoothstepIntegral(0.5), 0.125 - 0.03125);
+  // Matches a fine numerical integration of smoothstep.
+  let acc = 0;
+  const n = 20000;
+  for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) / n;
+    acc += (x * x * (3 - 2 * x)) / n;
+  }
+  close(spinSmoothstepIntegral(1), acc, 1e-8);
+});
+
+test('ease 0 s: identical to the former constant 45°/s clockwise spin (continue and stop)', () => {
+  const cont = createCanonicalSpinTrack(spinSettings({ spinEaseInSec: 0, spinEaseOutSec: 0 }), 2.4);
+  for (const t of [0, 0.01, 0.5, 1, 2, 2.4, 3.7, 8, 9, 31.25]) {
+    close(wrapSpinAngle(evaluateSpinTrack(cont, t).angle), legacyAngle(t), 1e-9);
+  }
+  // stop: same until the appear completes (2.4 s), then held at exactly that angle.
+  const stop = createCanonicalSpinTrack(
+    spinSettings({ spinAfterAppear: 'stop', spinEaseInSec: 0, spinEaseOutSec: 0 }),
+    2.4,
+  );
+  for (const t of [0, 1, 2.39]) close(evaluateSpinTrack(stop, t).angle, legacyAngle(t), 1e-9);
+  for (const t of [2.4, 3, 10]) close(evaluateSpinTrack(stop, t).angle, legacyAngle(2.4), 1e-9);
+});
+
+test('ease in: starts at rest, velocity ramps smoothly to the set speed, angle continuous', () => {
+  const omega = 45 * DEG;
+  const track = createCanonicalSpinTrack(spinSettings(), 2.4);
+  const s0 = evaluateSpinTrack(track, 0);
+  close(s0.angle, 0);
+  close(s0.velocity, 0);
+  // Velocity starts at 0 with zero slope (ease in), reaches ω at 0.8 s.
+  assert.ok(evaluateSpinTrack(track, 0.01).velocity < omega * 0.001);
+  close(evaluateSpinTrack(track, 0.4).velocity, omega * 0.5, 1e-12);
+  close(evaluateSpinTrack(track, 0.8).velocity, omega, 1e-12);
+  close(evaluateSpinTrack(track, 5).velocity, omega, 1e-12);
+  // After the ramp the angle trails the constant spin by ω·Ti/2.
+  close(evaluateSpinTrack(track, 5).angle, omega * 5 - omega * 0.4, 1e-9);
+  // The analytic angle is the integral of the velocity (finite differences agree).
+  for (const t of [0.1, 0.4, 0.79, 0.81, 2]) {
+    const h = 1e-5;
+    const fd = (evaluateSpinTrack(track, t + h).angle - evaluateSpinTrack(track, t - h).angle) / (2 * h);
+    close(fd, evaluateSpinTrack(track, t).velocity, 1e-7);
+  }
+  // Monotonic, clockwise.
+  let prev = -1;
+  for (let i = 0; i <= 300; i++) {
+    const a = evaluateSpinTrack(track, i / 100).angle;
+    assert.ok(a >= prev);
+    prev = a;
+  }
+});
+
+test('stop: eases out and comes to rest exactly at the appear completion, no jump', () => {
+  for (const burnSpeed of [0.25, 1, 1.3, 2.5]) {
+    const d = computeMagicBurnDurationSec(burnSpeed);
+    for (const [ein, eout] of [[0.8, 0.8], [0, 1.2], [3, 3], [0.2, 0]]) {
+      const settings = spinSettings({ spinAfterAppear: 'stop', spinEaseInSec: ein, spinEaseOutSec: eout });
+      const track = createCanonicalSpinTrack(settings, d);
+      const atD = evaluateSpinTrack(track, d);
+      close(atD.velocity, 0, 1e-12);
+      // Held afterwards.
+      close(evaluateSpinTrack(track, d + 7).angle, atD.angle, 1e-12);
+      // No jump anywhere: small time steps give small angle steps.
+      const maxStep = 180 * DEG * 1e-3 * 1.01;
+      for (let t = 0; t < d + 1; t += 1e-3) {
+        assert.ok(evaluateSpinTrack(track, t + 1e-3).angle - evaluateSpinTrack(track, t).angle <= maxStep);
+      }
+      // Velocity reaches 0 smoothly (ease out): small just before D when eout > 0.
+      const eases = computeStopModeEases(clampSpinSettings(settings), d);
+      if (eases.easeOutSec > 0) {
+        const near = evaluateSpinTrack(track, d - eases.easeOutSec * 0.01).velocity;
+        assert.ok(near < 45 * DEG * 0.001, `velocity ${near} near rest`);
+      }
+    }
+  }
+  // Eases longer than the appear are shortened in proportion so the rest still lands on D.
+  const e = computeStopModeEases({ speedDegPerSec: 45, easeInSec: 3, easeOutSec: 1 }, 2);
+  close(e.easeInSec, 1.5);
+  close(e.easeOutSec, 0.5);
+});
+
+test('speed 0°/s: never turns, in every mode and at every time', () => {
+  for (const mode of ['continue', 'stop'] as const) {
+    const track = createCanonicalSpinTrack(spinSettings({ spinAfterAppear: mode, spinSpeedDegPerSec: 0 }), 2.4);
+    for (const t of [0, 0.3, 2.4, 100]) {
+      assert.equal(evaluateSpinTrack(track, t).angle, 0);
+      assert.equal(evaluateSpinTrack(track, t).velocity, 0);
+    }
+    const cfg = { action: 'appear' as const, durationSec: 2.4, startProgress: 0.3, endProgress: 1 };
+    for (const t of [0, 1, 3]) {
+      assert.equal(computeExportSpinAngle(cfg, spinSettings({ spinAfterAppear: mode, spinSpeedDegPerSec: 0 }), t), 0);
+    }
+  }
+});
+
+test('live clock: runs while the circle animates, holds when paused / idle / hidden, resets on appear', () => {
+  let rt = createInitialMagicBurnRuntime();
+  assert.equal(advanceCircleSpinTime(0, 0.5, rt), 0); // idle
+  rt = triggerMagicBurnAction(rt, 'appear');
+  assert.ok(shouldResetCircleSpin(rt));
+  const burnSpeed = 1.3;
+  const duration = computeMagicBurnDurationSec(burnSpeed);
+  let clock = 0;
+  const track = createCanonicalSpinTrack(spinSettings(), duration);
+  ({ rt, clock } = runLive(rt, clock, track, 1, burnSpeed));
+  close(clock, rt.progress * duration, 1e-9); // same timeline as the appear
+  rt = pauseMagicBurn(rt);
+  assert.equal(advanceCircleSpinTime(clock, 0.4, rt), clock); // paused: hold
+  rt = triggerMagicBurnAction(rt, 'appear'); // resume keeps progress, no reset
+  assert.equal(shouldResetCircleSpin(rt), false);
+  ({ rt, clock } = runLive(rt, clock, track, 3, burnSpeed));
+  assert.equal(rt.status, 'completed');
+  close(advanceCircleSpinTime(clock, 0.25, rt), clock + 0.25); // visible after appear: runs
+  rt = triggerMagicBurnAction(rt, 'disappear');
+  close(advanceCircleSpinTime(clock, 0.1, rt), clock + 0.1);
+  ({ rt, clock } = runLive(rt, clock, track, 5, burnSpeed));
+  assert.equal(rt.status, 'completed');
+  assert.equal(advanceCircleSpinTime(clock, 1, rt), clock); // hidden: hold
+});
+
+test('preview and export give the same angle at the same moment (any start progress, both modes)', () => {
+  for (const mode of ['continue', 'stop'] as const) {
+    for (const burnSpeed of [1, 1.7]) {
+      const settings = spinSettings({ spinAfterAppear: mode });
+      const full = computeMagicBurnDurationSec(burnSpeed);
+      const track = createCanonicalSpinTrack(settings, full);
+      // Live preview at 60 fps from appear start.
+      let rt = triggerMagicBurnAction(createInitialMagicBurnRuntime(), 'appear');
+      let clock = 0;
+      const samples: Array<{ clock: number; angle: number }> = [];
+      for (let i = 0; i < 60 * 6; i++) {
+        clock = advanceCircleSpinTime(clock, 1 / 60, rt);
+        if (rt.status === 'playing') rt = stepMagicBurn(rt, 1 / 60, burnSpeed);
+        samples.push({ clock, angle: wrapSpinAngle(evaluateSpinTrack(track, clock).angle) });
+      }
+      for (const startProgress of [0, 0.25, 0.6]) {
+        // A clip paced like the live appear (same full transition length).
+        const cfg = {
+          action: 'appear' as const,
+          durationSec: full * (1 - startProgress),
+          startProgress,
+          endProgress: 1,
+        };
+        close(computeExportSpinTimeOffset(cfg), startProgress * full, 1e-9);
+        for (const sample of samples) {
+          const clipTime = sample.clock - startProgress * full;
+          if (clipTime < 0) continue;
+          close(angleDiff(computeExportSpinAngle(cfg, settings, clipTime), sample.angle), 0, 1e-9);
+        }
+      }
+      // Disappear clips continue from the end of a full appear with the same pacing.
+      const dis = { action: 'disappear' as const, durationSec: full, startProgress: 0, endProgress: 1 };
+      close(
+        angleDiff(computeExportSpinAngle(dis, settings, 0.5), evaluateSpinTrack(track, full + 0.5).angle),
+        0,
+        1e-9,
+      );
+    }
+  }
+  // Frame rate independent: 24 / 30 / 60 fps frames land on the same analytic curve.
+  const cfg = { action: 'appear' as const, durationSec: 2.4, startProgress: 0, endProgress: 1 };
+  const s = spinSettings();
+  close(computeExportSpinAngle(cfg, s, 12 / 24), computeExportSpinAngle(cfg, s, 30 / 60), 1e-12);
+});
+
+test('live re-plan: changing speed or mode mid-spin never jumps, eases to the new speed / to rest', () => {
+  const d = computeMagicBurnDurationSec(1);
+  const omega = 45 * DEG;
+  const base = createCanonicalSpinTrack(spinSettings(), d);
+  const t = 4; // spinning at full speed after the appear
+  const before = evaluateSpinTrack(base, t);
+  const completed: MagicBurnRuntimeState = { action: 'appear', status: 'completed', progress: 1 };
+
+  // continue -> stop: eases out from now (no instant halt), then rests.
+  const stopped = replanSpinTrack(base, t, spinSettings({ spinAfterAppear: 'stop' }), completed, d);
+  close(evaluateSpinTrack(stopped, t).angle, before.angle, 1e-12);
+  close(evaluateSpinTrack(stopped, t).velocity, omega, 1e-12);
+  close(evaluateSpinTrack(stopped, t + 0.8).velocity, 0, 1e-12);
+  close(evaluateSpinTrack(stopped, t + 5).angle, before.angle + omega * 0.4, 1e-9);
+
+  // stop -> continue again: eases back in from rest.
+  const resumed = replanSpinTrack(stopped, t + 5, spinSettings(), completed, d);
+  close(evaluateSpinTrack(resumed, t + 5).velocity, 0, 1e-12);
+  close(evaluateSpinTrack(resumed, t + 5.8).velocity, omega, 1e-12);
+
+  // Speed change: velocity ramps from the current value to the new one.
+  const faster = replanSpinTrack(base, t, spinSettings({ spinSpeedDegPerSec: 90 }), completed, d);
+  close(evaluateSpinTrack(faster, t).velocity, omega, 1e-12);
+  close(evaluateSpinTrack(faster, t + 0.8).velocity, 2 * omega, 1e-12);
+  const zero = replanSpinTrack(base, t, spinSettings({ spinSpeedDegPerSec: 0 }), completed, d);
+  close(evaluateSpinTrack(zero, t + 0.8).velocity, 0, 1e-12);
+  const rest = evaluateSpinTrack(zero, t + 0.8).angle;
+  close(evaluateSpinTrack(zero, t + 50).angle, rest, 1e-12);
+
+  // stop chosen while the appear still runs: rest still lands on the appear completion.
+  const playing: MagicBurnRuntimeState = { action: 'appear', status: 'playing', progress: 0.2 };
+  const early = replanSpinTrack(base, 0.5, spinSettings({ spinAfterAppear: 'stop' }), playing, d);
+  close(evaluateSpinTrack(early, 0.5).angle, evaluateSpinTrack(base, 0.5).angle, 1e-12);
+  close(evaluateSpinTrack(early, d).velocity, 0, 1e-12);
+  close(evaluateSpinTrack(early, d - 0.8).velocity, omega, 1e-12);
+
+  // The plan key changes with every input that matters.
+  const k = computeSpinPlanKey(spinSettings(), d);
+  assert.notEqual(k, computeSpinPlanKey(spinSettings({ spinEaseOutSec: 1 }), d));
+  assert.notEqual(k, computeSpinPlanKey(spinSettings({ spinAfterAppear: 'stop' }), d));
+  assert.notEqual(k, computeSpinPlanKey(spinSettings(), d / 2));
+  assert.equal(k, computeSpinPlanKey(spinSettings(), d));
+});
+
+test('burn effect stays in paper space: only the circle textures use the spin angle', () => {
+  const material = new THREE.MeshStandardMaterial();
+  const uniforms = createMagicBurnShaderUniforms();
+  attachMagicBurnShader(material, uniforms);
+  const shader = {
+    uniforms: {} as Record<string, unknown>,
+    vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+  };
+  (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
+  // The burn front / flames / sparks are driven by vBurnUv, the plain paper UV.
+  assert.ok(shader.vertexShader.includes('vBurnUv = uv;'));
+  assert.ok(shader.fragmentShader.includes('vBurnUv'));
+  // The fragment (burn) stage never sees the spin angle; the vertex stage uses it only to
+  // rotate the ink map / emissive mask sampling coordinates.
+  assert.ok(!shader.fragmentShader.includes('uCircleSpinAngle'));
+  assert.ok(shader.vertexShader.includes('vMapUv = circleTexUv(uv);'));
+  assert.ok(shader.vertexShader.includes('vEmissiveMapUv = circleTexUv(uv);'));
+  const uses = shader.vertexShader.match(/uCircleSpinAngle/g) ?? [];
+  assert.equal(uses.length, 3); // declaration + cos + sin inside circleTexUv
 });
 
 test('spin: the image turns clockwise (top -> right -> bottom) around the circle centre', () => {
@@ -123,102 +402,3 @@ test('spin: pivot follows the circle offset (canvas y down -> uv y up)', () => {
   close(p.y, 0.3);
 });
 
-test('spin (continue): starts with appear, stays on its timeline, keeps spinning afterwards', () => {
-  let rt = createInitialMagicBurnRuntime();
-  assert.equal(advanceCircleSpinTime(0, 0.5, rt, 'continue', 1), 0); // idle: no spin
-
-  rt = triggerMagicBurnAction(rt, 'appear');
-  assert.ok(shouldResetCircleSpin(rt));
-  const speed = 1.3;
-  const duration = MAGIC_BURN_BASE_DURATION_SEC / speed;
-  let spin = 0;
-  ({ rt, spin } = runLive(rt, spin, 1, 'continue', speed));
-  close(spin, rt.progress * duration, 1e-9); // same timeline as the appear
-
-  rt = pauseMagicBurn(rt);
-  assert.equal(advanceCircleSpinTime(spin, 0.4, rt, 'continue', speed), spin); // paused: hold
-  rt = triggerMagicBurnAction(rt, 'appear'); // resume keeps progress, no reset
-  assert.equal(shouldResetCircleSpin(rt), false);
-
-  ({ rt, spin } = runLive(rt, spin, 3, 'continue', speed));
-  assert.equal(rt.status, 'completed');
-  const before = spin;
-  spin = advanceCircleSpinTime(spin, 0.25, rt, 'continue', speed);
-  close(spin, wrapCircleSpinTime(before + 0.25)); // still spinning after appear
-
-  rt = triggerMagicBurnAction(rt, 'disappear');
-  assert.equal(shouldResetCircleSpin(rt), false);
-  close(advanceCircleSpinTime(spin, 0.1, rt, 'continue', speed), wrapCircleSpinTime(spin + 0.1));
-  assert.ok(shouldResetCircleSpin(replayMagicBurn({ ...rt, action: 'appear' })));
-});
-
-test('spin (stop): holds exactly the angle reached at the appear-completion moment', () => {
-  for (const speed of [1, 1.3, 0.25, 2.5]) {
-    for (const dt of [1 / 60, 1 / 30, 0.05, 0.37]) {
-      let rt = triggerMagicBurnAction(createInitialMagicBurnRuntime(), 'appear');
-      let spin = 0;
-      ({ rt, spin } = runLive(rt, spin, 12, 'stop', speed, dt));
-      assert.equal(rt.status, 'completed');
-      const appearSec = computeMagicBurnDurationSec(speed);
-      // Exactly the appear length: no overshoot from the last frame, no rewind to 0°.
-      close(spin, wrapCircleSpinTime(appearSec), 1e-9);
-      assert.ok(spin > 0);
-      // Held while fully visible, and during a following disappear.
-      assert.equal(advanceCircleSpinTime(spin, 5, rt, 'stop', speed), spin);
-      rt = triggerMagicBurnAction(rt, 'disappear');
-      assert.equal(advanceCircleSpinTime(spin, 0.5, rt, 'stop', speed), spin);
-    }
-  }
-});
-
-test('spin (stop): identical to continue during the appear, pause holds, replay restarts at 0°', () => {
-  const speed = 1;
-  let a = triggerMagicBurnAction(createInitialMagicBurnRuntime(), 'appear');
-  let b = a;
-  let sa = 0;
-  let sb = 0;
-  ({ rt: a, spin: sa } = runLive(a, sa, 1.2, 'continue', speed));
-  ({ rt: b, spin: sb } = runLive(b, sb, 1.2, 'stop', speed));
-  close(sa, sb, 1e-12);
-  b = pauseMagicBurn(b);
-  assert.equal(advanceCircleSpinTime(sb, 1, b, 'stop', speed), sb);
-  // Replay from completed restarts the appear (and the spin) from the beginning.
-  ({ rt: b, spin: sb } = runLive(playMagicBurn(b), sb, 5, 'stop', speed));
-  const replayed = playMagicBurn(b);
-  assert.ok(shouldResetCircleSpin(replayed));
-});
-
-test('spin: switching the mode after completion never jumps the angle', () => {
-  let rt = triggerMagicBurnAction(createInitialMagicBurnRuntime(), 'appear');
-  let spin = 0;
-  ({ rt, spin } = runLive(rt, spin, 4, 'continue', 1));
-  const held = advanceCircleSpinTime(spin, 0.5, rt, 'stop', 1); // continue -> stop: holds where it is
-  assert.equal(held, spin);
-  close(advanceCircleSpinTime(held, 0.5, rt, 'continue', 1), wrapCircleSpinTime(held + 0.5)); // resumes from there
-});
-
-test('export spin: continue and stop follow the same timeline as the preview', () => {
-  const appear = { action: 'appear' as const, durationSec: 2.4, startProgress: 0, endProgress: 1 };
-  assert.equal(computeExportSpinTimeOffset(appear), 0);
-  close(computeExportSpinTimeOffset({ ...appear, durationSec: 1.8, startProgress: 0.25 }), 0.6);
-  close(computeExportSpinTimeOffset({ ...appear, action: 'disappear' }), 2.4);
-  // continue: exactly one turn per 8 s of clip time (240 frames @ 30 fps).
-  close(computeCircleSpinAngle(computeExportSpinTime(appear, 'continue', 240 / 30)), 0, 1e-9);
-  close(computeExportSpinTime(appear, 'continue', 1), 1);
-  // stop: identical during the appear, capped at the completion moment.
-  close(computeExportSpinTime(appear, 'stop', 1), 1);
-  close(computeExportSpinTime(appear, 'stop', 71 / 30), 71 / 30);
-  close(computeExportSpinTime(appear, 'stop', 5), 2.4);
-  // stop: a partial clip starts where the preview would be, disappear clips hold the completion angle.
-  close(computeExportSpinTime({ ...appear, durationSec: 1.8, startProgress: 0.25 }, 'stop', 0.5), 1.1);
-  close(computeExportSpinTime({ ...appear, action: 'disappear' }, 'stop', 0), 2.4);
-  close(computeExportSpinTime({ ...appear, action: 'disappear' }, 'stop', 2), 2.4);
-});
-
-test('settings: spinAfterAppear defaults to continue and only accepts continue / stop', () => {
-  assert.equal(DEFAULT_STUDIO_STATE.magic.spinAfterAppear, 'continue');
-  const prev = DEFAULT_STUDIO_STATE.magic;
-  assert.equal(clampMagicSettings(prev, { spinAfterAppear: 'stop' }).spinAfterAppear, 'stop');
-  assert.equal(clampMagicSettings(prev, { spinAfterAppear: 'reverse' as never }).spinAfterAppear, 'continue');
-  assert.equal(clampMagicSettings({ ...prev, spinAfterAppear: 'stop' }, {}).spinAfterAppear, 'stop');
-});
