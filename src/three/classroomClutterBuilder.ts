@@ -5,10 +5,9 @@ import {
   type DeskBagAssignment,
 } from '../studio/schoolProps';
 import {
-  CLASSROOM_DESK_COLUMNS,
-  CLASSROOM_DESK_ROWS,
   DESK_DIMENSIONS,
   RITUAL_DESK_POS,
+  computeStudentDeskPose,
 } from '../studio/presets';
 
 export interface ClassroomClutterRig {
@@ -106,15 +105,12 @@ export function buildClassroomClutter(
   const dH = DESK_DIMENSIONS.height;
 
   STUDENT_DESK_BAGS.forEach((spec) => {
-    const colX = CLASSROOM_DESK_COLUMNS[spec.deskCol];
-    const rowZ = CLASSROOM_DESK_ROWS[spec.deskRow];
+    // Same per-desk pose as classroomBuilder.ts so the hook aligns seamlessly
+    const deskPose = computeStudentDeskPose(spec.deskCol, spec.deskRow);
+    const jitterRot = deskPose.rotationY;
 
-    // Jitter matches classroomBuilder.ts jitter so hook aligns seamlessly
-    const jitterX = ((spec.deskRow * 7 + spec.deskCol * 13) % 5 - 2) * 0.008;
-    const jitterRot = ((spec.deskRow * 3 + spec.deskCol * 5) % 5 - 2) * 0.008;
-
-    const deskX = colX + jitterX;
-    const deskZ = rowZ;
+    const deskX = deskPose.x;
+    const deskZ = deskPose.z;
 
     // Side hook position: right side (+X) or left side (-X)
     const hookSign = spec.side === 'right' ? 1 : -1;

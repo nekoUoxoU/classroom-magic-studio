@@ -4,6 +4,7 @@ import {
   DESK_DIMENSIONS,
   RITUAL_DESK_POS,
   computeClassroomDeskGrid,
+  computeStudentDeskPose,
 } from '../studio/presets';
 import { RITUAL_CHAIR_LOCAL_POS, RITUAL_CHAIR_ROTATION_Y } from '../studio/ritualPlacement';
 import { computeCandleCornerPlacements } from '../studio/magic';
@@ -88,8 +89,16 @@ export interface ClassroomRig {
   root: THREE.Group;
   otherDesksGroup: THREE.Group;
   ritualDeskGroup: THREE.Group;
+  /**
+   * Parent of ritualPropsGroup (paper + candles). It sits at the origin of whichever desk the
+   * props are on: the ritual desk by default, or a student desk holder. Position / rotation
+   * stay 0 for now; a future on-desk nudge would set them here.
+   */
+  ritualPropsMount: THREE.Group;
   ritualPropsGroup: THREE.Group;
   ritualChairGroup: THREE.Group;
+  /** Holder group (floor origin, per-desk shift / tilt) of the student desk at (col, row); null for the ritual desk. */
+  getDeskHolder: (col: number, row: number) => THREE.Group | null;
   curtainsGroup: THREE.Group;
   curtainPanels: THREE.Object3D[];
   curtainSlots: SlotAnchor[];
@@ -1152,6 +1161,8 @@ export function buildClassroomScene(
 
   const deskSlots: SlotAnchor[] = [];
   const chairSlots: SlotAnchor[] = [];
+  const deskHolders = new Map<string, THREE.Group>();
+  const deskHolderKey = (col: number, row: number) => `${col},${row}`;
 
   const ritualChairGroup = new THREE.Group();
   ritualChairGroup.name = 'RitualChairGroup';
@@ -1184,17 +1195,21 @@ export function buildClassroomScene(
         isRitual: true,
       });
     } else {
-      const jitterX = ((spot.row * 7 + spot.col * 13) % 5 - 2) * 0.008;
-      const jitterRot = ((spot.row * 3 + spot.col * 5) % 5 - 2) * 0.008;
+      const deskPose = computeStudentDeskPose(spot.col, spot.row);
+      const jitterX = deskPose.jitterX;
 
       const deskHolder = new THREE.Group();
-      deskHolder.position.set(spot.x + jitterX, 0, spot.z);
-      deskHolder.rotation.y = jitterRot;
+      deskHolder.name = `StudentDeskHolder_c${spot.col}_r${spot.row}`;
+      deskHolder.userData.deskCol = spot.col;
+      deskHolder.userData.deskRow = spot.row;
+      deskHolder.position.set(deskPose.x, 0, deskPose.z);
+      deskHolder.rotation.y = deskPose.rotationY;
       const desk = createSchoolDesk(false);
       const customDesk = new THREE.Group();
       deskHolder.add(desk);
       deskHolder.add(customDesk);
       otherDesksGroup.add(deskHolder);
+      deskHolders.set(deskHolderKey(spot.col, spot.row), deskHolder);
       deskSlots.push({ defaultGroup: desk, customAnchor: customDesk });
 
       const chairHolder = new THREE.Group();
@@ -1215,9 +1230,12 @@ export function buildClassroomScene(
   // 7. RITUAL PROPS ON THE RITUAL DESK: 14:9 PARCHMENT PAPER + MAGIC CIRCLE + 4 CANDLES
   // =========================================================================
   const deskTopY = dH; // 0.74m
+  const ritualPropsMount = new THREE.Group();
+  ritualPropsMount.name = 'RitualPropsMount';
+  ritualDeskGroup.add(ritualPropsMount);
   const ritualPropsGroup = new THREE.Group();
   ritualPropsGroup.name = 'RitualPropsGroup';
-  ritualDeskGroup.add(ritualPropsGroup);
+  ritualPropsMount.add(ritualPropsGroup);
 
   const fallbackCircleCanvas = createFallbackMagicCircleCanvas();
   const ritualPaperRig = track(
@@ -1341,8 +1359,10 @@ export function buildClassroomScene(
     root,
     otherDesksGroup,
     ritualDeskGroup,
+    ritualPropsMount,
     ritualPropsGroup,
     ritualChairGroup,
+    getDeskHolder: (col: number, row: number) => deskHolders.get(deskHolderKey(col, row)) ?? null,
     curtainsGroup,
     curtainPanels,
     curtainSlots,

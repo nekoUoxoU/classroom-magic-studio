@@ -17,6 +17,7 @@ import {
   createCameraBookmark,
 } from './studio/presets';
 import { getRitualOffset } from './studio/ritualPlacement';
+import { computeRitualFramingOffset } from './studio/ritualProps';
 import {
   applyQualityPresetPatch,
   clampLightingPatch,
@@ -454,7 +455,7 @@ export default function App() {
         computeCameraPoseForMode(
           state.camera.mode,
           state.camera.fov,
-          getRitualOffset(state.scene),
+          computeRitualFramingOffset(state.scene),
         );
       const bm = createCameraBookmark(name, pose, bookmarks.length);
       setBookmarks((prev) => [bm, ...prev]);

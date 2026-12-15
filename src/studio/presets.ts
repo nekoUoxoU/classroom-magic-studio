@@ -45,6 +45,25 @@ export interface ClassroomDeskSpot {
   chairZ: number;
 }
 
+/**
+ * Floor pose of the student desk at (col, row): the grid spot plus the small, fixed per-desk
+ * X shift and Y rotation that keep the rows from looking machine-placed. The classroom desks,
+ * the bags hanging on them and the ritual props moved onto a desk all use this one formula.
+ */
+export function computeStudentDeskPose(
+  col: number,
+  row: number,
+): { x: number; z: number; jitterX: number; rotationY: number } {
+  const jitterX = ((row * 7 + col * 13) % 5 - 2) * 0.008;
+  const rotationY = ((row * 3 + col * 5) % 5 - 2) * 0.008;
+  return {
+    x: CLASSROOM_DESK_COLUMNS[col] + jitterX,
+    z: CLASSROOM_DESK_ROWS[row],
+    jitterX,
+    rotationY,
+  };
+}
+
 export function computeClassroomDeskGrid(): ClassroomDeskSpot[] {
   const spots: ClassroomDeskSpot[] = [];
   for (let r = 0; r < CLASSROOM_DESK_ROWS.length; r++) {
@@ -249,6 +268,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     curtainWidth: 1.18,
     chalkboardNotesVisible: true,
     showRitualChair: true,
+    ritualPropsDesk: 'ritual',
     ritualOffsetX: 0,
     ritualOffsetZ: 0,
   },
