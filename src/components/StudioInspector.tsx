@@ -31,6 +31,12 @@ import {
   clampCurtainLayout,
   computeEffectiveCurtainWidth,
 } from '../studio/curtainLayout';
+import {
+  RITUAL_OFFSET_LIMIT_X,
+  RITUAL_OFFSET_LIMIT_Z,
+  getRitualOffset,
+  isRitualOffsetZero,
+} from '../studio/ritualPlacement';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
@@ -405,6 +411,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     curtainLayout.curtainCount,
     curtainLayout.curtainWidth,
   );
+  // Missing offsets (older settings) show as the original position
+  const ritualOffset = getRitualOffset(state.scene);
 
   const handleBookmarkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -499,6 +507,42 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   onChange={(v) => onUpdateScene({ chalkboardNotesVisible: v })}
                 />
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <h3 className="text-xs font-semibold text-zinc-200">儀式セットの位置</h3>
+              <p className="text-[11px] text-zinc-400">
+                机・魔法陣の紙・蝋燭・椅子を一緒に移動します（周囲の机と重ならない範囲）。
+              </p>
+              <SliderRow
+                id="slider-ritual-offset-x"
+                label="左右（窓側 − / 廊下側 +）"
+                valueText={`${ritualOffset.x >= 0 ? '+' : ''}${ritualOffset.x.toFixed(2)} m`}
+                value={ritualOffset.x}
+                min={-RITUAL_OFFSET_LIMIT_X}
+                max={RITUAL_OFFSET_LIMIT_X}
+                step={0.01}
+                onChange={(v) => onUpdateScene({ ritualOffsetX: v })}
+              />
+              <SliderRow
+                id="slider-ritual-offset-z"
+                label="前後（黒板側 − / 後方 +）"
+                valueText={`${ritualOffset.z >= 0 ? '+' : ''}${ritualOffset.z.toFixed(2)} m`}
+                value={ritualOffset.z}
+                min={-RITUAL_OFFSET_LIMIT_Z}
+                max={RITUAL_OFFSET_LIMIT_Z}
+                step={0.01}
+                onChange={(v) => onUpdateScene({ ritualOffsetZ: v })}
+              />
+              {!isRitualOffsetZero(ritualOffset) && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateScene({ ritualOffsetX: 0, ritualOffsetZ: 0 })}
+                  className="text-[11px] text-zinc-300 hover:text-white underline underline-offset-2 cursor-pointer"
+                >
+                  元の位置へ戻す
+                </button>
+              )}
             </div>
 
             <div className="pt-2 border-t border-white/10">

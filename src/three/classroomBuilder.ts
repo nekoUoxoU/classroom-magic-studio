@@ -5,6 +5,7 @@ import {
   RITUAL_DESK_POS,
   computeClassroomDeskGrid,
 } from '../studio/presets';
+import { RITUAL_CHAIR_LOCAL_POS, RITUAL_CHAIR_ROTATION_Y } from '../studio/ritualPlacement';
 import { computeCandleCornerPlacements } from '../studio/magic';
 import {
   type CandleLifecycleRuntime,
@@ -1154,8 +1155,12 @@ export function buildClassroomScene(
 
   const ritualChairGroup = new THREE.Group();
   ritualChairGroup.name = 'RitualChairGroup';
-  ritualChairGroup.position.set(RITUAL_DESK_POS.x + 0.04, 0, RITUAL_DESK_POS.z + 0.44);
-  ritualChairGroup.rotation.y = -0.14;
+  ritualChairGroup.position.set(
+    RITUAL_DESK_POS.x + RITUAL_CHAIR_LOCAL_POS.x,
+    0,
+    RITUAL_DESK_POS.z + RITUAL_CHAIR_LOCAL_POS.z,
+  );
+  ritualChairGroup.rotation.y = RITUAL_CHAIR_ROTATION_Y;
   const ritualDefaultChair = createSchoolChair();
   const ritualCustomChair = new THREE.Group();
   ritualChairGroup.add(ritualDefaultChair);

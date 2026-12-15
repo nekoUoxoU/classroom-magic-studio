@@ -16,6 +16,7 @@ import {
   computeCameraPoseForMode,
   createCameraBookmark,
 } from './studio/presets';
+import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
   clampLightingPatch,
@@ -450,7 +451,11 @@ export default function App() {
     (name: string) => {
       const pose =
         engineApiRef.current?.getCurrentPose() ??
-        computeCameraPoseForMode(state.camera.mode, state.camera.fov);
+        computeCameraPoseForMode(
+          state.camera.mode,
+          state.camera.fov,
+          getRitualOffset(state.scene),
+        );
       const bm = createCameraBookmark(name, pose, bookmarks.length);
       setBookmarks((prev) => [bm, ...prev]);
       setState((prev) => ({
@@ -461,7 +466,7 @@ export default function App() {
         },
       }));
     },
-    [bookmarks.length, state.camera.fov, state.camera.mode],
+    [bookmarks.length, state.camera.fov, state.camera.mode, state.scene],
   );
 
   const handleRecallBookmark = useCallback((bookmark: CameraBookmark) => {
@@ -755,11 +760,16 @@ export default function App() {
       const sameAssetCount = placedInstances.filter(
         (i) => i.assetId === assetId,
       ).length;
-      const inst = createPlacedInstance(asset, sameAssetCount, mode);
+      const inst = createPlacedInstance(
+        asset,
+        sameAssetCount,
+        mode,
+        getRitualOffset(state.scene),
+      );
       setPlacedInstances((prev) => [...prev, inst]);
       setSelectedInstanceId(inst.id);
     },
-    [assets, placedInstances],
+    [assets, placedInstances, state.scene],
   );
 
   const handleUpdateInstanceTransform = useCallback(
