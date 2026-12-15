@@ -560,7 +560,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               )}
               {ritualPropsDesk !== 'ritual' && (
                 <p className="text-[10px] text-amber-300/80">
-                  紙と蝋燭は{RITUAL_PROPS_DESK_LABELS[ritualPropsDesk]}の机にあるため、この操作では机と椅子だけが動きます。
+                  紙と蝋燭がある{RITUAL_PROPS_DESK_LABELS[ritualPropsDesk]}の机と椅子を、紙と蝋燭ごと動かします。
                 </p>
               )}
             </div>

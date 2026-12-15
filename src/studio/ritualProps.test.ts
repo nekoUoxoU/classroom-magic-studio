@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { placeRitualProps } from '../three/ritualPropsPlacement';
+import { placeRitualDeskOffset, placeRitualProps } from '../three/ritualPropsPlacement';
 import { computeCandleCornerPlacements } from './magic';
 import {
   CLASSROOM_DESK_COLUMNS,
@@ -13,7 +13,7 @@ import {
   computeClassroomDeskGrid,
   computeStudentDeskPose,
 } from './presets';
-import { getRitualOffset } from './ritualPlacement';
+import { computeRitualChairWorldPos, computeRitualDeskWorldPos, getRitualOffset } from './ritualPlacement';
 import {
   RITUAL_DESK_GRID_CELL,
   RITUAL_PROPS_DESK_CHOICES,
@@ -55,10 +55,12 @@ function buildRig() {
     const holder = new THREE.Group();
     holder.position.set(pose.x, 0, pose.z);
     holder.rotation.y = pose.rotationY;
+    holder.userData.basePosition = [pose.x, 0, pose.z];
     otherDesksGroup.add(holder);
     holders.set(`${spot.col},${spot.row}`, holder);
     const chair = new THREE.Group();
     chair.position.set(pose.x, 0, spot.chairZ);
+    chair.userData.basePosition = [pose.x, 0, spot.chairZ];
     otherDesksGroup.add(chair);
     chairs.push(chair);
     chairHolders.set(`${spot.col},${spot.row}`, chair);
@@ -377,6 +379,131 @@ test('fixed camera framings: unchanged on the ritual desk, centred on the props 
       const overhead = computeCameraPoseForMode('overhead', 40, computeRitualFramingOffset(sc));
       assert.ok(Math.abs(overhead.target[0] - pose.x) < EPS, `${choice} target x`);
       assert.ok(Math.abs(overhead.target[2] - pose.z) < EPS, `${choice} target z`);
+    }
+  }
+});
+
+// ---- Desk position adjustment (ritual set offset) follows the desk the props are on ----
+
+/** What StudioEngine.applyState does: the desk position adjustment, then the props placement. */
+const applyScene = (r: Rig, s: SceneSettings) => {
+  placeRitualDeskOffset(r.rig, s);
+  placeRitualProps(r.rig, s);
+};
+const v3 = (p: readonly [number, number, number]) => new THREE.Vector3(...p);
+const homeRitualDesk = () => v3(computeRitualDeskWorldPos({ x: 0, z: 0 }));
+const homeRitualChair = () => v3(computeRitualChairWorldPos({ x: 0, z: 0 }));
+/** Every student desk / chair holder at its own place (keyed 'desk c,r' / 'chair c,r'). */
+const holderSnapshot = (r: Rig) => {
+  const out = new Map<string, THREE.Vector3>();
+  for (const [k, h] of r.holders) out.set(`desk ${k}`, h.position.clone());
+  for (const [k, h] of r.chairHolders) out.set(`chair ${k}`, h.position.clone());
+  return out;
+};
+
+test('desk adjustment on the ritual desk: the ritual desk, chair and props move, nothing else (unchanged)', () => {
+  const r = buildRig();
+  applyScene(r, scene());
+  const base = holderSnapshot(r);
+  const paper0 = worldPos(r.paper);
+  const s = scene({ ritualOffsetX: 0.3, ritualOffsetZ: -0.2 });
+  const applied = placeRitualDeskOffset(r.rig, s);
+  placeRitualProps(r.rig, s);
+  assert.deepEqual(applied, { x: 0.3, z: -0.2 });
+  closeVec(r.rig.ritualDeskGroup.position, v3(computeRitualDeskWorldPos({ x: 0.3, z: -0.2 })));
+  closeVec(r.rig.ritualChairGroup.position, v3(computeRitualChairWorldPos({ x: 0.3, z: -0.2 })));
+  closeVec(worldPos(r.paper), paper0.clone().add(new THREE.Vector3(0.3, 0, -0.2)), 1e-12);
+  for (const [k, p] of holderSnapshot(r)) closeVec(p, base.get(k)!, 0, k);
+});
+
+for (const choice of NEIGHBOURS) {
+  test(`desk adjustment with the props on ${choice}: only that desk and its chair move, with the props`, () => {
+    const r = buildRig();
+    applyScene(r, scene());
+    const base = holderSnapshot(r);
+    const cell = getNeighbourDeskCell(choice)!;
+    const key = `${cell.col},${cell.row}`;
+    const desk = r.holders.get(key)!;
+    const chair = r.chairHolders.get(key)!;
+
+    applyScene(r, scene({ ritualPropsDesk: choice }));
+    const rel0 = props(r).map((o) => inDeskFrame(desk, o));
+    const quat0 = props(r).map(worldQuat);
+    const paper0 = worldPos(r.paper);
+
+    const s = scene({ ritualPropsDesk: choice, ritualOffsetX: -0.45, ritualOffsetZ: 0.35 });
+    applyScene(r, s);
+    const d = new THREE.Vector3(-0.45, 0, 0.35);
+    closeVec(desk.position, base.get(`desk ${key}`)!.clone().add(d), 1e-12, 'set desk');
+    closeVec(chair.position, base.get(`chair ${key}`)!.clone().add(d), 1e-12, 'set chair');
+    // The props ride along: same desk-relative layout, height and orientation.
+    closeVec(worldPos(r.paper), paper0.clone().add(d), 1e-12, 'paper');
+    props(r).forEach((o, i) => {
+      closeVec(inDeskFrame(desk, o), rel0[i], 1e-12, `prop ${i} on desk`);
+      assert.ok(worldQuat(o).angleTo(quat0[i]) < 1e-9, `prop ${i} orientation`);
+    });
+    // The ritual desk and chair stay at their home spot; every other desk and chair stays put.
+    closeVec(r.rig.ritualDeskGroup.position, homeRitualDesk(), 0, 'ritual desk');
+    closeVec(r.rig.ritualChairGroup.position, homeRitualChair(), 0, 'ritual chair');
+    for (const [k, p] of holderSnapshot(r)) {
+      if (k === `desk ${key}` || k === `chair ${key}`) continue;
+      closeVec(p, base.get(k)!, 0, k);
+    }
+    // Rotation is untouched.
+    assert.equal(desk.rotation.y, computeStudentDeskPose(cell.col, cell.row).rotationY);
+  });
+}
+
+test('moving the props away puts an adjusted ritual desk back home; returning makes it the target again', () => {
+  const r = buildRig();
+  const adjusted = { ritualOffsetX: 0.25, ritualOffsetZ: 0.15 };
+  applyScene(r, scene(adjusted));
+  const base = holderSnapshot(r); // the adjustment never touches the student desks here
+  const ritualAdjusted = v3(computeRitualDeskWorldPos({ x: 0.25, z: 0.15 }));
+  closeVec(r.rig.ritualDeskGroup.position, ritualAdjusted, 1e-12);
+  const original = props(r).map(worldPos);
+
+  // Props to the corridor desk: the ritual desk does not keep (or get) the adjustment.
+  applyScene(r, scene({ ...adjusted, ritualPropsDesk: 'corridor' }));
+  closeVec(r.rig.ritualDeskGroup.position, homeRitualDesk(), 0);
+  closeVec(r.rig.ritualChairGroup.position, homeRitualChair(), 0);
+  // Switching between neighbours: the previous one goes back to its own place.
+  applyScene(r, scene({ ...adjusted, ritualPropsDesk: 'front' }));
+  const corridor = getNeighbourDeskCell('corridor')!;
+  closeVec(
+    r.holders.get(`${corridor.col},${corridor.row}`)!.position,
+    base.get(`desk ${corridor.col},${corridor.row}`)!,
+    0,
+  );
+
+  // Back to the ritual desk: it is the target again, every neighbour is at its own place,
+  // and the props are exactly where they were.
+  applyScene(r, scene({ ...adjusted, ritualPropsDesk: 'ritual' }));
+  closeVec(r.rig.ritualDeskGroup.position, ritualAdjusted, 1e-12);
+  closeVec(r.rig.ritualChairGroup.position, v3(computeRitualChairWorldPos({ x: 0.25, z: 0.15 })), 1e-12);
+  for (const [k, p] of holderSnapshot(r)) closeVec(p, base.get(k)!, 0, k);
+  props(r).forEach((o, i) => closeVec(worldPos(o), original[i], 1e-12, `prop ${i}`));
+  // And the adjustment moves it again.
+  applyScene(r, scene({ ritualOffsetX: -0.1, ritualOffsetZ: 0 }));
+  closeVec(r.rig.ritualDeskGroup.position, v3(computeRitualDeskWorldPos({ x: -0.1, z: 0 })), 1e-12);
+});
+
+test('desk adjustment changes no visibility', () => {
+  for (const choice of RITUAL_PROPS_DESK_CHOICES) {
+    for (const showOtherDesks of [true, false]) {
+      for (const showRitualChair of [true, false]) {
+        const r = buildRig();
+        const s0 = scene({ ritualPropsDesk: choice, showOtherDesks, showRitualChair });
+        applyScene(r, s0);
+        const vis = () => {
+          const all: boolean[] = [];
+          r.root.traverse((o) => all.push(o.visible));
+          return all;
+        };
+        const before = vis();
+        applyScene(r, { ...s0, ritualOffsetX: 0.5, ritualOffsetZ: -0.4 });
+        assert.deepEqual(vis(), before, `${choice} others=${showOtherDesks} chair=${showRitualChair}`);
+      }
     }
   }
 });

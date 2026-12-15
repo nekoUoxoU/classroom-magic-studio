@@ -1,5 +1,16 @@
 import type * as THREE from 'three';
-import { getRitualPropsDeskCell } from '../studio/ritualProps';
+import {
+  type RitualOffset,
+  ZERO_RITUAL_OFFSET,
+  computeRitualChairWorldPos,
+  computeRitualDeskWorldPos,
+  getRitualOffset,
+} from '../studio/ritualPlacement';
+import {
+  RITUAL_PROPS_DESK_CHOICES,
+  getNeighbourDeskCell,
+  getRitualPropsDeskCell,
+} from '../studio/ritualProps';
 import type { SceneSettings } from '../studio/types';
 
 /** The parts of the classroom rig the ritual props placement works on. */
@@ -74,4 +85,55 @@ export function placeRitualProps(
   }
 
   return onNeighbour && cell ? `${cell.col},${cell.row}` : 'ritual';
+}
+
+/** The parts of the classroom rig the desk position adjustment (ritual set offset) works on. */
+export type RitualDeskOffsetRig = Pick<
+  RitualPropsPlacementRig,
+  'ritualDeskGroup' | 'ritualChairGroup' | 'getDeskHolder' | 'getChairHolder'
+>;
+
+/** Where a student desk / chair holder stands before any adjustment (set by the builder). */
+export function getHolderBasePosition(holder: THREE.Object3D): [number, number, number] {
+  const base = holder.userData.basePosition as [number, number, number] | undefined;
+  return base ?? [holder.position.x, holder.position.y, holder.position.z];
+}
+
+/**
+ * Applies the desk position adjustment (ritual set offset) to the desk the props are on.
+ *
+ *  - Props on the ritual desk: the ritual desk and chair are at their offset (original
+ *    behaviour) and every neighbouring desk / chair stands at its own place.
+ *  - Props on a neighbouring desk: that desk and its chair are shifted by the offset; the
+ *    ritual desk and chair go back to their home spot (offset 0), the other neighbours stay
+ *    at their own place.
+ *
+ * Only positions change; rotation, visibility and the props' desk-relative layout are left
+ * alone. Returns the offset applied to the ritual desk (0 while the props are elsewhere).
+ */
+export function placeRitualDeskOffset(
+  rig: RitualDeskOffsetRig,
+  scene: Pick<SceneSettings, 'ritualPropsDesk' | 'ritualOffsetX' | 'ritualOffsetZ'>,
+): RitualOffset {
+  const offset = getRitualOffset(scene);
+  const targetCell = getRitualPropsDeskCell(scene);
+
+  for (const choice of RITUAL_PROPS_DESK_CHOICES) {
+    if (choice === 'ritual') continue;
+    const cell = getNeighbourDeskCell(choice);
+    if (!cell) continue;
+    const isTarget = targetCell !== null && targetCell.col === cell.col && targetCell.row === cell.row;
+    const dx = isTarget ? offset.x : 0;
+    const dz = isTarget ? offset.z : 0;
+    for (const holder of [rig.getDeskHolder(cell.col, cell.row), rig.getChairHolder(cell.col, cell.row)]) {
+      if (!holder) continue;
+      const [bx, by, bz] = getHolderBasePosition(holder);
+      holder.position.set(bx + dx, by, bz + dz);
+    }
+  }
+
+  const ritualOffset = targetCell === null ? offset : ZERO_RITUAL_OFFSET;
+  rig.ritualDeskGroup.position.set(...computeRitualDeskWorldPos(ritualOffset));
+  rig.ritualChairGroup.position.set(...computeRitualChairWorldPos(ritualOffset));
+  return ritualOffset;
 }

@@ -1207,6 +1207,7 @@ export function buildClassroomScene(
       deskHolder.userData.deskRow = spot.row;
       deskHolder.position.set(deskPose.x, 0, deskPose.z);
       deskHolder.rotation.y = deskPose.rotationY;
+      deskHolder.userData.basePosition = [deskHolder.position.x, 0, deskHolder.position.z];
       const desk = createSchoolDesk(false);
       const customDesk = new THREE.Group();
       deskHolder.add(desk);
@@ -1218,6 +1219,7 @@ export function buildClassroomScene(
       const chairHolder = new THREE.Group();
       chairHolder.position.set(spot.x + jitterX * 1.5, 0, spot.chairZ + ((spot.row + spot.col) % 3) * 0.015);
       chairHolder.rotation.y = (((spot.row + spot.col * 2) % 5) - 2) * 0.035;
+      chairHolder.userData.basePosition = [chairHolder.position.x, 0, chairHolder.position.z];
       const chair = createSchoolChair();
       const customChair = new THREE.Group();
       chairHolder.add(chair);
