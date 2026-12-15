@@ -269,6 +269,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     chalkboardNotesVisible: true,
     showRitualChair: true,
     ritualPropsDesk: 'ritual',
+    showRitualProps: true,
     ritualOffsetX: 0,
     ritualOffsetZ: 0,
   },

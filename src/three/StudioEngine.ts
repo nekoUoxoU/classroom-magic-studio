@@ -496,9 +496,9 @@ export class StudioEngine {
     this.state = nextState;
 
     // 1. SCENE controls
-    this.classroom.ritualChairGroup.visible = nextState.scene.showRitualChair;
     this.applyRitualSetOffset(nextState);
-    // After the set offset: places the props and sets which other desks are shown.
+    // After the set offset: places the props and sets which desks / chairs / props are shown
+    // (show other desks, show ritual chair, show ritual props).
     this.applyRitualPropsPlacement(nextState);
     this.classroom.curtainsGroup.visible = nextState.scene.showCurtains;
 

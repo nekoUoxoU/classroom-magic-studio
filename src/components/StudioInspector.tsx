@@ -504,8 +504,16 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <ToggleRow
                   id="toggle-ritual-chair"
                   label="儀式用机の椅子を表示"
+                  description="儀式セットが置かれている机の椅子に適用されます"
                   checked={state.scene.showRitualChair}
                   onChange={(v) => onUpdateScene({ showRitualChair: v })}
+                />
+                <ToggleRow
+                  id="toggle-ritual-props"
+                  label="儀式セット（紙と蝋燭）を表示"
+                  description="非表示にしても置き場所や出現・燃焼の進み具合はそのままです"
+                  checked={state.scene.showRitualProps !== false}
+                  onChange={(v) => onUpdateScene({ showRitualProps: v })}
                 />
                 <ToggleRow
                   id="toggle-chalkboard-notes"

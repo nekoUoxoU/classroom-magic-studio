@@ -47,6 +47,7 @@ function buildRig() {
   const teacherDesk = new THREE.Group();
   otherDesksGroup.add(teacherDesk);
   const holders = new Map<string, THREE.Group>();
+  const chairHolders = new Map<string, THREE.Group>();
   const chairs: THREE.Group[] = [];
   for (const spot of computeClassroomDeskGrid()) {
     if (spot.isRitual) continue;
@@ -60,6 +61,7 @@ function buildRig() {
     chair.position.set(pose.x, 0, spot.chairZ);
     otherDesksGroup.add(chair);
     chairs.push(chair);
+    chairHolders.set(`${spot.col},${spot.row}`, chair);
   }
   root.add(otherDesksGroup);
 
@@ -88,11 +90,24 @@ function buildRig() {
 
   const rig = {
     ritualDeskGroup,
+    ritualChairGroup,
     ritualPropsMount,
     otherDesksGroup,
     getDeskHolder: (col: number, row: number) => holders.get(`${col},${row}`) ?? null,
+    getChairHolder: (col: number, row: number) => chairHolders.get(`${col},${row}`) ?? null,
   };
-  return { root, rig, holders, chairs, teacherDesk, ritualChairGroup, ritualPropsGroup, paper, candles };
+  return {
+    root,
+    rig,
+    holders,
+    chairHolders,
+    chairs,
+    teacherDesk,
+    ritualChairGroup,
+    ritualPropsGroup,
+    paper,
+    candles,
+  };
 }
 
 type Rig = ReturnType<typeof buildRig>;
@@ -245,30 +260,101 @@ test('custom desk height (props group lifted / lowered) is kept on the new desk'
   assert.ok(Math.abs(worldPos(r.paper).y - (DESK_DIMENSIONS.height + 0.0012 + 0.06)) < 1e-12);
 });
 
-test('show other desks off: the desk holding the props stays visible, everything else as before', () => {
+/** Effective visibility (object and all its ancestors visible). */
+const shown = (o: THREE.Object3D): boolean => {
+  for (let n: THREE.Object3D | null = o; n; n = n.parent) if (!n.visible) return false;
+  return true;
+};
+
+test('desk / chair visibility follows where the props are (every combination)', () => {
+  const r = buildRig();
+  for (const choice of RITUAL_PROPS_DESK_CHOICES) {
+    for (const showOtherDesks of [true, false]) {
+      for (const showRitualChair of [true, false]) {
+        for (const showRitualProps of [true, false]) {
+          const label = `${choice} others=${showOtherDesks} chair=${showRitualChair} props=${showRitualProps}`;
+          placeRitualProps(
+            r.rig,
+            scene({ ritualPropsDesk: choice, showOtherDesks, showRitualChair, showRitualProps }),
+          );
+          const cell = choice === 'ritual' ? null : getNeighbourDeskCell(choice)!;
+          const setDesk = cell ? r.holders.get(`${cell.col},${cell.row}`)! : r.rig.ritualDeskGroup;
+          const setChair = cell ? r.chairHolders.get(`${cell.col},${cell.row}`)! : r.ritualChairGroup;
+          // The set desk is always shown; its chair follows "show ritual chair".
+          assert.equal(shown(setDesk), true, `${label}: set desk`);
+          assert.equal(shown(setChair), showRitualChair, `${label}: set chair`);
+          // Every other desk / chair (incl. the ritual ones when the props moved away and the
+          // teacher desk) follows "show other desks".
+          const rest = [
+            r.rig.ritualDeskGroup,
+            r.ritualChairGroup,
+            r.teacherDesk,
+            ...r.holders.values(),
+            ...r.chairHolders.values(),
+          ].filter((o) => o !== setDesk && o !== setChair);
+          for (const o of rest) assert.equal(shown(o), showOtherDesks, `${label}: ${o.uuid}`);
+          // Props: shown only by their own switch, always on the set desk.
+          assert.equal(r.rig.ritualPropsMount.parent, setDesk, `${label}: parent`);
+          assert.equal(shown(r.paper), showRitualProps, `${label}: props`);
+          for (const c of r.candles) assert.equal(shown(c), showRitualProps, `${label}: candle`);
+        }
+      }
+    }
+  }
+});
+
+test('show other desks on / props on the ritual desk: exactly the original visibility', () => {
   const r = buildRig();
   const all = r.rig.otherDesksGroup.children;
-  // Props on the ritual desk: original behaviour (whole group toggles).
-  placeRitualProps(r.rig, scene({ showOtherDesks: false }));
-  assert.equal(r.rig.otherDesksGroup.visible, false);
-  assert.ok(all.every((c) => c.visible));
-  placeRitualProps(r.rig, scene({ showOtherDesks: true }));
-  assert.equal(r.rig.otherDesksGroup.visible, true);
-  assert.ok(all.every((c) => c.visible));
-  // Props on a neighbour, other desks hidden: only that desk shows (not its chair, not the teacher desk).
-  placeRitualProps(r.rig, scene({ showOtherDesks: false, ritualPropsDesk: 'window' }));
-  const target = r.holders.get('0,3')!;
-  assert.equal(r.rig.otherDesksGroup.visible, true);
-  assert.deepEqual(all.filter((c) => c.visible), [target]);
-  assert.equal(r.teacherDesk.visible, false);
-  // Showing them again: everything visible.
-  placeRitualProps(r.rig, scene({ showOtherDesks: true, ritualPropsDesk: 'window' }));
-  assert.ok(all.every((c) => c.visible));
-  // Back to the ritual desk with desks hidden: children restored, group hidden (original state).
+  for (const showRitualChair of [true, false]) {
+    placeRitualProps(r.rig, scene({ showOtherDesks: true, showRitualChair }));
+    assert.equal(r.rig.otherDesksGroup.visible, true);
+    assert.ok(all.every((c) => c.visible));
+    assert.equal(r.rig.ritualDeskGroup.visible, true);
+    assert.equal(r.ritualChairGroup.visible, showRitualChair);
+    placeRitualProps(r.rig, scene({ showOtherDesks: false, showRitualChair }));
+    assert.equal(r.rig.otherDesksGroup.visible, false);
+    assert.ok(all.every((c) => c.visible)); // children untouched, the group hides them
+    assert.equal(r.rig.ritualDeskGroup.visible, true);
+    assert.equal(r.ritualChairGroup.visible, showRitualChair);
+  }
+  // Moving away and back restores the original state.
   placeRitualProps(r.rig, scene({ showOtherDesks: false, ritualPropsDesk: 'window' }));
   placeRitualProps(r.rig, scene({ showOtherDesks: false, ritualPropsDesk: 'ritual' }));
   assert.equal(r.rig.otherDesksGroup.visible, false);
   assert.ok(all.every((c) => c.visible));
+  assert.equal(r.rig.ritualDeskGroup.visible, true);
+  assert.equal(r.ritualChairGroup.visible, true);
+});
+
+test('hiding the props keeps their placement and positions; showing them again puts them back where they are', () => {
+  const r = buildRig();
+  for (const choice of RITUAL_PROPS_DESK_CHOICES) {
+    placeRitualProps(r.rig, scene({ ritualPropsDesk: choice }));
+    const parent = r.rig.ritualPropsMount.parent;
+    const before = props(r).map(worldPos);
+    placeRitualProps(r.rig, scene({ ritualPropsDesk: choice, showRitualProps: false }));
+    assert.equal(r.rig.ritualPropsMount.parent, parent);
+    assert.equal(r.rig.ritualPropsMount.visible, false);
+    props(r).forEach((o, i) => closeVec(worldPos(o), before[i], 0, `${choice} hidden`));
+    // Props hidden: desks / chairs exactly as with the props shown.
+    const vis = [r.rig.ritualDeskGroup, r.ritualChairGroup, ...r.holders.values(), ...r.chairs].map(shown);
+    placeRitualProps(r.rig, scene({ ritualPropsDesk: choice, showRitualProps: true }));
+    assert.deepEqual([r.rig.ritualDeskGroup, r.ritualChairGroup, ...r.holders.values(), ...r.chairs].map(shown), vis);
+    props(r).forEach((o, i) => closeVec(worldPos(o), before[i], 0, `${choice} shown again`));
+  }
+  // Moved while hidden: they reappear on the new desk.
+  placeRitualProps(r.rig, scene({ ritualPropsDesk: 'ritual', showRitualProps: false }));
+  placeRitualProps(r.rig, scene({ ritualPropsDesk: 'corridor', showRitualProps: false }));
+  placeRitualProps(r.rig, scene({ ritualPropsDesk: 'corridor', showRitualProps: true }));
+  assert.equal(r.rig.ritualPropsMount.parent, r.holders.get('2,3'));
+  assert.equal(shown(r.paper), true);
+  // Older settings without the switch show the props.
+  const { showRitualProps: _p, ...legacyScene } = DEFAULT_STUDIO_STATE.scene;
+  const legacy: SceneSettings = legacyScene;
+  placeRitualProps(r.rig, legacy);
+  assert.equal(r.rig.ritualPropsMount.visible, true);
+  assert.equal(DEFAULT_STUDIO_STATE.scene.showRitualProps, true);
 });
 
 test('fixed camera framings: unchanged on the ritual desk, centred on the props desk otherwise', () => {

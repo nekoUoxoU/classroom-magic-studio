@@ -111,6 +111,12 @@ export interface SceneSettings {
    * stay on the ritual desk.
    */
   ritualPropsDesk?: RitualPropsDeskChoice;
+  /**
+   * Show the ritual props (paper / magic circle + 4 candles) wherever they are placed.
+   * Hiding them keeps their placement and the burn / spin progress. Optional: older
+   * settings show them.
+   */
+  showRitualProps?: boolean;
 }
 
 /** Where the ritual props sit: the ritual desk or the neighbouring desk in that direction. */

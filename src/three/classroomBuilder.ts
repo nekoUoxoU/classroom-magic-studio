@@ -99,6 +99,8 @@ export interface ClassroomRig {
   ritualChairGroup: THREE.Group;
   /** Holder group (floor origin, per-desk shift / tilt) of the student desk at (col, row); null for the ritual desk. */
   getDeskHolder: (col: number, row: number) => THREE.Group | null;
+  /** Holder group of the student chair belonging to the desk at (col, row); null for the ritual desk. */
+  getChairHolder: (col: number, row: number) => THREE.Group | null;
   curtainsGroup: THREE.Group;
   curtainPanels: THREE.Object3D[];
   curtainSlots: SlotAnchor[];
@@ -1162,6 +1164,7 @@ export function buildClassroomScene(
   const deskSlots: SlotAnchor[] = [];
   const chairSlots: SlotAnchor[] = [];
   const deskHolders = new Map<string, THREE.Group>();
+  const chairHolders = new Map<string, THREE.Group>();
   const deskHolderKey = (col: number, row: number) => `${col},${row}`;
 
   const ritualChairGroup = new THREE.Group();
@@ -1219,7 +1222,11 @@ export function buildClassroomScene(
       const customChair = new THREE.Group();
       chairHolder.add(chair);
       chairHolder.add(customChair);
+      chairHolder.name = `StudentChairHolder_c${spot.col}_r${spot.row}`;
+      chairHolder.userData.deskCol = spot.col;
+      chairHolder.userData.deskRow = spot.row;
       otherDesksGroup.add(chairHolder);
+      chairHolders.set(deskHolderKey(spot.col, spot.row), chairHolder);
       chairSlots.push({ defaultGroup: chair, customAnchor: customChair });
     }
   }
@@ -1363,6 +1370,7 @@ export function buildClassroomScene(
     ritualPropsGroup,
     ritualChairGroup,
     getDeskHolder: (col: number, row: number) => deskHolders.get(deskHolderKey(col, row)) ?? null,
+    getChairHolder: (col: number, row: number) => chairHolders.get(deskHolderKey(col, row)) ?? null,
     curtainsGroup,
     curtainPanels,
     curtainSlots,
