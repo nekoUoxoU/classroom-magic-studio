@@ -1,9 +1,5 @@
 import * as THREE from 'three';
-import {
-  computeCircleSpinAngle,
-  computeCircleSpinPivotUv,
-  computeExportSpinTime,
-} from '../studio/magicSpin';
+import { computeCircleSpinPivotUv, computeExportSpinAngle } from '../studio/magicSpin';
 import JSZip from 'jszip';
 import { directionToShaderCode } from '../studio/magicBurn';
 import {
@@ -345,16 +341,14 @@ export class MagicExportEngine {
     const quadMesh = new THREE.Mesh(quadGeo, compMat);
     postScene.add(quadMesh);
 
-    // Circle spin on the appear timeline: exactly one clockwise turn per 8 s of clip time,
-    // held at the appear-completion angle when spinAfterAppear is 'stop'.
+    // Circle spin on the appear timeline: the same analytic spin track as the live preview
+    // (ease in, set speed, ease out to rest at the appear completion in 'stop' mode).
     const spinPivot = computeCircleSpinPivotUv(magicSettings);
     uniforms.uCircleSpinPivot.value.set(spinPivot.x, spinPivot.y);
     uniforms.uCircleTexSpan.value = getCircleTextureSpan(maps.circleMap);
 
     const renderAlphaFrame = (progress: number, time: number) => {
-      uniforms.uCircleSpinAngle.value = computeCircleSpinAngle(
-        computeExportSpinTime(config, magicSettings.spinAfterAppear, time),
-      );
+      uniforms.uCircleSpinAngle.value = computeExportSpinAngle(config, magicSettings, time);
       uniforms.uBurnProgress.value = progress;
       uniforms.uBurnAction.value = config.action === 'disappear' ? 1.0 : 0.0;
       uniforms.uBurnDir.value = directionToShaderCode(magicSettings.burnDirection);

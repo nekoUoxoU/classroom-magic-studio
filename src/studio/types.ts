@@ -257,6 +257,12 @@ export interface MagicSettings {
   animationEnabled: boolean;
   /** 'continue': keep spinning after appear completes; 'stop': hold the angle reached at completion. */
   spinAfterAppear: MagicSpinAfterAppear;
+  /** Spin speed in degrees per second, clockwise (0 - 180, default 45). 0 = no spin. */
+  spinSpeedDegPerSec: number;
+  /** Ease-in time when the spin starts, seconds (0 - 3, default 0.8). 0 = constant speed from the start. */
+  spinEaseInSec: number;
+  /** Ease-out time when the spin stops, seconds (0 - 3, default 0.8). 0 = instant stop. */
+  spinEaseOutSec: number;
 
   // Burn Away appear / disappear transition settings
   burnDirection: MagicBurnDirection;
