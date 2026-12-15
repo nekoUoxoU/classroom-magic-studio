@@ -22,11 +22,11 @@ export const CIRCLE_LIGHT_DISTANCE_M = 1.6;
 /** Gentle falloff so the paper under the light is not a hard hotspot. */
 export const CIRCLE_LIGHT_DECAY = 1.0;
 /** Light intensity (cd) of the steady light at intensity 1 and the default glow. */
-export const CIRCLE_LIGHT_STEADY_CD = 0.05;
+export const CIRCLE_LIGHT_STEADY_CD = 0.3;
 /** Extra light while a burn edge is crossing the circle (fraction of the steady light). */
 export const CIRCLE_LIGHT_BURN_BOOST = 0.8;
 /** Light intensity (cd) per unit of flash. */
-export const CIRCLE_LIGHT_FLASH_CD = 0.14;
+export const CIRCLE_LIGHT_FLASH_CD = 0.55;
 /** The circle's default glow (MagicSettings.glowIntensity); the steady light is scaled from it. */
 const REFERENCE_GLOW = 0.12;
 
@@ -85,9 +85,17 @@ export function computeSteadyCircleLight(
   return CIRCLE_LIGHT_STEADY_CD * intensity * (glow * reveal + edge);
 }
 
-/** Flash part of the light (cd); independent of the steady light's on / off. */
+/**
+ * Flash part of the light (cd); independent of the steady light's on / off. Saturating, so a
+ * strong flash (up to 3) lights up more without washing the whole desk out: 1 -> 1×, 3 -> ~1.5×.
+ */
 export function computeFlashCircleLight(flash: number): number {
-  return CIRCLE_LIGHT_FLASH_CD * Math.max(0, flash);
+  return (CIRCLE_LIGHT_FLASH_CD * (1 - Math.exp(-Math.max(0, flash)))) / (1 - Math.exp(-1));
+}
+
+/** Same saturating curve for the flash visuals (glow pool / core opacity), 0..~1.5. */
+export function computeFlashVisualLevel(flash: number): number {
+  return (1 - Math.exp(-Math.max(0, flash))) / (1 - Math.exp(-1));
 }
 
 /**

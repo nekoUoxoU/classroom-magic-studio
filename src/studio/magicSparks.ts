@@ -198,7 +198,7 @@ export function computeSparkColor(
   }
   const fade = Math.pow(1 - t, 1.5);
   const flicker = 0.75 + 0.25 * Math.sin(seed * 50 + t * 40);
-  const hdr = 3.2 * fade * flicker;
+  const hdr = 2.2 * fade * flicker;
   out.r = r * hdr;
   out.g = g * hdr;
   out.b = b * hdr;

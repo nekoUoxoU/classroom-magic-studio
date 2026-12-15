@@ -85,7 +85,9 @@ test('steady light follows appear / disappear and the burn edge', () => {
 test('flash light is independent of the steady light switch', () => {
   assert.equal(computeFlashCircleLight(0), 0);
   assert.ok(computeFlashCircleLight(1) > 0);
-  assert.equal(computeFlashCircleLight(2), 2 * computeFlashCircleLight(1));
+  assert.ok(computeFlashCircleLight(2) > computeFlashCircleLight(1));
+  assert.ok(computeFlashCircleLight(3) > computeFlashCircleLight(2));
+  assert.ok(computeFlashCircleLight(3) < 1.6 * computeFlashCircleLight(1), 'saturates: no white-out at max');
 });
 
 test('light sits over the circle centre, above the paper top', () => {

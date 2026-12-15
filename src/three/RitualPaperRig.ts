@@ -41,6 +41,7 @@ import {
   CIRCLE_LIGHT_HEIGHT_M,
   computeCircleCentreLocal,
   computeFlashCircleLight,
+  computeFlashVisualLevel,
   computeSteadyCircleLight,
 } from '../studio/magicLight';
 import {
@@ -542,7 +543,7 @@ export function attachMagicBurnShader(
         float flashDist = length((vBurnUv - uCircleSpinPivot) * vec2(${MAGIC_PAPER_UV_ASPECT.toFixed(6)}, 1.0));
         float flashR = max(uBurnRadius * 0.55, 0.02);
         float flashFall = exp(-(flashDist * flashDist) / (flashR * flashR));
-        totalEmissiveRadiance += uFlashColor * (uFlash * 2.4 * flashFall * burnRevealMask * runePresence);
+        totalEmissiveRadiance += uFlashColor * (uFlash * 1.6 * flashFall * burnRevealMask * runePresence);
       }
       `,
     );
@@ -752,7 +753,7 @@ export class RitualPaperRig {
     this.sparkPoints = new THREE.Points(
       sparkGeo,
       new THREE.PointsMaterial({
-        size: 0.006,
+        size: 0.013,
         sizeAttenuation: true,
         map: this.flashGlowTexture,
         vertexColors: true,
@@ -862,10 +863,11 @@ export class RitualPaperRig {
     this.updateCircleShadow(settings);
 
     // Flash on the circle (shader), a glow pool on the paper and a small hot core.
-    this.burnUniforms.uFlash.value = flash;
+    this.burnUniforms.uFlash.value = computeFlashVisualLevel(flash);
     this.burnUniforms.uFlashColor.value.set(settings.glowColor).lerp(this.tmpColor.setRGB(1.0, 0.9, 0.7), 0.35);
     const radius = computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
     const poolOn = flash > 0.002;
+    const flashLevel = computeFlashVisualLevel(flash);
     this.flashPoolMesh.visible = poolOn;
     this.flashCoreSprite.visible = poolOn;
     if (poolOn) {
@@ -874,13 +876,13 @@ export class RitualPaperRig {
       this.flashPoolMesh.scale.setScalar(radius * 3.2);
       const poolMat = this.flashPoolMesh.material as THREE.MeshBasicMaterial;
       poolMat.color.copy(this.burnUniforms.uFlashColor.value);
-      poolMat.opacity = Math.min(1, flash * 0.55);
+      poolMat.opacity = Math.min(0.6, flashLevel * 0.34);
       const core = this.computeCircleCentre(settings, 0.012);
       this.flashCoreSprite.position.set(core.x, core.y, core.z);
-      this.flashCoreSprite.scale.setScalar(radius * (0.9 + 0.35 * Math.min(flash, 3)));
+      this.flashCoreSprite.scale.setScalar(radius * (0.7 + 0.25 * flashLevel));
       const coreMat = this.flashCoreSprite.material as THREE.SpriteMaterial;
       coreMat.color.setRGB(1.0, 0.88, 0.62).multiplyScalar(2.0);
-      coreMat.opacity = Math.min(1, flash * 0.6);
+      coreMat.opacity = Math.min(0.8, flashLevel * 0.45);
     }
 
     // Sparks
