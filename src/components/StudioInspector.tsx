@@ -107,6 +107,7 @@ interface StudioInspectorProps {
   onUpdateMagic: (patch: Partial<StudioState['magic']>) => void;
   magicBurnRuntime: MagicBurnRuntimeState;
   onTriggerMagicBurnAction: (action: MagicBurnAction) => void;
+  onTriggerMagicFlash: () => void;
   onPlayMagicBurn: () => void;
   onPauseMagicBurn: () => void;
   onReplayMagicBurn: () => void;
@@ -352,6 +353,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onUpdateMagic,
   magicBurnRuntime,
   onTriggerMagicBurnAction,
+  onTriggerMagicFlash,
   onPlayMagicBurn,
   onPauseMagicBurn,
   onReplayMagicBurn,
@@ -1774,6 +1776,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             burnRuntime={magicBurnRuntime}
             onUpdateMagic={onUpdateMagic}
             onTriggerBurnAction={onTriggerMagicBurnAction}
+            onTriggerFlash={onTriggerMagicFlash}
             onPlayBurn={onPlayMagicBurn}
             onPauseBurn={onPauseMagicBurn}
             onReplayBurn={onReplayMagicBurn}

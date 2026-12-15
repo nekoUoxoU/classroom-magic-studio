@@ -1,4 +1,6 @@
 import { DESK_DIMENSIONS, clamp } from './presets';
+import { sanitizeCircleLightIntensity } from './magicLight';
+import { sanitizeFlashStrength, sanitizeSparkAmount } from './magicSparks';
 import { clampSpinSettings } from './magicSpin';
 import {
   PAPER_IMAGE_OFFSET_LIMIT,
@@ -329,6 +331,12 @@ export function clampMagicSettings(
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),
     burnGlowEnabled: Boolean(patch.burnGlowEnabled ?? prev.burnGlowEnabled),
     circleGlowEnabled: Boolean(patch.circleGlowEnabled ?? prev.circleGlowEnabled),
+    // Missing values (settings from before these options) fall back to the defaults.
+    circleLightEnabled: Boolean(patch.circleLightEnabled ?? prev.circleLightEnabled ?? false),
+    circleLightIntensity: sanitizeCircleLightIntensity(patch.circleLightIntensity ?? prev.circleLightIntensity),
+    circleLightShadows: Boolean(patch.circleLightShadows ?? prev.circleLightShadows ?? true),
+    flashStrength: sanitizeFlashStrength(patch.flashStrength ?? prev.flashStrength),
+    sparkAmount: sanitizeSparkAmount(patch.sparkAmount ?? prev.sparkAmount),
   };
 }
 

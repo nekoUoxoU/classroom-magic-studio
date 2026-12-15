@@ -18,6 +18,7 @@ import {
   computePaperDimensions,
   isSupportedImageFile,
 } from '../studio/magic';
+import { computeSparkBurstCount } from '../studio/magicSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
@@ -64,6 +65,7 @@ interface MagicPaperPanelProps {
   burnRuntime: MagicBurnRuntimeState;
   onUpdateMagic: (patch: Partial<MagicSettings>) => void;
   onTriggerBurnAction: (action: MagicBurnAction) => void;
+  onTriggerFlash: () => void;
   onPlayBurn: () => void;
   onPauseBurn: () => void;
   onReplayBurn: () => void;
@@ -174,6 +176,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
   burnRuntime,
   onUpdateMagic,
   onTriggerBurnAction,
+  onTriggerFlash,
   onPlayBurn,
   onPauseBurn,
   onReplayBurn,
@@ -854,6 +857,41 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           </div>
         </div>
 
+        {/* Light on the surroundings (a real light at the circle centre, off by default) */}
+        <div
+          className={`space-y-1 rounded-md border border-white/10 bg-[#11151d] px-2.5 py-2 ${
+            !magic.visible ? 'opacity-45 pointer-events-none' : ''
+          }`}
+        >
+          <div className="divide-y divide-white/8">
+            <MiniToggle
+              id="toggle-circle-light"
+              label="周囲への光"
+              description="魔法陣の発光で紙・机・蝋燭を照らします（出現・消失・発光の変化に連動）"
+              checked={magic.circleLightEnabled === true}
+              onChange={(v) => onUpdateMagic({ circleLightEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-circle-light-shadows"
+              label="魔法陣の光で影を落とす"
+              description="蝋燭などの影が魔法陣と反対側へ伸びます。発動時の閃光にも適用されます"
+              checked={magic.circleLightShadows !== false}
+              onChange={(v) => onUpdateMagic({ circleLightShadows: v })}
+            />
+          </div>
+          <MiniSlider
+            id="slider-circle-light-intensity"
+            label="周囲への光の強さ"
+            valueText={(magic.circleLightIntensity ?? 1).toFixed(2)}
+            value={magic.circleLightIntensity ?? 1}
+            min={0}
+            max={3}
+            step={0.05}
+            disabled={!magic.visible || magic.circleLightEnabled !== true}
+            onChange={(v) => onUpdateMagic({ circleLightIntensity: v })}
+          />
+        </div>
+
         {/* Burn Away Appear / Disappear Controls */}
         <div
           className={`pt-3 border-t border-white/10 space-y-3 ${
@@ -1010,6 +1048,45 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               <Flame className="w-3.5 h-3.5" aria-hidden="true" />
               <span>消失</span>
             </button>
+          </div>
+
+          {/* 発動: centre flash + flash light + sparks (any time, any number of times) */}
+          <div className="rounded-md border border-[#e5a93c]/25 bg-[#161a22] px-2.5 py-2 space-y-1.5">
+            <button
+              type="button"
+              id="btn-magic-flash"
+              disabled={!magic.visible}
+              onClick={onTriggerFlash}
+              className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 text-sm font-semibold rounded-md border border-[#e5a93c] bg-[#e5a93c]/15 hover:bg-[#e5a93c]/30 active:bg-[#e5a93c]/45 text-[#ffd79a] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+              <span>発動（中心発光・火花）</span>
+            </button>
+            <p className="text-[10px] text-zinc-400">
+              押すたびに中心が強く光り、周囲を一瞬照らして火花が舞います。「周囲への光」がOFFでも閃光は出ます。回転・燃焼・出現の進行は変わりません。
+            </p>
+            <MiniSlider
+              id="slider-flash-strength"
+              label="閃光の強さ"
+              valueText={(magic.flashStrength ?? 1).toFixed(2)}
+              value={magic.flashStrength ?? 1}
+              min={0}
+              max={3}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ flashStrength: v })}
+            />
+            <MiniSlider
+              id="slider-spark-amount"
+              label="火花の量"
+              valueText={`${computeSparkBurstCount(magic.sparkAmount)}個`}
+              value={magic.sparkAmount ?? 1}
+              min={0}
+              max={2}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ sparkAmount: v })}
+            />
           </div>
 
           {/* Playback Controls: 再生 / 停止 / 最初から再生 */}

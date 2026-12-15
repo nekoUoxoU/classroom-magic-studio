@@ -355,6 +355,11 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     burnIrregularity: 0.55,
     burnGlowEnabled: true,
     circleGlowEnabled: true,
+    circleLightEnabled: false,
+    circleLightIntensity: 1,
+    circleLightShadows: true,
+    flashStrength: 1,
+    sparkAmount: 1,
   },
   environment: {
     timeOfDay: 'evening',

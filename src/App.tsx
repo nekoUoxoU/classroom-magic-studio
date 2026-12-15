@@ -841,6 +841,10 @@ export default function App() {
     engineApiRef.current?.triggerMagicBurnAction(action);
   }, []);
 
+  const handleTriggerMagicFlash = useCallback(() => {
+    engineApiRef.current?.triggerMagicFlash();
+  }, []);
+
   const handlePlayMagicBurn = useCallback(() => {
     engineApiRef.current?.playMagicBurn();
   }, []);
@@ -1059,6 +1063,7 @@ export default function App() {
         }
         magicBurnRuntime={magicBurnRuntime}
         onTriggerMagicBurnAction={handleTriggerMagicBurnAction}
+        onTriggerMagicFlash={handleTriggerMagicFlash}
         onPlayMagicBurn={handlePlayMagicBurn}
         onPauseMagicBurn={handlePauseMagicBurn}
         onReplayMagicBurn={handleReplayMagicBurn}

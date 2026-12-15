@@ -271,6 +271,17 @@ export interface MagicSettings {
   burnIrregularity: number; // 0.0 - 1.0
   burnGlowEnabled: boolean;
   circleGlowEnabled: boolean;
+
+  // Magic circle light on its surroundings (a real light at the circle centre)
+  /** Steady light on the surroundings, following the glow / appear / burn. Default off. */
+  circleLightEnabled: boolean;
+  circleLightIntensity: number; // 0 - 3 (default 1)
+  /** The circle light (steady and flash) casts shadows (candles etc.). */
+  circleLightShadows: boolean;
+
+  // "発動" button: centre flash + sparks (runtime only; these are only its strengths)
+  flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
+  sparkAmount: number; // 0 - 2 (default 1 = 72 sparks per press)
 }
 
 export interface EnvironmentSettings {

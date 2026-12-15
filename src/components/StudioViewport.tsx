@@ -28,6 +28,7 @@ export interface StudioEngineApi {
   captureSnapshot: () => string | null;
   triggerMagicAppear: () => void;
   triggerMagicBurnAction: (action: MagicBurnAction) => void;
+  triggerMagicFlash: () => void;
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;
   replayMagicBurn: () => void;
@@ -127,6 +128,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       captureSnapshot: () => engine.captureSnapshot(),
       triggerMagicAppear: () => engine.triggerMagicAppearAnimation(),
       triggerMagicBurnAction: (action) => engine.triggerMagicBurnAction(action),
+      triggerMagicFlash: () => engine.triggerMagicFlash(),
       playMagicBurn: () => engine.playMagicBurn(),
       pauseMagicBurn: () => engine.pauseMagicBurn(),
       replayMagicBurn: () => engine.replayMagicBurn(),

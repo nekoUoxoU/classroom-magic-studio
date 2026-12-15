@@ -18,6 +18,7 @@ import {
   normalizeFov,
 } from '../studio/presets';
 import { computeEffectiveFogDensity } from '../studio/exterior';
+import { computeCircleShadowMapSize } from '../studio/magicLight';
 import {
   computeRitualChairWorldPos,
   computeRitualDeskWorldPos,
@@ -690,9 +691,24 @@ export class StudioEngine {
       (msg) => this.callbacks.onPaperImageError?.(msg),
       (msg) => this.callbacks.onMagicImageError?.(msg),
     );
+    // Magic circle light: shadow resolution follows the shadow quality; any state change
+    // (set moved, desks shown / hidden, candles, paper...) redraws its shadow once.
+    this.classroom.ritualPaperRig.setCircleShadowMapSize(
+      computeCircleShadowMapSize(targetShadowSize),
+    );
+    this.classroom.ritualPaperRig.markCircleShadowDirty();
+
     if (this.classroom.ritualPaperRig.getBurnState().status === 'paused') {
       this.renderCurrentFrame(0);
     }
+  }
+
+  /**
+   * "発動": centre flash + light flash + sparks, all at once. Independent of the steady
+   * circle light setting; changes no state, burn progress or spin.
+   */
+  public triggerMagicFlash(): void {
+    this.classroom.ritualPaperRig.triggerFlash(this.state.magic);
   }
 
   public setCameraMode(mode: CameraMode, instant = false): void {
