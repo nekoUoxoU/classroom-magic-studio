@@ -7,6 +7,7 @@ import {
   type MagicBurnRuntimeState,
   computeMagicBurnDurationSec,
   createInitialMagicBurnRuntime,
+  computeCenterOutBurnRadius,
   directionToShaderCode,
   evaluateMagicBurnVisibility,
   pauseMagicBurn,
@@ -274,6 +275,8 @@ export interface MagicBurnShaderUniforms {
   uCircleSpinPivot: { value: THREE.Vector2 };
   /** Side of the square circle texture, in paper heights. */
   uCircleTexSpan: { value: number };
+  /** 'center-out' burn: distance (paper heights) from the circle centre to its outer edge. */
+  uBurnRadius: { value: number };
 }
 
 export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
@@ -289,6 +292,7 @@ export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
     uCircleSpinAngle: { value: 0.0 },
     uCircleSpinPivot: { value: new THREE.Vector2(0.5, 0.5) },
     uCircleTexSpan: { value: 1.0 },
+    uBurnRadius: { value: 0.45 },
   };
 }
 
@@ -348,6 +352,8 @@ export function attachMagicBurnShader(
       uniform float uBurnGlowEnabled;
       uniform float uCircleGlowEnabled;
       uniform float uCircleTexSpan;
+      uniform vec2 uCircleSpinPivot;
+      uniform float uBurnRadius;
 
       float burnHash(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -425,7 +431,12 @@ export function attachMagicBurnShader(
       } else if (uBurnDir >= 2.5 && uBurnDir < 3.5) {
         burnRawCoord = vBurnUv.y;
       } else if (uBurnDir >= 3.5) {
-        burnRawCoord = clamp(length((vBurnUv - vec2(0.5)) * vec2(1.5556, 1.0)) / 0.92, 0.0, 1.0);
+        // Centre-out: from the circle centre (paper space, never spun) to the circle's edge.
+        burnRawCoord = clamp(
+          length((vBurnUv - uCircleSpinPivot) * vec2(${MAGIC_PAPER_UV_ASPECT.toFixed(6)}, 1.0)) / max(uBurnRadius, 0.001),
+          0.0,
+          1.0
+        );
       }
 
       float burnWarpAmp = 0.24 * uBurnIrregularity;
@@ -798,6 +809,7 @@ export class RitualPaperRig {
 
   private syncBurnSettingsUniforms(settings: MagicSettings): void {
     this.burnUniforms.uBurnDir.value = directionToShaderCode(settings.burnDirection);
+    this.burnUniforms.uBurnRadius.value = computeCenterOutBurnRadius(settings);
     this.burnUniforms.uBurnEdgeWidth.value = settings.burnEdgeWidth;
     this.burnUniforms.uBurnIrregularity.value = settings.burnIrregularity;
     this.burnUniforms.uBurnGlowEnabled.value = settings.burnGlowEnabled ? 1.0 : 0.0;

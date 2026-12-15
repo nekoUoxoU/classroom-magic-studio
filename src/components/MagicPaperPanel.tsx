@@ -884,7 +884,10 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                     type="button"
                     disabled={!magic.visible}
                     onClick={() => onUpdateMagic({ burnDirection: dir.id })}
+                    title={dir.shortDesc}
                     className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                      dir.id === 'center-out' ? 'col-span-2 ' : ''
+                    }${
                       active
                         ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
                         : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
