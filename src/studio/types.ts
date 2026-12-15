@@ -263,6 +263,13 @@ export interface MagicSettings {
   spinEaseInSec: number;
   /** Ease-out time when the spin stops, seconds (0 - 3, default 0.8). 0 = instant stop. */
   spinEaseOutSec: number;
+  /**
+   * Ease-in curve strength (0 - 3, default 1). 0 = linear ramp, 1 = smoothstep,
+   * 2 = smootherstep, 3 = 7th-order. Never changes the angle turned.
+   */
+  spinEaseInStrength: number;
+  /** Ease-out curve strength (0 - 3, default 1), same scale as spinEaseInStrength. */
+  spinEaseOutStrength: number;
 
   // Burn Away appear / disappear transition settings
   burnDirection: MagicBurnDirection;

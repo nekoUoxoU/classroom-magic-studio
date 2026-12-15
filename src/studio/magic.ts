@@ -287,6 +287,8 @@ export function clampMagicSettings(
     spinSpeedDegPerSec: patch.spinSpeedDegPerSec ?? prev.spinSpeedDegPerSec,
     spinEaseInSec: patch.spinEaseInSec ?? prev.spinEaseInSec,
     spinEaseOutSec: patch.spinEaseOutSec ?? prev.spinEaseOutSec,
+    spinEaseInStrength: patch.spinEaseInStrength ?? prev.spinEaseInStrength,
+    spinEaseOutStrength: patch.spinEaseOutStrength ?? prev.spinEaseOutStrength,
   });
 
   return {
@@ -324,6 +326,8 @@ export function clampMagicSettings(
     spinSpeedDegPerSec: spin.speedDegPerSec,
     spinEaseInSec: spin.easeInSec,
     spinEaseOutSec: spin.easeOutSec,
+    spinEaseInStrength: spin.easeInStrength,
+    spinEaseOutStrength: spin.easeOutStrength,
     burnSpeed: clamp(patch.burnSpeed ?? prev.burnSpeed, 0.25, 2.5),
     burnEdgeWidth: clamp(patch.burnEdgeWidth ?? prev.burnEdgeWidth, 0.02, 0.22),
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),

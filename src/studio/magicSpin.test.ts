@@ -89,7 +89,13 @@ test('settings: speed 0-180°/s (45), ease in / out 0-3 s (0.8), older settings 
   assert.equal(c.spinEaseInSec, 0);
   assert.equal(c.spinEaseOutSec, 3);
   assert.equal(clampMagicSettings(m, { spinSpeedDegPerSec: -5 }).spinSpeedDegPerSec, 0);
-  assert.deepEqual(clampSpinSettings({}), { speedDegPerSec: 45, easeInSec: 0.8, easeOutSec: 0.8 });
+  assert.deepEqual(clampSpinSettings({}), {
+    speedDegPerSec: 45,
+    easeInSec: 0.8,
+    easeOutSec: 0.8,
+    easeInStrength: 1,
+    easeOutStrength: 1,
+  });
   assert.deepEqual(clampSpinSettings({ spinSpeedDegPerSec: Number.NaN }).speedDegPerSec, 45);
   const legacy = { ...m } as Partial<MagicSettings>;
   delete legacy.spinSpeedDegPerSec;
@@ -185,7 +191,7 @@ test('stop: eases out and comes to rest exactly at the appear completion, no jum
     }
   }
   // Eases longer than the appear are shortened in proportion so the rest still lands on D.
-  const e = computeStopModeEases({ speedDegPerSec: 45, easeInSec: 3, easeOutSec: 1 }, 2);
+  const e = computeStopModeEases(clampSpinSettings({ spinSpeedDegPerSec: 45, spinEaseInSec: 3, spinEaseOutSec: 1 }), 2);
   close(e.easeInSec, 1.5);
   close(e.easeOutSec, 0.5);
 });
@@ -308,13 +314,17 @@ test('live re-plan: changing speed or mode mid-spin never jumps, eases to the ne
   const early = replanSpinTrack(base, 0.5, spinSettings({ spinAfterAppear: 'stop' }), playing, d);
   close(evaluateSpinTrack(early, 0.5).angle, evaluateSpinTrack(base, 0.5).angle, 1e-12);
   close(evaluateSpinTrack(early, d).velocity, 0, 1e-12);
-  close(evaluateSpinTrack(early, d - 0.8).velocity, omega, 1e-12);
+  // Cruise is raised so the total turn stays speed × appear length (B: fixed total angle).
+  close(evaluateSpinTrack(early, d).angle, omega * d, 1e-9);
+  assert.ok(evaluateSpinTrack(early, d - 0.8).velocity > omega);
 
   // The plan key changes with every input that matters.
   const k = computeSpinPlanKey(spinSettings(), d);
   assert.notEqual(k, computeSpinPlanKey(spinSettings({ spinEaseOutSec: 1 }), d));
   assert.notEqual(k, computeSpinPlanKey(spinSettings({ spinAfterAppear: 'stop' }), d));
   assert.notEqual(k, computeSpinPlanKey(spinSettings(), d / 2));
+  assert.notEqual(k, computeSpinPlanKey(spinSettings({ spinEaseInStrength: 2 }), d));
+  assert.notEqual(k, computeSpinPlanKey(spinSettings({ spinEaseOutStrength: 0 }), d));
   assert.equal(k, computeSpinPlanKey(spinSettings(), d));
 });
 

@@ -20,6 +20,7 @@ import {
 } from '../studio/magic';
 import {
   MAGIC_BURN_DIRECTIONS,
+  computeMagicBurnDurationSec,
   type MagicBurnRuntimeState,
 } from '../studio/magicBurn';
 import type {
@@ -38,10 +39,21 @@ import {
   MAGIC_SPIN_EASE_MIN_SEC,
   MAGIC_SPIN_SPEED_MAX_DEG,
   MAGIC_SPIN_SPEED_MIN_DEG,
+  MAGIC_SPIN_STRENGTH_MAX,
+  MAGIC_SPIN_STRENGTH_MIN,
   clampSpinSettings,
 } from '../studio/magicSpin';
+import { SpinEaseCurvePreview } from './SpinEaseCurvePreview';
 import type { MagicBurnAction, MagicSettings, PaperImageFit } from '../studio/types';
 import { MagicExportSection } from './MagicExportSection';
+
+/** Short Japanese description of an ease strength (0 - 3). */
+function spinStrengthLabel(strength: number): string {
+  if (strength < 0.5) return '弱（直線的）';
+  if (strength < 1.5) return '標準';
+  if (strength < 2.5) return '強め';
+  return '最強';
+}
 import { PaperImagePreview } from './PaperImagePreview';
 
 const PAPER_IMAGE_FIT_OPTIONS: Array<{ id: PaperImageFit; labelJa: string; descJa: string }> = [
@@ -914,28 +926,73 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ spinSpeedDegPerSec: v })}
             />
-            <MiniSlider
-              id="slider-magic-spin-ease-in"
-              label="回転開始のイーズイン"
-              valueText={`${spin.easeInSec.toFixed(1)}秒`}
-              value={spin.easeInSec}
-              min={MAGIC_SPIN_EASE_MIN_SEC}
-              max={MAGIC_SPIN_EASE_MAX_SEC}
-              step={0.1}
+          </div>
+
+          {/* Spin easing: start (ease in) and end (ease out), each with length and strength. */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-md border border-sky-400/20 bg-sky-400/[0.04] px-2 pt-1.5 pb-0.5">
+                <div className="text-[11px] font-semibold text-sky-300">開始（加速）</div>
+                <MiniSlider
+                  id="slider-magic-spin-ease-in"
+                  label="長さ"
+                  valueText={`${spin.easeInSec.toFixed(1)}秒`}
+                  value={spin.easeInSec}
+                  min={MAGIC_SPIN_EASE_MIN_SEC}
+                  max={MAGIC_SPIN_EASE_MAX_SEC}
+                  step={0.1}
+                  disabled={!magic.visible || spin.speedDegPerSec <= 0}
+                  onChange={(v) => onUpdateMagic({ spinEaseInSec: v })}
+                />
+                <MiniSlider
+                  id="slider-magic-spin-ease-in-strength"
+                  label="強さ"
+                  valueText={`${spin.easeInStrength.toFixed(1)} ${spinStrengthLabel(spin.easeInStrength)}`}
+                  value={spin.easeInStrength}
+                  min={MAGIC_SPIN_STRENGTH_MIN}
+                  max={MAGIC_SPIN_STRENGTH_MAX}
+                  step={0.1}
+                  disabled={!magic.visible || spin.speedDegPerSec <= 0 || spin.easeInSec <= 0}
+                  onChange={(v) => onUpdateMagic({ spinEaseInStrength: v })}
+                />
+              </div>
+              <div className="rounded-md border border-pink-400/20 bg-pink-400/[0.04] px-2 pt-1.5 pb-0.5">
+                <div className="text-[11px] font-semibold text-pink-300">終了（減速）</div>
+                <MiniSlider
+                  id="slider-magic-spin-ease-out"
+                  label="長さ"
+                  valueText={`${spin.easeOutSec.toFixed(1)}秒`}
+                  value={spin.easeOutSec}
+                  min={MAGIC_SPIN_EASE_MIN_SEC}
+                  max={MAGIC_SPIN_EASE_MAX_SEC}
+                  step={0.1}
+                  disabled={!magic.visible || spin.speedDegPerSec <= 0}
+                  onChange={(v) => onUpdateMagic({ spinEaseOutSec: v })}
+                />
+                <MiniSlider
+                  id="slider-magic-spin-ease-out-strength"
+                  label="強さ"
+                  valueText={`${spin.easeOutStrength.toFixed(1)} ${spinStrengthLabel(spin.easeOutStrength)}`}
+                  value={spin.easeOutStrength}
+                  min={MAGIC_SPIN_STRENGTH_MIN}
+                  max={MAGIC_SPIN_STRENGTH_MAX}
+                  step={0.1}
+                  disabled={!magic.visible || spin.speedDegPerSec <= 0 || spin.easeOutSec <= 0}
+                  onChange={(v) => onUpdateMagic({ spinEaseOutStrength: v })}
+                />
+              </div>
+            </div>
+            <SpinEaseCurvePreview
+              settings={magic}
+              appearSec={computeMagicBurnDurationSec(magic.burnSpeed)}
               disabled={!magic.visible || spin.speedDegPerSec <= 0}
-              onChange={(v) => onUpdateMagic({ spinEaseInSec: v })}
             />
-            <MiniSlider
-              id="slider-magic-spin-ease-out"
-              label="回転停止のイーズアウト"
-              valueText={`${spin.easeOutSec.toFixed(1)}秒`}
-              value={spin.easeOutSec}
-              min={MAGIC_SPIN_EASE_MIN_SEC}
-              max={MAGIC_SPIN_EASE_MAX_SEC}
-              step={0.1}
-              disabled={!magic.visible || spin.speedDegPerSec <= 0}
-              onChange={(v) => onUpdateMagic({ spinEaseOutSec: v })}
-            />
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              長さ0秒は瞬時に切り替わります。強さは加速・減速カーブの形だけを変え、回転する角度は変わりません。
+              {magic.spinAfterAppear === 'stop'
+                ? '停止モードでは長さや強さを変えても総回転角度と停止位置は同じです（足りない分は巡航速度が自動で上がります）。'
+                : ''}
+            </p>
           </div>
 
           {/* Spin after appear: 継続 / 停止 (spin always starts with the appear and runs during it) */}

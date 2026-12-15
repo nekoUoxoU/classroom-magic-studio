@@ -349,6 +349,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     spinSpeedDegPerSec: 45,
     spinEaseInSec: 0.8,
     spinEaseOutSec: 0.8,
+    spinEaseInStrength: 1,
+    spinEaseOutStrength: 1,
     burnDirection: 'left-to-right',
     burnSpeed: 1.0,
     burnEdgeWidth: 0.09,

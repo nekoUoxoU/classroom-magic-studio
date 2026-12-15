@@ -10,12 +10,16 @@ import type { MagicSettings, MagicSpinAfterAppear } from './types';
  * the background stay in paper / screen space and are not affected.
  *
  * The angle is an analytic function of the spin time (seconds since appear start): the
- * angular velocity follows smoothstep ramps (ease in when starting, ease out when stopping),
- * and the angle is its exact integral. Nothing is integrated frame by frame, so the live
+ * angular velocity follows eased ramps (ease in when starting, ease out when stopping) whose
+ * curve shape is set by an ease strength, and the angle is its exact integral. Nothing is integrated frame by frame, so the live
  * preview and the exported frames give the same angle for the same time, at any frame rate.
  *
  * After the appear completes the spin either continues ('continue', default) or eases out so
  * that it comes to rest exactly at the appear-completion moment ('stop').
+ *
+ * 'stop' keeps a fixed total turn: speed × appear length. The time lost to easing is made up
+ * by a slightly higher cruise speed, so changing ease lengths or strengths never changes how
+ * far the circle turns or where it stops.
  */
 
 /** Rotation speed limits (degrees per second). 0 = no spin at all. */
@@ -26,6 +30,15 @@ export const MAGIC_SPIN_SPEED_DEFAULT_DEG = 45;
 export const MAGIC_SPIN_EASE_MIN_SEC = 0;
 export const MAGIC_SPIN_EASE_MAX_SEC = 3;
 export const MAGIC_SPIN_EASE_DEFAULT_SEC = 0.8;
+/**
+ * Ease strength limits (curve shape of a ramp). 0 = linear ramp (constant acceleration),
+ * 1 = smoothstep (default, the original curve), 2 = smootherstep, 3 = 7th-order smoothstep.
+ * Values in between blend the neighbouring curves. Every curve covers exactly half the area
+ * of the ramp, so the strength never changes the angle turned.
+ */
+export const MAGIC_SPIN_STRENGTH_MIN = 0;
+export const MAGIC_SPIN_STRENGTH_MAX = 3;
+export const MAGIC_SPIN_STRENGTH_DEFAULT = 1;
 
 /** One full turn at the default speed (45°/s). Kept for reference / UI text. */
 export const MAGIC_CIRCLE_SPIN_PERIOD_SEC = 360 / MAGIC_SPIN_SPEED_DEFAULT_DEG;
@@ -44,15 +57,26 @@ export const MAGIC_CIRCLE_TEX_PADDING_PX = 4;
 
 const TWO_PI = Math.PI * 2;
 
+type SpinSettingKeys =
+  | 'spinSpeedDegPerSec'
+  | 'spinEaseInSec'
+  | 'spinEaseOutSec'
+  | 'spinEaseInStrength'
+  | 'spinEaseOutStrength';
+
+/** Spin settings; the strengths are optional so older saved settings keep working. */
 export type MagicSpinSettings = Pick<
   MagicSettings,
   'spinSpeedDegPerSec' | 'spinEaseInSec' | 'spinEaseOutSec' | 'spinAfterAppear'
->;
+> &
+  Partial<Pick<MagicSettings, 'spinEaseInStrength' | 'spinEaseOutStrength'>>;
 
 export interface ClampedSpinSettings {
   speedDegPerSec: number;
   easeInSec: number;
   easeOutSec: number;
+  easeInStrength: number;
+  easeOutStrength: number;
 }
 
 function finiteOr(value: number | undefined, fallback: number): number {
@@ -61,7 +85,7 @@ function finiteOr(value: number | undefined, fallback: number): number {
 
 /** Clamps the spin settings; missing values (older settings) fall back to the defaults. */
 export function clampSpinSettings(
-  s: Partial<Pick<MagicSettings, 'spinSpeedDegPerSec' | 'spinEaseInSec' | 'spinEaseOutSec'>>,
+  s: Partial<Pick<MagicSettings, SpinSettingKeys>>,
 ): ClampedSpinSettings {
   return {
     speedDegPerSec: clamp(
@@ -79,6 +103,16 @@ export function clampSpinSettings(
       MAGIC_SPIN_EASE_MIN_SEC,
       MAGIC_SPIN_EASE_MAX_SEC,
     ),
+    easeInStrength: clamp(
+      finiteOr(s.spinEaseInStrength, MAGIC_SPIN_STRENGTH_DEFAULT),
+      MAGIC_SPIN_STRENGTH_MIN,
+      MAGIC_SPIN_STRENGTH_MAX,
+    ),
+    easeOutStrength: clamp(
+      finiteOr(s.spinEaseOutStrength, MAGIC_SPIN_STRENGTH_DEFAULT),
+      MAGIC_SPIN_STRENGTH_MIN,
+      MAGIC_SPIN_STRENGTH_MAX,
+    ),
   };
 }
 
@@ -95,14 +129,62 @@ export function spinSmoothstepIntegral(x: number): number {
 }
 
 /**
+ * The four base ease curves (velocity fraction over the ramp, x in [0, 1]) and their exact
+ * integrals. Each is point-symmetric about (1/2, 1/2), so each integral is 1/2 at x = 1.
+ */
+const EASE_CURVES: ReadonlyArray<{ f: (x: number) => number; i: (x: number) => number }> = [
+  // 0: linear
+  { f: (x) => x, i: (x) => (x * x) / 2 },
+  // 1: smoothstep 3x² − 2x³
+  { f: (x) => x * x * (3 - 2 * x), i: (x) => x * x * x - (x * x * x * x) / 2 },
+  // 2: smootherstep 6x⁵ − 15x⁴ + 10x³
+  {
+    f: (x) => x * x * x * (x * (6 * x - 15) + 10),
+    i: (x) => x * x * x * x * (x * (x - 3) + 2.5),
+  },
+  // 3: 7th-order smoothstep −20x⁷ + 70x⁶ − 84x⁵ + 35x⁴
+  {
+    f: (x) => x * x * x * x * (x * (x * (-20 * x + 70) - 84) + 35),
+    i: (x) => x * x * x * x * x * (x * (x * (-2.5 * x + 10) - 14) + 7),
+  },
+];
+
+function strengthBlend(strength: number | undefined): { lo: number; w: number } {
+  const s = clamp(
+    finiteOr(strength, MAGIC_SPIN_STRENGTH_DEFAULT),
+    MAGIC_SPIN_STRENGTH_MIN,
+    MAGIC_SPIN_STRENGTH_MAX,
+  );
+  const lo = Math.min(EASE_CURVES.length - 2, Math.floor(s));
+  return { lo, w: s - lo };
+}
+
+/** Velocity fraction (0 → 1) of a ramp at x in [0, 1] for an ease strength. */
+export function spinEaseCurve(x: number, strength?: number): number {
+  const t = Math.min(1, Math.max(0, x));
+  const { lo, w } = strengthBlend(strength);
+  const a = EASE_CURVES[lo].f(t);
+  return w > 0 ? a + (EASE_CURVES[lo + 1].f(t) - a) * w : a;
+}
+
+/** ∫₀ˣ spinEaseCurve(u, strength) du; exactly 1/2 at x = 1 for every strength. */
+export function spinEaseCurveIntegral(x: number, strength?: number): number {
+  const t = Math.min(1, Math.max(0, x));
+  const { lo, w } = strengthBlend(strength);
+  const a = EASE_CURVES[lo].i(t);
+  return w > 0 ? a + (EASE_CURVES[lo + 1].i(t) - a) * w : a;
+}
+
+/**
  * One velocity ramp of a spin track: from time `t0` the angular velocity moves from whatever
- * it is at `t0` to `targetVel` (rad/s) along a smoothstep over `durSec`, then stays there.
- * `durSec` = 0 changes the velocity instantly.
+ * it is at `t0` to `targetVel` (rad/s) along the ease curve of `strength` (default 1 =
+ * smoothstep) over `durSec`, then stays there. `durSec` = 0 changes the velocity instantly.
  */
 export interface SpinSegment {
   t0: number;
   targetVel: number;
   durSec: number;
+  strength?: number;
 }
 
 /** A spin track: the state at `startTime` plus velocity ramps in increasing `t0` order. */
@@ -128,8 +210,8 @@ function evalSegment(seg: SpinSegment, a0: number, v0: number, u: number): SpinS
   if (u < seg.durSec) {
     const x = u / seg.durSec;
     return {
-      angle: a0 + v0 * u + dv * seg.durSec * spinSmoothstepIntegral(x),
-      velocity: v0 + dv * spinSmoothstep(x),
+      angle: a0 + v0 * u + dv * seg.durSec * spinEaseCurveIntegral(x, seg.strength),
+      velocity: v0 + dv * spinEaseCurve(x, seg.strength),
     };
   }
   return {
@@ -187,9 +269,37 @@ export function computeStopModeEases(
 }
 
 /**
+ * Total clockwise turn (radians) of a 'stop' spin over an appear of `appearDurationSec`:
+ * speed × appear length, whatever the ease lengths and strengths.
+ */
+export function computeStopModeTotalAngle(
+  spin: ClampedSpinSettings,
+  appearDurationSec: number,
+): number {
+  return ((spin.speedDegPerSec * Math.PI) / 180) * Math.max(0, appearDurationSec);
+}
+
+/**
+ * Cruise speed (rad/s) of a 'stop' spin started at rest at time 0: high enough to make up the
+ * time lost while easing in and out, so the total turn is speed × appear length.
+ * With no easing it is the set speed itself; it is at most twice the set speed.
+ */
+export function computeStopModeCruiseVelocity(
+  spin: ClampedSpinSettings,
+  appearDurationSec: number,
+): number {
+  const omega = (spin.speedDegPerSec * Math.PI) / 180;
+  const d = Math.max(0, appearDurationSec);
+  if (!(omega > 0) || !(d > 0)) return 0;
+  const eases = computeStopModeEases(spin, d);
+  return (omega * d) / (d - (eases.easeInSec + eases.easeOutSec) / 2);
+}
+
+/**
  * The spin of an appear started from the very beginning (time 0, angle 0, at rest):
- * ease in to the set speed; in 'stop' mode ease out so it rests exactly at the appear
- * completion (D). Used by the live preview and by every exported frame.
+ * ease in to the set speed; in 'stop' mode ease in to the cruise speed and ease out so it
+ * rests exactly at the appear completion (D) after turning speed × D. Used by the live
+ * preview and by every exported frame.
  */
 export function createCanonicalSpinTrack(
   settings: MagicSpinSettings,
@@ -197,37 +307,45 @@ export function createCanonicalSpinTrack(
 ): SpinTrack {
   const spin = clampSpinSettings(settings);
   const omega = (spin.speedDegPerSec * Math.PI) / 180;
-  if (!(omega > 0)) {
-    return { startTime: 0, startAngle: 0, startVel: 0, segments: [] };
-  }
+  const rest: SpinTrack = { startTime: 0, startAngle: 0, startVel: 0, segments: [] };
+  if (!(omega > 0)) return rest;
   if (settings.spinAfterAppear === 'stop') {
-    const eases = computeStopModeEases(spin, appearDurationSec);
     const d = Math.max(0, appearDurationSec);
+    if (!(d > 0)) return rest;
+    const eases = computeStopModeEases(spin, d);
     return {
-      startTime: 0,
-      startAngle: 0,
-      startVel: 0,
+      ...rest,
       segments: [
-        { t0: 0, targetVel: omega, durSec: eases.easeInSec },
-        { t0: Math.max(0, d - eases.easeOutSec), targetVel: 0, durSec: eases.easeOutSec },
+        {
+          t0: 0,
+          targetVel: computeStopModeCruiseVelocity(spin, d),
+          durSec: eases.easeInSec,
+          strength: spin.easeInStrength,
+        },
+        {
+          t0: d - eases.easeOutSec,
+          targetVel: 0,
+          durSec: eases.easeOutSec,
+          strength: spin.easeOutStrength,
+        },
       ],
     };
   }
   return {
-    startTime: 0,
-    startAngle: 0,
-    startVel: 0,
-    segments: [{ t0: 0, targetVel: omega, durSec: spin.easeInSec }],
+    ...rest,
+    segments: [{ t0: 0, targetVel: omega, durSec: spin.easeInSec, strength: spin.easeInStrength }],
   };
 }
 
 /**
- * Re-plans the live spin from time `t` when a spin setting (speed, eases, continue / stop,
- * appear length) changes mid-animation. It starts from the exact current angle and velocity,
- * so the angle never jumps and the velocity changes smoothly:
- *  - 'stop' while the appear still runs: ramp to the new speed, rest at the appear completion.
+ * Re-plans the live spin from time `t` when a spin setting (speed, eases, strengths,
+ * continue / stop, appear length) changes mid-animation. It starts from the exact current
+ * angle and velocity, so the angle never jumps and the velocity changes smoothly:
+ *  - 'stop' while the appear still runs: ramp to a cruise speed chosen so the circle still
+ *    rests at the appear completion on the total turn (speed × appear length), when that is
+ *    reachable turning clockwise.
  *  - 'stop' after the appear (or during a disappear): ease out from now.
- *  - 'continue': ramp to the new speed (ease-in time when speeding up, ease-out when slowing).
+ *  - 'continue': ramp to the new speed (ease-in curve when speeding up, ease-out when slowing).
  */
 export function replanSpinTrack(
   track: SpinTrack,
@@ -240,28 +358,103 @@ export function replanSpinTrack(
   const omega = (spin.speedDegPerSec * Math.PI) / 180;
   const cur = evaluateSpinTrack(track, t);
   const base = { startTime: t, startAngle: cur.angle, startVel: cur.velocity };
-  const rampTo = (target: number): SpinSegment => ({
-    t0: t,
-    targetVel: target,
-    durSec: target >= cur.velocity ? spin.easeInSec : spin.easeOutSec,
-  });
+  const rampTo = (target: number, durIn: number, durOut: number): SpinSegment =>
+    target >= cur.velocity
+      ? { t0: t, targetVel: target, durSec: durIn, strength: spin.easeInStrength }
+      : { t0: t, targetVel: target, durSec: durOut, strength: spin.easeOutStrength };
 
   if (settings.spinAfterAppear === 'stop') {
+    const d = Math.max(0, appearDurationSec);
     const appearRunning = runtime.action === 'appear' && runtime.status !== 'completed';
-    const eases = computeStopModeEases(spin, appearDurationSec);
-    const stopAt = Math.max(0, appearDurationSec) - eases.easeOutSec;
+    const eases = computeStopModeEases(spin, d);
+    const stopAt = d - eases.easeOutSec;
     if (appearRunning && t < stopAt && omega > 0) {
+      const remainingAngle = computeStopModeTotalAngle(spin, d) - cur.angle;
+      // Cruise c reached after a ramp of length r (clipped to fit before the stop ramp):
+      // angle gained by D = v0·r/2 + c·(D − t − r/2 − To/2).
+      const cruiseFor = (r: number) => {
+        const denom = d - t - (r + eases.easeOutSec) / 2;
+        return denom > 1e-9 ? Math.max(0, (remainingAngle - (cur.velocity * r) / 2) / denom) : 0;
+      };
+      const window = stopAt - t;
+      const rIn = Math.min(eases.easeInSec, window);
+      const rOut = Math.min(eases.easeOutSec, window);
+      // Ease-in length/curve when speeding up, ease-out when slowing down.
+      let cruise = cruiseFor(rIn);
+      const slowing = cruise < cur.velocity;
+      if (slowing) cruise = cruiseFor(rOut);
+      const ramp: SpinSegment = slowing
+        ? { t0: t, targetVel: cruise, durSec: rOut, strength: spin.easeOutStrength }
+        : { t0: t, targetVel: cruise, durSec: rIn, strength: spin.easeInStrength };
       return {
         ...base,
         segments: [
-          { t0: t, targetVel: omega, durSec: omega >= cur.velocity ? eases.easeInSec : eases.easeOutSec },
-          { t0: stopAt, targetVel: 0, durSec: eases.easeOutSec },
+          ramp,
+          { t0: stopAt, targetVel: 0, durSec: eases.easeOutSec, strength: spin.easeOutStrength },
         ],
       };
     }
-    return { ...base, segments: [{ t0: t, targetVel: 0, durSec: spin.easeOutSec }] };
+    return {
+      ...base,
+      segments: [{ t0: t, targetVel: 0, durSec: spin.easeOutSec, strength: spin.easeOutStrength }],
+    };
   }
-  return { ...base, segments: [rampTo(omega)] };
+  return { ...base, segments: [rampTo(omega, spin.easeInSec, spin.easeOutSec)] };
+}
+
+export interface SpinVelocityProfile {
+  /** Time span shown (seconds from appear start). */
+  spanSec: number;
+  /** Appear length (seconds). */
+  appearSec: number;
+  /** Samples of the angular velocity (deg/s) at evenly spaced times over spanSec. */
+  samples: { t: number; degPerSec: number }[];
+  /** Set speed (deg/s). */
+  setDegPerSec: number;
+  /** Highest speed reached (deg/s): the cruise speed in 'stop' mode. */
+  peakDegPerSec: number;
+  /** Ease lengths actually used (shortened in 'stop' mode when they don't fit). */
+  easeInSec: number;
+  easeOutSec: number;
+  /** 'stop' only: total clockwise turn over the appear (deg); null in 'continue'. */
+  totalDeg: number | null;
+}
+
+/** Velocity curve of the canonical spin, for the settings panel's graph. */
+export function computeSpinVelocityProfile(
+  settings: MagicSpinSettings,
+  appearDurationSec: number,
+  sampleCount = 96,
+): SpinVelocityProfile {
+  const spin = clampSpinSettings(settings);
+  const d = Math.max(0, appearDurationSec);
+  const stop = settings.spinAfterAppear === 'stop';
+  const eases = stop
+    ? computeStopModeEases(spin, d)
+    : { easeInSec: spin.easeInSec, easeOutSec: spin.easeOutSec };
+  const spanSec = stop ? d * 1.15 + 0.05 : Math.max(d, spin.easeInSec * 1.6, 1) * 1.15;
+  const track = createCanonicalSpinTrack(settings, d);
+  const samples: { t: number; degPerSec: number }[] = [];
+  let peak = 0;
+  for (let i = 0; i <= sampleCount; i++) {
+    const t = (spanSec * i) / sampleCount;
+    const degPerSec = (evaluateSpinTrack(track, t).velocity * 180) / Math.PI;
+    peak = Math.max(peak, degPerSec);
+    samples.push({ t, degPerSec });
+  }
+  if (stop) {
+    peak = Math.max(peak, (computeStopModeCruiseVelocity(spin, d) * 180) / Math.PI);
+  }
+  return {
+    spanSec,
+    appearSec: d,
+    samples,
+    setDegPerSec: spin.speedDegPerSec,
+    peakDegPerSec: peak,
+    easeInSec: eases.easeInSec,
+    easeOutSec: eases.easeOutSec,
+    totalDeg: stop ? spin.speedDegPerSec * d : null,
+  };
 }
 
 /** Identity of everything the spin plan depends on; a change triggers a re-plan. */
@@ -270,7 +463,7 @@ export function computeSpinPlanKey(
   appearDurationSec: number,
 ): string {
   const spin = clampSpinSettings(settings);
-  return `${settings.spinAfterAppear}|${spin.speedDegPerSec}|${spin.easeInSec}|${spin.easeOutSec}|${appearDurationSec}`;
+  return `${settings.spinAfterAppear}|${spin.speedDegPerSec}|${spin.easeInSec}|${spin.easeOutSec}|${spin.easeInStrength}|${spin.easeOutStrength}|${appearDurationSec}`;
 }
 
 /** Wraps an angle into [0, 2π) so the shader never sees huge values (float precision). */
