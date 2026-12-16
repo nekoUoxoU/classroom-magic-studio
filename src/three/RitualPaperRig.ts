@@ -56,6 +56,7 @@ import {
   IDLE_FLASH,
   computeEmberBrightness,
   computeEmberSizeFactor,
+  computeHotEmberShare,
   computeSparkBurstCount,
   countLiveSparks,
   createSparkPool,
@@ -800,7 +801,11 @@ export class RitualPaperRig {
     eg.instanceCount = 0;
     this.emberGeometry = eg;
     this.emberMaterial = new THREE.ShaderMaterial({
-      uniforms: { uViewportH: { value: 1080 }, uIntensity: { value: EMBER_INTENSITY } },
+      uniforms: {
+        uViewportH: { value: 1080 },
+        uIntensity: { value: EMBER_INTENSITY },
+        uHotShare: { value: computeHotEmberShare(undefined) },
+      },
       vertexShader: EMBER_VERTEX_SHADER,
       fragmentShader: EMBER_FRAGMENT_SHADER,
       transparent: true,
@@ -950,6 +955,7 @@ export class RitualPaperRig {
     this.emberField.radius = circleRadius;
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
+    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount);
     const pool = this.sparkPool;
     const shape = this.emberShape;
     let count = 0;
@@ -1540,6 +1546,7 @@ export class RitualPaperRig {
  */
 const EMBER_VERTEX_SHADER = /* glsl */ `
 uniform float uViewportH;
+uniform float uHotShare;
 attribute vec3 iPos;
 attribute vec3 iVel;
 attribute vec4 iShape;
@@ -1561,8 +1568,9 @@ void main() {
   vec3 upView = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
   vTop = smoothstep(0.55, 0.92, upView.z);
   vBright *= 1.0 + 0.2 * vTop;
-  // A few of the tiniest embers (~1 in 7 of them) burn hot enough for a touch of bloom.
-  vHot = (iShape.x < 0.0034 && fract(iShape.w * 7.31) < 0.15) ? 1.0 : 0.0;
+  // A few of the tiniest embers (uHotShare of them; more when there are few embers) burn
+  // hot enough for a touch of bloom.
+  vHot = (iShape.x < 0.0034 && fract(iShape.w * 7.31) < uHotShare) ? 1.0 : 0.0;
   vForm = vec3(iForm.x, cos(iForm.y), sin(iForm.y));
   vWaver = iShape.y;
   vColor = iColor;
