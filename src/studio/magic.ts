@@ -332,7 +332,7 @@ export function clampMagicSettings(
     burnGlowEnabled: Boolean(patch.burnGlowEnabled ?? prev.burnGlowEnabled),
     circleGlowEnabled: Boolean(patch.circleGlowEnabled ?? prev.circleGlowEnabled),
     // Missing values (settings from before these options) fall back to the defaults.
-    circleLightEnabled: Boolean(patch.circleLightEnabled ?? prev.circleLightEnabled ?? false),
+    circleLightEnabled: Boolean(patch.circleLightEnabled ?? prev.circleLightEnabled ?? true),
     circleLightIntensity: sanitizeCircleLightIntensity(patch.circleLightIntensity ?? prev.circleLightIntensity),
     circleLightShadows: Boolean(patch.circleLightShadows ?? prev.circleLightShadows ?? true),
     flashStrength: sanitizeFlashStrength(patch.flashStrength ?? prev.flashStrength),

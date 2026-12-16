@@ -355,7 +355,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     burnIrregularity: 0.55,
     burnGlowEnabled: true,
     circleGlowEnabled: true,
-    circleLightEnabled: false,
+    circleLightEnabled: true,
     circleLightIntensity: 1,
     circleLightShadows: true,
     flashStrength: 1,

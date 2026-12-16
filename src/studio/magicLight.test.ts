@@ -3,14 +3,23 @@ import test from 'node:test';
 import type { MagicBurnRuntimeState } from './magicBurn';
 import { clampMagicSettings } from './magic';
 import {
+  CANDLE_SHADOW_MAX,
+  CIRCLE_LIGHT_APPEAR_HOLD_SEC,
+  CIRCLE_LIGHT_COLOR_HEX,
   CIRCLE_LIGHT_HEIGHT_M,
-  computeBurnEdgeEnvelope,
+  CIRCLE_LIGHT_INTENSITY_MAX,
+  CIRCLE_LIGHT_MAX_CD,
+  type CircleLightInputs,
+  candleShadowHalfWidthAt,
+  computeAppearLightLevel,
+  computeCandleShadowDarkness,
+  computeCandleShadowStrip,
   computeCircleCentreLocal,
-  computeCircleRevealFraction,
-  computeCircleShadowMapSize,
+  computeCircleLightTarget,
+  computeEmberCircleLight,
   computeFlashCircleLight,
-  computeSteadyCircleLight,
   sanitizeCircleLightIntensity,
+  smoothCircleLight,
 } from './magicLight';
 import { DEFAULT_STUDIO_STATE } from './presets';
 import type { MagicSettings } from './types';
@@ -18,17 +27,28 @@ import type { MagicSettings } from './types';
 const magic = (patch: Partial<MagicSettings> = {}): MagicSettings => ({ ...DEFAULT_STUDIO_STATE.magic, ...patch });
 const shown: MagicBurnRuntimeState = { action: 'appear', status: 'completed', progress: 1 };
 const hidden: MagicBurnRuntimeState = { action: 'appear', status: 'idle', progress: 0 };
+const inputs = (patch: Partial<CircleLightInputs> = {}): CircleLightInputs => ({
+  visible: true,
+  appearLightEnabled: true,
+  intensity: 1,
+  burn: hidden,
+  sinceAppearDoneSec: 0,
+  flash: 0,
+  emberGlowSum: 0,
+  ...patch,
+});
 
-test('defaults: steady light off, intensity 1, shadows on, flash 1, sparks 1', () => {
+test('defaults: appear light on (event-driven), intensity 1, shadows on, flash 1, sparks 1', () => {
   const m = DEFAULT_STUDIO_STATE.magic;
-  assert.equal(m.circleLightEnabled, false);
+  assert.equal(m.circleLightEnabled, true);
   assert.equal(m.circleLightIntensity, 1);
   assert.equal(m.circleLightShadows, true);
   assert.equal(m.flashStrength, 1);
   assert.equal(m.sparkAmount, 1);
   // the existing defaults (feature 2) are untouched
   assert.equal(m.burnDirection, 'left-to-right');
-  assert.equal(computeSteadyCircleLight(m, shown, m.glowIntensity), 0);
+  // event-driven: nothing at rest, even with the circle shown
+  assert.equal(computeCircleLightTarget(inputs({ burn: shown, sinceAppearDoneSec: 99 })), 0);
 });
 
 test('settings from older versions get the defaults; values are clamped', () => {
@@ -39,7 +59,7 @@ test('settings from older versions get the defaults; values are clamped', () => 
   delete old.flashStrength;
   delete old.sparkAmount;
   const c = clampMagicSettings(old as MagicSettings, {});
-  assert.equal(c.circleLightEnabled, false);
+  assert.equal(c.circleLightEnabled, true);
   assert.equal(c.circleLightIntensity, 1);
   assert.equal(c.circleLightShadows, true);
   assert.equal(c.flashStrength, 1);
@@ -51,43 +71,56 @@ test('settings from older versions get the defaults; values are clamped', () => 
   assert.equal(sanitizeCircleLightIntensity(Number.NaN), 1);
 });
 
-test('steady light: on only when enabled and visible, scales with intensity, follows the glow', () => {
-  const on = magic({ circleLightEnabled: true });
-  const base = computeSteadyCircleLight(on, shown, on.glowIntensity);
-  assert.ok(base > 0);
-  assert.equal(computeSteadyCircleLight({ ...on, visible: false }, shown, on.glowIntensity), 0);
-  assert.equal(computeSteadyCircleLight({ ...on, circleLightIntensity: 0 }, shown, on.glowIntensity), 0);
-  assert.ok(Math.abs(computeSteadyCircleLight({ ...on, circleLightIntensity: 2 }, shown, on.glowIntensity) - 2 * base) < 1e-12);
-  // brighter glow / pulse peak -> more light; glow off -> no glow light
-  assert.ok(computeSteadyCircleLight(on, shown, on.glowIntensity * 1.2) > base);
-  assert.equal(computeSteadyCircleLight({ ...on, circleGlowEnabled: false }, shown, 0), 0);
+test('light colour is a fixed warm red-orange', () => {
+  const hex = parseInt(CIRCLE_LIGHT_COLOR_HEX.slice(1), 16);
+  const r = hex >> 16;
+  const g = (hex >> 8) & 255;
+  const b = hex & 255;
+  assert.ok(r === 255 && g < 0.45 * r && b < 0.2 * r);
 });
 
-test('steady light follows appear / disappear and the burn edge', () => {
-  const on = magic({ circleLightEnabled: true, burnGlowEnabled: false });
-  const at = (action: 'appear' | 'disappear', progress: number) =>
-    computeSteadyCircleLight(on, { action, status: 'playing', progress }, on.glowIntensity);
-  assert.equal(computeSteadyCircleLight(on, hidden, on.glowIntensity), 0);
-  assert.ok(at('appear', 0.25) < at('appear', 0.5) && at('appear', 0.5) < at('appear', 1));
-  assert.ok(at('disappear', 0.25) > at('disappear', 0.75));
-  assert.equal(at('disappear', 1), 0);
-  // centre-out grows a disc: the lit share is the area
-  assert.equal(computeCircleRevealFraction({ action: 'appear', status: 'playing', progress: 0.5 }, 'center-out'), 0.25);
-  assert.equal(computeCircleRevealFraction({ action: 'appear', status: 'playing', progress: 0.5 }, 'left-to-right'), 0.5);
-  // burn edge adds light only while it is on the circle
-  const withEdge = magic({ circleLightEnabled: true });
+test('appear light: rises with the appear, holds briefly, then off; never for disappear / rest', () => {
+  const at = (progress: number) => computeAppearLightLevel({ action: 'appear', status: 'playing', progress }, 0);
+  assert.equal(at(0), 0);
+  assert.ok(at(0.1) > 0 && at(0.1) < at(0.3));
+  assert.equal(at(0.6), 1);
+  assert.equal(computeAppearLightLevel(shown, 0.1), 1);
+  assert.equal(computeAppearLightLevel(shown, CIRCLE_LIGHT_APPEAR_HOLD_SEC + 0.01), 0);
+  assert.equal(computeAppearLightLevel({ action: 'disappear', status: 'playing', progress: 0.5 }, 0), 0);
+  assert.equal(computeAppearLightLevel(hidden, 0), 0);
+  // the switch turns the appear part off, but not the flash / ember part
   const mid: MagicBurnRuntimeState = { action: 'appear', status: 'playing', progress: 0.5 };
-  assert.ok(computeSteadyCircleLight(withEdge, mid, 0.12) > computeSteadyCircleLight(on, mid, 0.12));
-  assert.equal(computeBurnEdgeEnvelope(shown), 0);
-  assert.equal(computeBurnEdgeEnvelope(hidden), 0);
+  assert.ok(computeCircleLightTarget(inputs({ burn: mid })) > 0);
+  assert.equal(computeCircleLightTarget(inputs({ burn: mid, appearLightEnabled: false })), 0);
+  assert.ok(computeCircleLightTarget(inputs({ appearLightEnabled: false, flash: 1 })) > 0);
+  assert.ok(computeCircleLightTarget(inputs({ appearLightEnabled: false, emberGlowSum: 30 })) > 0);
+  assert.equal(computeCircleLightTarget(inputs({ visible: false, flash: 1 })), 0);
+  assert.equal(computeCircleLightTarget(inputs({ intensity: 0, flash: 1 })), 0);
 });
 
-test('flash light is independent of the steady light switch', () => {
+test('overlapping events saturate (no spike); the intensity slider scales it', () => {
+  const mid: MagicBurnRuntimeState = { action: 'appear', status: 'playing', progress: 0.9 };
+  const all = computeCircleLightTarget(inputs({ burn: mid, flash: 3, emberGlowSum: 500 }));
+  assert.ok(all < CIRCLE_LIGHT_MAX_CD);
+  const flashOnly = computeCircleLightTarget(inputs({ flash: 1 }));
+  assert.ok(Math.abs(computeCircleLightTarget(inputs({ flash: 1, intensity: 2 })) - 2 * flashOnly) < 1e-12);
+  assert.ok(computeCircleLightTarget(inputs({ burn: mid, flash: 3, emberGlowSum: 500, intensity: 9 })) <
+    CIRCLE_LIGHT_INTENSITY_MAX * CIRCLE_LIGHT_MAX_CD);
+  assert.ok(computeEmberCircleLight(0) === 0 && computeEmberCircleLight(1e6) <= 0.2 + 1e-12);
   assert.equal(computeFlashCircleLight(0), 0);
-  assert.ok(computeFlashCircleLight(1) > 0);
-  assert.ok(computeFlashCircleLight(2) > computeFlashCircleLight(1));
-  assert.ok(computeFlashCircleLight(3) > computeFlashCircleLight(2));
   assert.ok(computeFlashCircleLight(3) < 1.6 * computeFlashCircleLight(1), 'saturates: no white-out at max');
+});
+
+test('smoothing: quick rise, slow release, holds when paused (dt 0)', () => {
+  let v = 0;
+  for (let i = 0; i < 6; i++) v = smoothCircleLight(v, 0.5, 1 / 60);
+  assert.ok(v > 0.3, `rises within ~0.1 s (${v})`);
+  let w = 0.5;
+  for (let i = 0; i < 30; i++) w = smoothCircleLight(w, 0, 1 / 60);
+  assert.ok(w > 0.25, `releases slowly (${w})`);
+  for (let i = 0; i < 60 * 15; i++) w = smoothCircleLight(w, 0, 1 / 60);
+  assert.equal(w, 0);
+  assert.equal(smoothCircleLight(0.3, 0, 0), 0.3);
 });
 
 test('light sits over the circle centre, above the paper top', () => {
@@ -95,16 +128,23 @@ test('light sits over the circle centre, above the paper top', () => {
   const c = computeCircleCentreLocal({ x: 0.5, y: 0.5 }, paper, 0.7424, CIRCLE_LIGHT_HEIGHT_M);
   assert.deepEqual([c.x, c.z], [0, 0]);
   assert.ok(Math.abs(c.y - (0.7424 + CIRCLE_LIGHT_HEIGHT_M)) < 1e-12);
-  // uv.y = 1 is the far edge (-z), uv.x = 1 the right edge (+x)
   const off = computeCircleCentreLocal({ x: 0.75, y: 0.75 }, paper, 0.74, 0);
   assert.ok(Math.abs(off.x - 0.112) < 1e-12 && Math.abs(off.z + 0.072) < 1e-12);
-  // the light is below the candle tops (8 cm), so their shadows run long
   assert.ok(CIRCLE_LIGHT_HEIGHT_M < 0.074);
 });
 
-test('shadow cube size follows the shadow quality', () => {
-  assert.equal(computeCircleShadowMapSize(512), 256);
-  assert.equal(computeCircleShadowMapSize(1024), 256);
-  assert.equal(computeCircleShadowMapSize(2048), 512);
-  assert.equal(computeCircleShadowMapSize(4096), 1024);
+test('candle shadows: away from the light, widening, long for candles taller than the light', () => {
+  const strip = computeCandleShadowStrip({ x: 0, z: 0 }, 0.06, { x: 0.2, z: 0.1, radius: 0.0135, height: 0.08 }, 0.7)!;
+  const d = Math.hypot(0.2, 0.1);
+  assert.ok(Math.abs(strip.dirX - 0.2 / d) < 1e-12 && Math.abs(strip.dirZ - 0.1 / d) < 1e-12);
+  assert.ok(Math.abs(strip.start - (d - 0.0135)) < 1e-12);
+  assert.equal(strip.end, 0.7, 'taller than the light: cut at the max length');
+  assert.ok(candleShadowHalfWidthAt(strip, 0.6) > candleShadowHalfWidthAt(strip, d));
+  const short = computeCandleShadowStrip({ x: 0, z: 0 }, 0.1, { x: 0.2, z: 0, radius: 0.01, height: 0.05 }, 0.7)!;
+  assert.ok(Math.abs(short.end - 0.4) < 1e-12, 'lower than the light: ends where its top projects');
+  assert.equal(computeCandleShadowStrip({ x: 0, z: 0 }, 0.06, { x: 0.001, z: 0, radius: 0.0135, height: 0.08 }, 0.7), null);
+  // darkness follows the light; none without it; dark (exaggerated) at full light
+  assert.equal(computeCandleShadowDarkness(0), 0);
+  assert.equal(computeCandleShadowDarkness(1), CANDLE_SHADOW_MAX);
+  assert.ok(CANDLE_SHADOW_MAX >= 0.8);
 });

@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import {
   computeCandleCornerPlacements,
   computePaperDimensions,
+  computePaperSheetLift,
 } from '../studio/magic';
+import { DESK_DIMENSIONS } from '../studio/presets';
 import {
   type MagicBurnRuntimeState,
   computeMagicBurnDurationSec,
@@ -36,23 +38,30 @@ import type {
   MagicSettings,
 } from '../studio/types';
 import {
+  CIRCLE_LIGHT_COLOR_HEX,
   CIRCLE_LIGHT_DECAY,
   CIRCLE_LIGHT_DISTANCE_M,
   CIRCLE_LIGHT_HEIGHT_M,
+  candleShadowHalfWidthAt,
+  computeCandleShadowDarkness,
+  computeCandleShadowStrip,
   computeCircleCentreLocal,
-  computeFlashCircleLight,
+  computeCircleLightTarget,
   computeFlashVisualLevel,
-  computeSteadyCircleLight,
+  smoothCircleLight,
 } from '../studio/magicLight';
 import {
   type FlashState,
   IDLE_FLASH,
+  computeEmberBrightness,
+  computeEmberLengthFactor,
   computeSparkBurstCount,
-  computeSparkColor,
+  countLiveSparks,
   createSparkPool,
   emitSparkBurst,
   evaluateFlash,
   isSparkAlive,
+  sparkAgeNorm,
   stepFlash,
   stepSparks,
   triggerFlash,
@@ -67,6 +76,21 @@ import {
   paperMaskHasPaper,
   rasterizeCustomPaperImage,
 } from './paperSheetBuilder';
+
+/** Fixed warm colour of the "発動" flash on the circle and the paper (linear RGB). */
+const FLASH_COLOR_LINEAR = new THREE.Color(1.0, 0.3, 0.07);
+/** Candle shadow decals: segments along each strip, max length (m) from the light. */
+const CANDLE_SHADOW_SEGMENTS = 40;
+const CANDLE_SHADOW_MAX_LEN_M = 0.7;
+/** Strip half width = umbra half width × this (room for the soft penumbra). */
+const CANDLE_SHADOW_WIDTH_PAD = 1.6;
+/** Lift of the decal over the surface (m). */
+const CANDLE_SHADOW_LIFT_M = 0.0006;
+const CANDLE_SHADOW_SLOTS = 4;
+/** HDR gain of the embers (keeps the hot core above the bloom threshold only a little). */
+const EMBER_INTENSITY = 2.2;
+/** Radius (m) of the default candle pillar (classroomBuilder). */
+const DEFAULT_CANDLE_RADIUS_M = 0.0135;
 
 /** Contact-shadow margin around the sheet on each side (m). */
 const PAPER_SHADOW_MARGIN = 0.018;
@@ -319,7 +343,7 @@ export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
     uCircleTexSpan: { value: 1.0 },
     uBurnRadius: { value: 0.45 },
     uFlash: { value: 0.0 },
-    uFlashColor: { value: new THREE.Color(1.0, 0.75, 0.4) },
+    uFlashColor: { value: new THREE.Color(1.0, 0.3, 0.07) },
   };
 }
 
@@ -543,7 +567,7 @@ export function attachMagicBurnShader(
         float flashDist = length((vBurnUv - uCircleSpinPivot) * vec2(${MAGIC_PAPER_UV_ASPECT.toFixed(6)}, 1.0));
         float flashR = max(uBurnRadius * 0.55, 0.02);
         float flashFall = exp(-(flashDist * flashDist) / (flashR * flashR));
-        totalEmissiveRadiance += uFlashColor * (uFlash * 1.6 * flashFall * burnRevealMask * runePresence);
+        totalEmissiveRadiance += uFlashColor * (uFlash * 1.3 * flashFall * burnRevealMask * runePresence);
       }
       `,
     );
@@ -607,23 +631,35 @@ export class RitualPaperRig {
   private circleSpinPlanKey: string | null = null;
   private readonly burnUniforms: MagicBurnShaderUniforms = createMagicBurnShaderUniforms();
 
-  // Magic circle light (steady "周囲への光" + "発動" flash) and the flash / spark visuals.
-  // All of them live in the ritual props group, so they follow every move of the set, and
-  // none of them spin with the circle. The export renders only magicCircleMesh, so none of
-  // this reaches it.
+  // Magic circle light (event-driven: appear / "発動"), the warm flash, the embers and the
+  // candle shadows of the light. All of them live in the ritual props group, so they follow
+  // every move of the set, and none of them spin with the circle. The export renders only
+  // magicCircleMesh (own scene, own uniforms), so none of this reaches it.
   public readonly circleLight: THREE.PointLight;
   private readonly flashPoolMesh: THREE.Mesh;
-  private readonly flashCoreSprite: THREE.Sprite;
   private readonly flashGlowTexture: THREE.CanvasTexture;
-  private readonly sparkPoints: THREE.Points;
+  /** All embers in one instanced draw (a 4-vertex quad per ember, streak shader). */
+  private readonly emberMesh: THREE.Mesh;
+  private readonly emberGeometry: THREE.InstancedBufferGeometry;
+  private readonly emberMaterial: THREE.ShaderMaterial;
+  /** Per ember this frame: length (m), width (m), brightness, seed. */
+  private readonly emberShape: Float32Array;
   private readonly sparkPool = createSparkPool();
   private flash: FlashState = IDLE_FLASH;
-  private circleShadowDirty = true;
-  private circleShadowKey = '';
+  /** Smoothed light level (cd). */
+  private circleLightLevel = 0;
+  private sinceAppearDoneSec = Number.POSITIVE_INFINITY;
+  private lastBurnStatus: string;
+  /** Candle shadows of the circle light: projected decals (no shadow map). */
+  private readonly candleShadowMesh: THREE.Mesh;
+  private readonly candleShadowMaterial: THREE.ShaderMaterial;
+  private candleShadowDirty = true;
+  private readonly candleShadowKey = new Float64Array(8 + CANDLE_SHADOW_SLOTS * 7);
+  private candleShadowEdgeStyle = '';
+  private candleShadowMask: Float32Array | null = null;
+  private readonly tmpBox = new THREE.Box3();
   private readonly tmpVec = new THREE.Vector3();
-  private readonly tmpColor = new THREE.Color();
-  private readonly sparkGlow = { r: 1, g: 0.6, b: 0.2 };
-  private readonly sparkRgb = { r: 0, g: 0, b: 0 };
+  private readonly tmpViewport = new THREE.Vector4();
 
   constructor(
     deskTopY: number,
@@ -696,26 +732,21 @@ export class RitualPaperRig {
     this.magicCircleMesh.castShadow = false;
     this.magicCircleMesh.userData.excludeFromAO = true;
 
-    // Circle light: always present and visible (turning it on / off is its intensity only),
-    // so the scene's shaders never recompile when the light or the flash comes and goes.
-    // Its shadow cube is redrawn only when something it sees has moved.
-    this.circleLight = new THREE.PointLight(0xffb347, 0, CIRCLE_LIGHT_DISTANCE_M, CIRCLE_LIGHT_DECAY);
+    // Circle light: always present (on / off is its intensity only), so the scene's shaders
+    // never recompile when it comes and goes. Fixed warm colour; no shadow map (the candle
+    // shadows are decals, see candleShadowMesh).
+    this.circleLight = new THREE.PointLight(CIRCLE_LIGHT_COLOR_HEX, 0, CIRCLE_LIGHT_DISTANCE_M, CIRCLE_LIGHT_DECAY);
     this.circleLight.name = 'MagicCircleLight';
     this.circleLight.position.set(0, deskTopY + 0.0024 + CIRCLE_LIGHT_HEIGHT_M, 0);
-    this.circleLight.castShadow = true;
-    this.circleLight.shadow.mapSize.set(512, 512);
-    this.circleLight.shadow.camera.near = 0.01;
-    this.circleLight.shadow.camera.far = CIRCLE_LIGHT_DISTANCE_M;
-    this.circleLight.shadow.bias = -0.0015;
-    this.circleLight.shadow.normalBias = 0.002;
-    this.circleLight.shadow.radius = 3;
-    this.circleLight.shadow.autoUpdate = false;
+    this.circleLight.castShadow = false;
+    this.lastBurnStatus = this.burnRuntime.status;
 
     this.flashGlowTexture = createRadialGlowTexture();
     this.flashPoolMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
       new THREE.MeshBasicMaterial({
         map: this.flashGlowTexture,
+        color: FLASH_COLOR_LINEAR,
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -729,45 +760,108 @@ export class RitualPaperRig {
     this.flashPoolMesh.renderOrder = 3;
     this.flashPoolMesh.userData.excludeFromAO = true;
 
-    this.flashCoreSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.flashGlowTexture,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        opacity: 0,
-      }),
+    // Embers: one instanced quad per ember; the pool's typed arrays are the instance buffers
+    // (no per-frame allocation, no per-ember object).
+    const cap = this.sparkPool.capacity;
+    this.emberShape = new Float32Array(cap * 4);
+    const eg = new THREE.InstancedBufferGeometry();
+    eg.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3),
     );
-    this.flashCoreSprite.name = 'MagicFlashCore';
-    this.flashCoreSprite.visible = false;
-    this.flashCoreSprite.renderOrder = 4;
-    this.flashCoreSprite.userData.excludeFromAO = true;
+    eg.setIndex([0, 1, 2, 0, 2, 3]);
+    eg.setAttribute('iPos', new THREE.InstancedBufferAttribute(this.sparkPool.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iVel', new THREE.InstancedBufferAttribute(this.sparkPool.vel, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iAxis', new THREE.InstancedBufferAttribute(this.sparkPool.axis, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iColor', new THREE.InstancedBufferAttribute(this.sparkPool.color, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iShape', new THREE.InstancedBufferAttribute(this.emberShape, 4).setUsage(THREE.DynamicDrawUsage));
+    eg.instanceCount = 0;
+    this.emberGeometry = eg;
+    this.emberMaterial = new THREE.ShaderMaterial({
+      uniforms: { uViewportH: { value: 1080 }, uIntensity: { value: EMBER_INTENSITY } },
+      vertexShader: EMBER_VERTEX_SHADER,
+      fragmentShader: EMBER_FRAGMENT_SHADER,
+      transparent: true,
+      // Premultiplied "over": the ember partly covers what is behind it and adds its own
+      // light, so it stays red-orange even over bright, candle-lit paper (pure additive
+      // would only push that paper towards white).
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+      depthWrite: false,
+      depthTest: true,
+    });
+    this.emberMesh = new THREE.Mesh(eg, this.emberMaterial);
+    this.emberMesh.name = 'MagicEmbers';
+    this.emberMesh.frustumCulled = false;
+    this.emberMesh.visible = false;
+    this.emberMesh.renderOrder = 5;
+    this.emberMesh.userData.excludeFromAO = true;
+    this.emberMesh.onBeforeRender = (renderer) => {
+      renderer.getCurrentViewport(this.tmpViewport);
+      this.emberMaterial.uniforms.uViewportH.value = Math.max(1, this.tmpViewport.w);
+    };
 
-    const sparkGeo = new THREE.BufferGeometry();
-    sparkGeo.setAttribute('position', new THREE.BufferAttribute(this.sparkPool.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    sparkGeo.setAttribute(
-      'color',
-      new THREE.BufferAttribute(new Float32Array(this.sparkPool.capacity * 3), 3).setUsage(THREE.DynamicDrawUsage),
+    // Candle shadows of the circle light: 4 strips (one per candle), multiplied onto what is
+    // under them, laid on the paper / desk surface; rebuilt only when something moved.
+    const vertsPerStrip = (CANDLE_SHADOW_SEGMENTS + 1) * 3;
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(CANDLE_SHADOW_SLOTS * vertsPerStrip * 3), 3),
     );
-    this.sparkPoints = new THREE.Points(
-      sparkGeo,
-      new THREE.PointsMaterial({
-        size: 0.013,
-        sizeAttenuation: true,
-        map: this.flashGlowTexture,
-        vertexColors: true,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      }),
+    sg.setAttribute(
+      'aShade',
+      new THREE.BufferAttribute(new Float32Array(CANDLE_SHADOW_SLOTS * vertsPerStrip * 2), 2),
     );
-    this.sparkPoints.name = 'MagicSparks';
-    this.sparkPoints.frustumCulled = false;
-    this.sparkPoints.visible = false;
-    this.sparkPoints.renderOrder = 5;
-    this.sparkPoints.userData.excludeFromAO = true;
+    const idx: number[] = [];
+    for (let k = 0; k < CANDLE_SHADOW_SLOTS; k++) {
+      const base = k * vertsPerStrip;
+      for (let i = 0; i < CANDLE_SHADOW_SEGMENTS; i++) {
+        for (let j = 0; j < 2; j++) {
+          const a = base + i * 3 + j;
+          const b = a + 1;
+          const c = a + 3;
+          const d = a + 4;
+          idx.push(a, b, c, b, d, c);
+        }
+      }
+    }
+    sg.setIndex(idx);
+    sg.setDrawRange(0, 0);
+    this.candleShadowMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uDarkness: { value: 0 },
+        uTint: { value: new THREE.Color(0.05, 0.03, 0.025) },
+        uDeskHalf: {
+          value: new THREE.Vector2(DESK_DIMENSIONS.width / 2 - 0.002, DESK_DIMENSIONS.depth / 2 - 0.002),
+        },
+      },
+      vertexShader: CANDLE_SHADOW_VERTEX_SHADER,
+      fragmentShader: CANDLE_SHADOW_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.ZeroFactor,
+      blendDst: THREE.SrcColorFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    this.candleShadowMesh = new THREE.Mesh(sg, this.candleShadowMaterial);
+    this.candleShadowMesh.name = 'MagicCandleShadows';
+    this.candleShadowMesh.frustumCulled = false;
+    this.candleShadowMesh.visible = false;
+    // Before the circle overlay (transparent, order 0): the ink glow stays on top of the shadow.
+    this.candleShadowMesh.renderOrder = -1;
+    this.candleShadowMesh.userData.excludeFromAO = true;
   }
 
   public getMagicCircleMaps(): {
@@ -787,21 +881,24 @@ export class RitualPaperRig {
     parent.add(this.paperMesh);
     parent.add(this.magicCircleMesh);
     parent.add(this.circleLight);
+    parent.add(this.candleShadowMesh);
     parent.add(this.flashPoolMesh);
-    parent.add(this.flashCoreSprite);
-    parent.add(this.sparkPoints);
+    parent.add(this.emberMesh);
   }
 
   /**
-   * "発動": flash at the circle centre + a burst of sparks. Changes no setting and nothing of
-   * the burn / appear progress or the spin. Re-pressing never exceeds the flash cap or the
-   * spark capacity.
+   * "発動": warm flash at the circle centre + a burst of embers. Changes no setting and nothing
+   * of the burn / appear progress or the spin. Re-pressing never exceeds the flash cap or the
+   * ember capacity.
    */
   public triggerFlash(settings: MagicSettings): void {
     if (!settings.visible) return;
     this.flash = triggerFlash(this.flash, settings.flashStrength);
     const centre = this.computeCircleCentre(settings, 0.004);
     emitSparkBurst(this.sparkPool, computeSparkBurstCount(settings.sparkAmount), centre);
+    // Per-emit attributes (colour, drift axis) change only here.
+    this.emberGeometry.getAttribute('iColor').needsUpdate = true;
+    this.emberGeometry.getAttribute('iAxis').needsUpdate = true;
   }
 
   public getFlashValue(): number {
@@ -809,25 +906,17 @@ export class RitualPaperRig {
   }
 
   public countLiveSparks(): number {
-    let n = 0;
-    for (let i = 0; i < this.sparkPool.capacity; i++) if (isSparkAlive(this.sparkPool, i)) n++;
-    return n;
+    return countLiveSparks(this.sparkPool);
   }
 
-  /** Something the circle light's shadow sees may have changed: redraw it once. */
+  /** Current circle light (cd), for checks. */
+  public getCircleLightLevel(): number {
+    return this.circleLightLevel;
+  }
+
+  /** Something the candle shadows lie on or come from may have changed: rebuild them once. */
   public markCircleShadowDirty(): void {
-    this.circleShadowDirty = true;
-  }
-
-  public setCircleShadowMapSize(size: number): void {
-    const shadow = this.circleLight.shadow;
-    if (shadow.mapSize.x === size) return;
-    shadow.mapSize.set(size, size);
-    if (shadow.map) {
-      shadow.map.dispose();
-      shadow.map = null;
-    }
-    this.circleShadowDirty = true;
+    this.candleShadowDirty = true;
   }
 
   private paperTopY(settings: MagicSettings): number {
@@ -843,105 +932,207 @@ export class RitualPaperRig {
     );
   }
 
-  /** Light, flash visuals and sparks for this frame (after the circle's own emissive). */
+  /** Light, flash, embers and candle shadows for this frame (after the circle's own emissive). */
   private updateLightAndFlash(dt: number, settings: MagicSettings): void {
     this.flash = stepFlash(this.flash, dt);
     const flash = settings.visible ? evaluateFlash(this.flash) : 0;
-    const steady = computeSteadyCircleLight(
-      settings,
-      this.burnRuntime,
-      this.magicCircleMaterial.emissiveIntensity,
-    );
-    const flashLight = computeFlashCircleLight(flash);
+
+    // Appear hold timer: starts when an appear completes.
+    const status = this.burnRuntime.status;
+    if (status === 'completed' && this.burnRuntime.action === 'appear') {
+      if (this.lastBurnStatus !== 'completed') this.sinceAppearDoneSec = 0;
+      else if (dt > 0) this.sinceAppearDoneSec += dt;
+    } else {
+      this.sinceAppearDoneSec = Number.POSITIVE_INFINITY;
+    }
+    this.lastBurnStatus = status;
+
+    // Embers (simulation + per-instance shape / brightness), and their total glow.
+    stepSparks(this.sparkPool, dt, this.paperTopY(settings) + 0.0015);
+    const pool = this.sparkPool;
+    const shape = this.emberShape;
+    let count = 0;
+    let glowSum = 0;
+    for (let i = 0; i < pool.capacity; i++) {
+      if (!isSparkAlive(pool, i)) {
+        shape[i * 4 + 2] = 0;
+        continue;
+      }
+      const t = sparkAgeNorm(pool, i);
+      const b = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
+      const lf = computeEmberLengthFactor(t);
+      shape[i * 4] = pool.shape[i * 4] * lf;
+      shape[i * 4 + 1] = pool.shape[i * 4 + 1] * (0.7 + 0.3 * lf);
+      shape[i * 4 + 2] = b;
+      shape[i * 4 + 3] = pool.seed[i];
+      glowSum += b;
+      count = i + 1;
+    }
+    this.emberGeometry.instanceCount = count;
+    this.emberMesh.visible = count > 0 && settings.visible;
+    if (count > 0) {
+      this.emberGeometry.getAttribute('iPos').needsUpdate = true;
+      this.emberGeometry.getAttribute('iVel').needsUpdate = true;
+      this.emberGeometry.getAttribute('iShape').needsUpdate = true;
+    }
+
+    // Light: event-driven, fixed warm colour, smoothed.
+    const target = computeCircleLightTarget({
+      visible: settings.visible,
+      appearLightEnabled: settings.circleLightEnabled !== false,
+      intensity: settings.circleLightIntensity,
+      burn: this.burnRuntime,
+      sinceAppearDoneSec: this.sinceAppearDoneSec,
+      flash,
+      emberGlowSum: settings.visible ? glowSum : 0,
+    });
+    this.circleLightLevel = smoothCircleLight(this.circleLightLevel, target, dt);
+    if (!settings.visible) this.circleLightLevel = 0;
     const light = this.circleLight;
     const centre = this.computeCircleCentre(settings, CIRCLE_LIGHT_HEIGHT_M);
     light.position.set(centre.x, centre.y, centre.z);
-    light.intensity = steady + flashLight;
-    // Glow colour, warmed towards white-hot by the flash's share of the light.
-    const flashShare = light.intensity > 0 ? flashLight / light.intensity : 0;
-    light.color.set(settings.glowColor).lerp(this.tmpColor.setRGB(1.0, 0.86, 0.62), 0.45 * flashShare);
-    this.updateCircleShadow(settings);
+    light.intensity = this.circleLightLevel;
 
-    // Flash on the circle (shader), a glow pool on the paper and a small hot core.
-    this.burnUniforms.uFlash.value = computeFlashVisualLevel(flash);
-    this.burnUniforms.uFlashColor.value.set(settings.glowColor).lerp(this.tmpColor.setRGB(1.0, 0.9, 0.7), 0.35);
-    const radius = computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
-    const poolOn = flash > 0.002;
+    // Warm flash on the circle (shader) and a soft warm pool on the paper. No white core.
     const flashLevel = computeFlashVisualLevel(flash);
+    this.burnUniforms.uFlash.value = flashLevel;
+    const poolOn = flash > 0.002;
     this.flashPoolMesh.visible = poolOn;
-    this.flashCoreSprite.visible = poolOn;
     if (poolOn) {
+      const radius = computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
       const top = this.computeCircleCentre(settings, 0.0012);
       this.flashPoolMesh.position.set(top.x, top.y, top.z);
-      this.flashPoolMesh.scale.setScalar(radius * 3.2);
-      const poolMat = this.flashPoolMesh.material as THREE.MeshBasicMaterial;
-      poolMat.color.copy(this.burnUniforms.uFlashColor.value);
-      poolMat.opacity = Math.min(0.6, flashLevel * 0.34);
-      const core = this.computeCircleCentre(settings, 0.012);
-      this.flashCoreSprite.position.set(core.x, core.y, core.z);
-      this.flashCoreSprite.scale.setScalar(radius * (0.7 + 0.25 * flashLevel));
-      const coreMat = this.flashCoreSprite.material as THREE.SpriteMaterial;
-      coreMat.color.setRGB(1.0, 0.88, 0.62).multiplyScalar(2.0);
-      coreMat.opacity = Math.min(0.8, flashLevel * 0.45);
+      this.flashPoolMesh.scale.setScalar(radius * 3.0);
+      (this.flashPoolMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.42, flashLevel * 0.26);
     }
 
-    // Sparks
-    stepSparks(this.sparkPool, dt, this.paperTopY(settings) + 0.0015);
-    this.tmpColor.set(settings.glowColor);
-    this.sparkGlow.r = this.tmpColor.r;
-    this.sparkGlow.g = this.tmpColor.g;
-    this.sparkGlow.b = this.tmpColor.b;
-    const colors = this.sparkPoints.geometry.getAttribute('color') as THREE.BufferAttribute;
-    const col = colors.array as Float32Array;
-    let alive = 0;
-    for (let i = 0; i < this.sparkPool.capacity; i++) {
-      if (isSparkAlive(this.sparkPool, i)) {
-        alive++;
-        computeSparkColor(
-          this.sparkPool.age[i] / this.sparkPool.life[i],
-          this.sparkPool.seed[i],
-          this.sparkGlow,
-          this.sparkRgb,
-        );
-        col[i * 3] = this.sparkRgb.r;
-        col[i * 3 + 1] = this.sparkRgb.g;
-        col[i * 3 + 2] = this.sparkRgb.b;
-      } else {
-        col[i * 3] = 0;
-        col[i * 3 + 1] = 0;
-        col[i * 3 + 2] = 0;
-      }
-    }
-    this.sparkPoints.visible = alive > 0 && settings.visible;
-    if (alive > 0) {
-      colors.needsUpdate = true;
-      this.sparkPoints.geometry.getAttribute('position').needsUpdate = true;
-    }
+    this.updateCandleShadows(settings);
   }
 
   /**
-   * The shadow cube (6 renders) is drawn only while the light shines and only when it, the
-   * candles or anything else marked dirty has moved; otherwise the last one is reused.
+   * Candle shadows of the circle light: darkness follows the light; the strips are rebuilt
+   * only when the light, a candle or the paper has changed (compared without allocating).
    */
-  private updateCircleShadow(settings: MagicSettings): void {
-    const light = this.circleLight;
-    const wantShadow = settings.circleLightShadows !== false;
-    if (light.castShadow !== wantShadow) {
-      light.castShadow = wantShadow; // user toggle only (recompiles the scene's shaders once)
-      this.circleShadowDirty = true;
+  private updateCandleShadows(settings: MagicSettings): void {
+    const darkness =
+      settings.visible && settings.circleLightShadows !== false
+        ? computeCandleShadowDarkness(this.circleLightLevel)
+        : 0;
+    this.candleShadowMaterial.uniforms.uDarkness.value = darkness;
+    this.candleShadowMesh.visible = darkness > 0.002;
+    if (!this.candleShadowMesh.visible) return;
+
+    const key = this.candleShadowKey;
+    let changed = this.candleShadowDirty;
+    let k = 0;
+    const put = (v: number) => {
+      if (key[k] !== v) {
+        key[k] = v;
+        changed = true;
+      }
+      k++;
+    };
+    const lp = this.circleLight.position;
+    put(lp.x);
+    put(lp.y);
+    put(lp.z);
+    put(settings.paperSize);
+    put(settings.paperThickness);
+    put(settings.paperCurl);
+    put(this.latestCandles.length);
+    put(0);
+    for (let i = 0; i < CANDLE_SHADOW_SLOTS; i++) {
+      const c = this.latestCandles[i];
+      if (!c) {
+        for (let j = 0; j < 7; j++) put(0);
+        continue;
+      }
+      put(c.group.position.x);
+      put(c.group.position.y);
+      put(c.group.position.z);
+      put(c.group.visible ? 1 : 0);
+      put(c.flameGroup.position.y);
+      put(c.defaultBodyGroup.visible ? 1 : 0);
+      put(c.customBodyAnchor.children.length);
     }
-    if (!wantShadow || light.intensity <= 0) return;
-    light.getWorldPosition(this.tmpVec);
-    let key = `${this.tmpVec.x.toFixed(4)},${this.tmpVec.y.toFixed(4)},${this.tmpVec.z.toFixed(4)}`;
+    if (settings.paperEdgeStyle !== this.candleShadowEdgeStyle || this.paperMask !== this.candleShadowMask) {
+      changed = true;
+      this.candleShadowEdgeStyle = settings.paperEdgeStyle;
+      this.candleShadowMask = this.paperMask;
+    }
+    if (!changed) return;
+    this.candleShadowDirty = false;
+    this.rebuildCandleShadows(settings);
+  }
+
+  private rebuildCandleShadows(settings: MagicSettings): void {
+    const geo = this.candleShadowMesh.geometry;
+    const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+    const shadeAttr = geo.getAttribute('aShade') as THREE.BufferAttribute;
+    const pos = posAttr.array as Float32Array;
+    const shade = shadeAttr.array as Float32Array;
+    const { width, depth } = computePaperDimensions(settings.paperSize);
+    const mask = this.paperMask;
+    const surfaceY = (x: number, z: number): number => {
+      const nx = x / (width / 2);
+      const nz = z / (depth / 2);
+      if (Math.abs(nx) <= 1 && Math.abs(nz) <= 1 && (!mask || paperMaskHasPaper(mask, nx, nz))) {
+        return (
+          this.deskTopY +
+          computePaperSheetLift(nx, nz, settings.paperCurl, settings.paperEdgeStyle) +
+          settings.paperThickness
+        );
+      }
+      return this.deskTopY;
+    };
+    const light = this.circleLight.position;
+    const vertsPerStrip = (CANDLE_SHADOW_SEGMENTS + 1) * 3;
+    let strips = 0;
     for (const c of this.latestCandles) {
-      c.group.getWorldPosition(this.tmpVec);
-      key += `|${this.tmpVec.x.toFixed(4)},${this.tmpVec.y.toFixed(4)},${this.tmpVec.z.toFixed(4)},${c.group.visible ? 1 : 0}`;
+      if (strips >= CANDLE_SHADOW_SLOTS) break;
+      if (!c.group.visible) continue;
+      let radius = DEFAULT_CANDLE_RADIUS_M;
+      if (!c.defaultBodyGroup.visible && c.customBodyAnchor.children.length > 0) {
+        this.tmpBox.setFromObject(c.customBodyAnchor);
+        if (!this.tmpBox.isEmpty()) {
+          this.tmpBox.getSize(this.tmpVec);
+          radius = Math.max(0.006, Math.min(0.05, Math.min(this.tmpVec.x, this.tmpVec.z) / 2));
+        }
+      }
+      const strip = computeCandleShadowStrip(
+        { x: light.x, z: light.z },
+        light.y - c.group.position.y,
+        { x: c.group.position.x, z: c.group.position.z, radius, height: c.flameGroup.position.y },
+        CANDLE_SHADOW_MAX_LEN_M,
+      );
+      if (!strip) continue;
+      const base = strips * vertsPerStrip;
+      const sideX = -strip.dirZ;
+      const sideZ = strip.dirX;
+      for (let i = 0; i <= CANDLE_SHADOW_SEGMENTS; i++) {
+        const f = i / CANDLE_SHADOW_SEGMENTS;
+        // Denser near the candle, where the shadow is sharpest.
+        const s = strip.start + (strip.end - strip.start) * f * f;
+        const half = candleShadowHalfWidthAt(strip, s) * CANDLE_SHADOW_WIDTH_PAD;
+        const cx = light.x + strip.dirX * s;
+        const cz = light.z + strip.dirZ * s;
+        for (let j = 0; j < 3; j++) {
+          const across = j - 1;
+          const x = cx + sideX * half * across;
+          const z = cz + sideZ * half * across;
+          const v = base + i * 3 + j;
+          pos[v * 3] = x;
+          pos[v * 3 + 1] = surfaceY(x, z) + CANDLE_SHADOW_LIFT_M;
+          pos[v * 3 + 2] = z;
+          shade[v * 2] = across * CANDLE_SHADOW_WIDTH_PAD;
+          shade[v * 2 + 1] = s - strip.start;
+        }
+      }
+      strips++;
     }
-    if (key !== this.circleShadowKey || this.circleShadowDirty) {
-      this.circleShadowKey = key;
-      this.circleShadowDirty = false;
-      light.shadow.needsUpdate = true;
-    }
+    posAttr.needsUpdate = true;
+    shadeAttr.needsUpdate = true;
+    geo.setDrawRange(0, strips * CANDLE_SHADOW_SEGMENTS * 12);
   }
 
   public getBurnState(): MagicBurnRuntimeState {
@@ -1351,14 +1542,119 @@ export class RitualPaperRig {
     this.circleLight.dispose();
     this.flashPoolMesh.geometry.dispose();
     (this.flashPoolMesh.material as THREE.Material).dispose();
-    (this.flashCoreSprite.material as THREE.Material).dispose();
-    this.sparkPoints.geometry.dispose();
-    (this.sparkPoints.material as THREE.Material).dispose();
+    this.emberGeometry.dispose();
+    this.emberMaterial.dispose();
+    this.candleShadowMesh.geometry.dispose();
+    this.candleShadowMaterial.dispose();
     this.flashGlowTexture.dispose();
   }
 }
 
-/** Soft round glow (white centre fading to clear) used by the flash and the sparks. */
+/**
+ * Embers: each instance is a quad stretched along its motion (or, once it drifts slowly,
+ * its own axis) and kept at least ~1 px wide (thinner ones get dimmer instead of flickering).
+ */
+const EMBER_VERTEX_SHADER = /* glsl */ `
+uniform float uViewportH;
+attribute vec3 iPos;
+attribute vec3 iVel;
+attribute vec3 iAxis;
+attribute vec4 iShape;
+attribute vec3 iColor;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vBright;
+varying float vSeed;
+void main() {
+  vBright = iShape.z;
+  vSeed = iShape.w;
+  vColor = iColor;
+  vUv = position.xy;
+  if (vBright <= 0.0001) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+  float sp = length(iVel);
+  vec3 d = normalize(mix(iAxis, iVel / max(sp, 1e-5), smoothstep(0.03, 0.15, sp)));
+  vec3 dv = mat3(modelViewMatrix) * d;
+  float l2 = length(dv.xy);
+  vec2 dir = l2 > 1e-4 ? dv.xy / l2 : vec2(1.0, 0.0);
+  float len = iShape.x * (1.0 + 1.6 * min(sp, 0.8)) * max(l2, 0.45);
+  float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
+  float wid = iShape.y;
+  float minW = px * 1.4;
+  if (wid < minW) {
+    vBright *= wid / minW;
+    wid = minW;
+  }
+  len = max(len, px * 3.0);
+  mv.xy += dir * (position.x * 0.5 * len) + vec2(-dir.y, dir.x) * (position.y * 0.5 * wid);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+/**
+ * A tapered, slightly bent, uneven streak: thin tail, fuller head. Hot centre in a brighter
+ * orange of the ember's own colour, deep red edges; never white.
+ */
+const EMBER_FRAGMENT_SHADER = /* glsl */ `
+uniform float uIntensity;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vBright;
+varying float vSeed;
+void main() {
+  float t = vUv.x * 0.5 + 0.5;
+  float wob = 1.0 + 0.26 * sin(t * 8.0 + vSeed * 37.0) + 0.14 * sin(t * 19.0 + vSeed * 11.0);
+  float prof = 0.7 * (0.32 + 0.68 * smoothstep(0.0, 0.7, t)) * (1.0 - 0.5 * smoothstep(0.82, 1.0, t)) * wob;
+  float bend = 0.2 * sin(t * 4.5 + vSeed * 23.0) * (1.0 - t);
+  float ay = abs(vUv.y + bend) / max(prof, 0.06);
+  float core = exp(-ay * ay * 2.4);
+  float ends = smoothstep(0.0, 0.32, t) * (1.0 - smoothstep(0.9, 1.0, t));
+  float a = core * ends;
+  if (a < 0.004) discard;
+  float hot = core * core * smoothstep(0.35, 0.85, t);
+  vec3 col = mix(vColor * vec3(0.55, 0.3, 0.28), vColor * vec3(1.12, 1.25, 1.0), hot);
+  gl_FragColor = vec4(col * (a * vBright * uIntensity), a * min(1.0, vBright * 1.5));
+}
+`;
+
+const CANDLE_SHADOW_VERTEX_SHADER = /* glsl */ `
+attribute vec2 aShade;
+varying vec2 vShade;
+varying vec2 vLocal;
+void main() {
+  vShade = aShade;
+  vLocal = position.xz;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+/**
+ * Multiplied onto the frame: 1 = untouched, uTint = full shadow. Soft edges that widen with
+ * distance (penumbra), fading out along the strip; nothing past the desk top.
+ */
+const CANDLE_SHADOW_FRAGMENT_SHADER = /* glsl */ `
+uniform float uDarkness;
+uniform vec3 uTint;
+uniform vec2 uDeskHalf;
+varying vec2 vShade;
+varying vec2 vLocal;
+void main() {
+  if (abs(vLocal.x) > uDeskHalf.x || abs(vLocal.y) > uDeskHalf.y) discard;
+  float along = vShade.y;
+  float soft = mix(0.12, 0.6, smoothstep(0.0, 0.35, along));
+  float across = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, abs(vShade.x));
+  float fadeIn = smoothstep(0.0, 0.008, along);
+  float fadeOut = 1.0 - smoothstep(0.1, 0.55, along);
+  float a = uDarkness * across * fadeIn * (0.25 + 0.75 * fadeOut);
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(mix(vec3(1.0), uTint, a), 1.0);
+}
+`;
+
+/** Soft round glow (white centre fading to clear), tinted by the flash pool's colour. */
 function createRadialGlowTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');

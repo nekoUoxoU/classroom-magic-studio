@@ -857,7 +857,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           </div>
         </div>
 
-        {/* Light on the surroundings (a real light at the circle centre, off by default) */}
+        {/* Light on the surroundings: a warm light at the circle centre, only with events */}
         <div
           className={`space-y-1 rounded-md border border-white/10 bg-[#11151d] px-2.5 py-2 ${
             !magic.visible ? 'opacity-45 pointer-events-none' : ''
@@ -866,15 +866,15 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           <div className="divide-y divide-white/8">
             <MiniToggle
               id="toggle-circle-light"
-              label="周囲への光"
-              description="魔法陣の発光で紙・机・蝋燭を照らします（出現・消失・発光の変化に連動）"
-              checked={magic.circleLightEnabled === true}
+              label="出現時に周囲を照らす"
+              description="出現のときだけ、暖色の光で紙・机・蝋燭を照らし、ゆっくり消えます（常時点灯はしません）。発動ボタンの閃光と火の粉の光はこの設定に関係なく出ます"
+              checked={magic.circleLightEnabled !== false}
               onChange={(v) => onUpdateMagic({ circleLightEnabled: v })}
             />
             <MiniToggle
               id="toggle-circle-light-shadows"
               label="魔法陣の光で影を落とす"
-              description="蝋燭などの影が魔法陣と反対側へ伸びます。発動時の閃光にも適用されます"
+              description="光っている間、蝋燭の濃い影が魔法陣と反対側へ伸びます"
               checked={magic.circleLightShadows !== false}
               onChange={(v) => onUpdateMagic({ circleLightShadows: v })}
             />
@@ -887,7 +887,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             min={0}
             max={3}
             step={0.05}
-            disabled={!magic.visible || magic.circleLightEnabled !== true}
+            disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleLightIntensity: v })}
           />
         </div>
@@ -1060,7 +1060,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 text-sm font-semibold rounded-md border border-[#e5a93c] bg-[#e5a93c]/15 hover:bg-[#e5a93c]/30 active:bg-[#e5a93c]/45 text-[#ffd79a] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
-              <span>発動（中心発光・火花）</span>
+              <span>発動（中心発光・火の粉）</span>
             </button>
             <p className="text-[10px] text-zinc-400">
               押すたびに中心が強く光り、周囲を一瞬照らして火花が舞います。「周囲への光」がOFFでも閃光は出ます。回転・燃焼・出現の進行は変わりません。
@@ -1078,7 +1078,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             />
             <MiniSlider
               id="slider-spark-amount"
-              label="火花の量"
+              label="火の粉の量"
               valueText={`${computeSparkBurstCount(magic.sparkAmount)}個`}
               value={magic.sparkAmount ?? 1}
               min={0}

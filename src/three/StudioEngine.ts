@@ -18,7 +18,6 @@ import {
   normalizeFov,
 } from '../studio/presets';
 import { computeEffectiveFogDensity } from '../studio/exterior';
-import { computeCircleShadowMapSize } from '../studio/magicLight';
 import {
   computeRitualChairWorldPos,
   computeRitualDeskWorldPos,
@@ -691,11 +690,8 @@ export class StudioEngine {
       (msg) => this.callbacks.onPaperImageError?.(msg),
       (msg) => this.callbacks.onMagicImageError?.(msg),
     );
-    // Magic circle light: shadow resolution follows the shadow quality; any state change
-    // (set moved, desks shown / hidden, candles, paper...) redraws its shadow once.
-    this.classroom.ritualPaperRig.setCircleShadowMapSize(
-      computeCircleShadowMapSize(targetShadowSize),
-    );
+    // Magic circle light: any state change (set moved, candles, paper...) rebuilds its
+    // candle shadow decals once.
     this.classroom.ritualPaperRig.markCircleShadowDirty();
 
     if (this.classroom.ritualPaperRig.getBurnState().status === 'paused') {
@@ -1510,7 +1506,18 @@ export class StudioEngine {
       this.elapsedWallSec,
       shadowsActive,
     );
-    this.postProcess.render();
+    // The frame renders the scene more than once (beauty pass, GTAO normals, ...). With
+    // shadowMap.autoUpdate every one of those renders redrew every shadow map (the sun's has
+    // ~1,200 casters). Draw the shadow maps once per frame, on the first scene render.
+    const shadowMap = this.renderer.shadowMap;
+    const prevAutoUpdate = shadowMap.autoUpdate;
+    shadowMap.autoUpdate = false;
+    shadowMap.needsUpdate = true;
+    try {
+      this.postProcess.render();
+    } finally {
+      shadowMap.autoUpdate = prevAutoUpdate;
+    }
   }
 
   private afterDraw(cb: () => void): void {
