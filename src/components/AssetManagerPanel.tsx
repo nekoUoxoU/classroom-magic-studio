@@ -20,6 +20,26 @@ import {
   formatBytes,
 } from '../studio/assets';
 import { DESK_DIMENSIONS } from '../studio/presets';
+import {
+  EXTERIOR_POSITION_RANGE,
+  EXTERIOR_SCALE_RANGE,
+  MODEL_FILE_ACCEPT,
+  type ModelUnitMode,
+} from '../studio/modelFiles';
+import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
+
+const LOAD_STAGE_LABEL: Record<ModelLoadProgress['stage'], string> = {
+  unzip: 'ZIPを展開中',
+  parse: 'モデルを解析中',
+  textures: 'テクスチャを読み込み中',
+  finish: '仕上げ中',
+};
+
+const UNIT_MODE_OPTIONS: Array<{ id: ModelUnitMode; label: string }> = [
+  { id: 'auto', label: '自動' },
+  { id: 'm', label: 'm' },
+  { id: 'cm', label: 'cm' },
+];
 import type {
   AssetMaterialOverride,
   AssetTransform,
@@ -37,7 +57,8 @@ interface AssetManagerPanelProps {
   selectedInstanceId: string | null;
   isImporting: boolean;
   importError: string | null;
-  onImportFiles: (files: FileList | File[]) => void;
+  importProgress?: ModelLoadProgress | null;
+  onImportFiles: (files: FileList | File[], options?: { unitMode: ModelUnitMode }) => void;
   onSelectAsset: (assetId: string | null) => void;
   onUpdateAssetMeta: (
     assetId: string,
@@ -49,7 +70,7 @@ interface AssetManagerPanelProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
@@ -121,6 +142,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   selectedInstanceId,
   isImporting,
   importError,
+  importProgress = null,
   onImportFiles,
   onSelectAsset,
   onUpdateAssetMeta,
@@ -136,14 +158,17 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onReplaceSlot,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [unitMode, setUnitMode] = useState<ModelUnitMode>('auto');
 
   const selectedInstance =
     placedInstances.find((i) => i.id === selectedInstanceId) ?? null;
+  const exterior = selectedInstance?.zone === 'exterior';
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      onImportFiles(e.target.files);
+      onImportFiles(e.target.files, { unitMode });
     }
     e.target.value = '';
   };
@@ -152,7 +177,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
     e.preventDefault();
     setDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onImportFiles(e.dataTransfer.files);
+      onImportFiles(e.dataTransfer.files, { unitMode });
     }
   };
 
@@ -183,7 +208,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
             <PackagePlus className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
-            <span>3Dモデル読み込み (GLB / glTF)</span>
+            <span>3Dモデル読み込み (GLB / glTF / FBX)</span>
           </h3>
           <span className="text-[10px] text-zinc-400 font-mono-tabular">
             {assets.length} 件登録
@@ -194,10 +219,24 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp"
+          accept={MODEL_FILE_ACCEPT}
           onChange={handleFileChange}
           className="hidden"
-          aria-label="GLBまたはglTFモデルファイルを選択"
+          aria-label="GLB・glTF・FBX・ZIPのモデルファイルを選択"
+        />
+        <input
+          ref={(el) => {
+            folderInputRef.current = el;
+            if (el) {
+              el.setAttribute('webkitdirectory', '');
+              el.setAttribute('directory', '');
+            }
+          }}
+          type="file"
+          multiple
+          onChange={handleFileChange}
+          className="hidden"
+          aria-label="モデルとテクスチャが入ったフォルダを選択"
         />
 
         <div
@@ -225,11 +264,53 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             <span>
-              {isImporting ? 'モデルを読み込み中...' : 'GLB / glTF をアップロード'}
+              {isImporting ? 'モデルを読み込み中...' : 'ファイルを選ぶ（GLB / glTF / FBX / ZIP）'}
             </span>
           </button>
+          <button
+            type="button"
+            disabled={isImporting}
+            onClick={() => folderInputRef.current?.click()}
+            className="w-full mt-1.5 px-3 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded-md disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            フォルダごと選ぶ（テクスチャ込み）
+          </button>
+          {isImporting && importProgress && (
+            <div className="mt-2 space-y-1" aria-live="polite">
+              <div className="flex justify-between text-[10px] text-zinc-300">
+                <span>{LOAD_STAGE_LABEL[importProgress.stage]}</span>
+                <span className="font-mono-tabular">
+                  {importProgress.ratio === null ? '' : `${Math.round(importProgress.ratio * 100)}%`}
+                </span>
+              </div>
+              <div className="h-1 rounded bg-white/10 overflow-hidden">
+                <div
+                  className={`h-full bg-[#e5a93c] transition-[width] ${importProgress.ratio === null ? 'w-1/3 animate-pulse' : ''}`}
+                  style={importProgress.ratio === null ? undefined : { width: `${Math.round(importProgress.ratio * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+          <div className="mt-2 flex items-center justify-center gap-1.5 text-[10px] text-zinc-400">
+            <span>FBXの単位</span>
+            {UNIT_MODE_OPTIONS.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                aria-pressed={unitMode === o.id}
+                onClick={() => setUnitMode(o.id)}
+                className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                  unitMode === o.id
+                    ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                    : 'border-white/10 text-zinc-300 bg-[#12151c]'
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
           <p className="text-[10px] text-zinc-400 mt-2 leading-relaxed">
-            .glb 推奨（.gltf は .bin・テクスチャと同時選択可）
+            .glb 推奨。.gltf・.fbx はテクスチャ（.png/.jpg/.tga など）と一緒に選ぶか、フォルダごと・ZIPで読み込めます。Draco圧縮にも対応。
           </p>
         </div>
 
@@ -329,8 +410,19 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     </div>
                   )}
 
+                  {asset.missingTextures && asset.missingTextures.length > 0 && (
+                    <div className="flex items-start gap-1.5 text-[10px] text-amber-300 bg-amber-950/35 border border-amber-500/30 rounded px-2 py-1">
+                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="break-all">
+                        見つからないテクスチャ {asset.missingTextures.length} 件（白で表示）:{' '}
+                        {asset.missingTextures.slice(0, 6).join(', ')}
+                        {asset.missingTextures.length > 6 ? ' ほか' : ''}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Placement + Material/License Expand Controls */}
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => onPlaceInstance(asset.id, 'floor')}
@@ -344,6 +436,14 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                       className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
                     >
                       机上に配置
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlaceInstance(asset.id, 'exterior')}
+                      title="窓の外（校舎の外側）に建物として配置。壁を突き抜けない位置に自動で調整します"
+                      className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      屋外に建物として配置
                     </button>
                     <button
                       type="button"
@@ -582,7 +682,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
 
         {placedInstances.length === 0 ? (
           <p className="text-[11px] text-zinc-400">
-            モデル一覧の「床に配置」または「机上に配置」から追加できます。
+            モデル一覧の「床に配置」「机上に配置」「屋外に建物として配置」から追加できます。
           </p>
         ) : (
           <div className="space-y-2">
@@ -603,6 +703,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     className="flex-1 min-w-0 text-left cursor-pointer"
                   >
                     <div className="text-[11px] font-medium text-zinc-100 truncate">
+                      {inst.zone === 'exterior' && (
+                        <span className="mr-1 px-1 rounded bg-sky-900/60 text-sky-200 text-[9px]">屋外</span>
+                      )}
                       {inst.label}
                     </div>
                     <div className="text-[10px] text-zinc-400 font-mono-tabular">
@@ -656,6 +759,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   <span className="text-[11px] font-semibold text-zinc-100 truncate">
                     位置・回転・サイズ調整
                   </span>
+                  {selectedInstance.zone !== 'exterior' && (
                   <div className="flex gap-1 shrink-0">
                     <button
                       type="button"
@@ -674,16 +778,22 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                       机面
                     </button>
                   </div>
+                  )}
                 </div>
+                {selectedInstance.zone === 'exterior' && (
+                  <p className="text-[10px] text-zinc-400 leading-relaxed">
+                    窓側の壁から0.3m以上外に置かれます（回転・サイズを変えても壁を突き抜けません）。地面の高さは -3.8m です。
+                  </p>
+                )}
 
                 <MiniSlider
                   id="inst-pos-x"
                   label="位置 X (左右)"
                   valueText={`${selectedInstance.transform.position[0].toFixed(2)} m`}
                   value={selectedInstance.transform.position[0]}
-                  min={-4.0}
-                  max={4.0}
-                  step={0.02}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.x[0] : -4.0}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.x[1] : 4.0}
+                  step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 0, v)}
                 />
                 <MiniSlider
@@ -691,9 +801,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   label="位置 Y (高さ)"
                   valueText={`${selectedInstance.transform.position[1].toFixed(2)} m`}
                   value={selectedInstance.transform.position[1]}
-                  min={0}
-                  max={2.8}
-                  step={0.02}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.y[0] : 0}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.y[1] : 2.8}
+                  step={exterior ? 0.05 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 1, v)}
                 />
                 <MiniSlider
@@ -701,9 +811,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   label="位置 Z (前後)"
                   valueText={`${selectedInstance.transform.position[2].toFixed(2)} m`}
                   value={selectedInstance.transform.position[2]}
-                  min={-4.8}
-                  max={4.8}
-                  step={0.02}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.z[0] : -4.8}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.z[1] : 4.8}
+                  step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 2, v)}
                 />
 
@@ -746,9 +856,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     label="サイズ (Scale)"
                     valueText={`${selectedInstance.transform.scale.toFixed(2)}x`}
                     value={selectedInstance.transform.scale}
-                    min={0.02}
-                    max={5.0}
-                    step={0.02}
+                    min={exterior ? EXTERIOR_SCALE_RANGE[0] : 0.02}
+                    max={exterior ? EXTERIOR_SCALE_RANGE[1] : 5.0}
+                    step={exterior ? 0.05 : 0.02}
                     onChange={(v) =>
                       onUpdateInstanceTransform(selectedInstance.id, { scale: v })
                     }

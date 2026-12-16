@@ -1147,7 +1147,7 @@ export class ExteriorSystem {
       throw new Error('対応形式は .glb または .gltf ファイルです。');
     }
 
-    const format = detectModelFormat(primaryFile.name)!;
+    const format = detectModelFormat(primaryFile.name) as 'glb' | 'gltf';
     const blobUrls = new Map<string, string>();
     const createdUrls: string[] = [];
 

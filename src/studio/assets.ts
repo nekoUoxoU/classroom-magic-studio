@@ -1,4 +1,12 @@
 import { WINDOW_GEOMETRY_SPEC } from './windAndWindow';
+import {
+  EXTERIOR_POSITION_RANGE,
+  EXTERIOR_SCALE_RANGE,
+  computeExteriorDefaultPosition,
+  computeExteriorFitScale,
+  type AssetZone,
+  type ModelFormat,
+} from './modelFiles';
 import { DESK_DIMENSIONS, RITUAL_DESK_POS, clamp } from './presets';
 import type {
   AssetMaterialOverride,
@@ -63,15 +71,16 @@ export const REPLACEMENT_SLOT_INFO: Record<
   },
 };
 
-export function detectModelFormat(fileName: string): 'glb' | 'gltf' | null {
+export function detectModelFormat(fileName: string): ModelFormat | null {
   const lower = fileName.trim().toLowerCase();
   if (lower.endsWith('.glb')) return 'glb';
   if (lower.endsWith('.gltf')) return 'gltf';
+  if (lower.endsWith('.fbx')) return 'fbx';
   return null;
 }
 
 export function sanitizeAssetName(fileName: string): string {
-  const withoutExt = fileName.trim().replace(/\.(glb|gltf)$/i, '').trim();
+  const withoutExt = fileName.trim().replace(/\.(glb|gltf|fbx|zip)$/i, '').trim();
   return (withoutExt || '無題モデル').slice(0, 48);
 }
 
@@ -125,9 +134,24 @@ export function computeSlotFitScale(
 export function createPlacedInstance(
   asset: ImportedAssetMeta,
   existingCount: number,
-  placementMode: 'floor' | 'ritualDesk' = 'floor',
+  placementMode: 'floor' | 'ritualDesk' | 'exterior' = 'floor',
   ritualOffset: { x: number; z: number } = { x: 0, z: 0 },
 ): PlacedAssetInstance {
+  if (placementMode === 'exterior') {
+    const scale = computeExteriorFitScale(asset.stats.dimensions);
+    return {
+      id: `inst-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      assetId: asset.id,
+      label: `${asset.name} #${existingCount + 1}`,
+      transform: {
+        position: computeExteriorDefaultPosition(asset.stats.dimensions, scale, existingCount),
+        rotationDeg: [0, 0, 0],
+        scale,
+      },
+      visible: true,
+      zone: 'exterior',
+    };
+  }
   // 'ritualDesk' follows where the ritual set currently is; 'floor' keeps the original fixed
   // spot and ignores the ritual offset. Instances already placed are never moved.
   const deskX = RITUAL_DESK_POS.x + ritualOffset.x;
@@ -163,7 +187,23 @@ export function createPlacedInstance(
   };
 }
 
-export function clampTransform(t: AssetTransform): AssetTransform {
+export function clampTransform(t: AssetTransform, zone: AssetZone = 'interior'): AssetTransform {
+  if (zone === 'exterior') {
+    const r = EXTERIOR_POSITION_RANGE;
+    return {
+      position: [
+        clamp(t.position[0], r.x[0], r.x[1]),
+        clamp(t.position[1], r.y[0], r.y[1]),
+        clamp(t.position[2], r.z[0], r.z[1]),
+      ],
+      rotationDeg: [
+        clamp(t.rotationDeg[0], -180, 180),
+        clamp(t.rotationDeg[1], -180, 180),
+        clamp(t.rotationDeg[2], -180, 180),
+      ],
+      scale: clamp(t.scale, EXTERIOR_SCALE_RANGE[0], EXTERIOR_SCALE_RANGE[1]),
+    };
+  }
   return {
     position: [
       clamp(t.position[0], -4.7, 4.7),

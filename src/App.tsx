@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { ModelUnitMode } from './studio/modelFiles';
+import type { ModelLoadProgress } from './three/loaders/modelLoaders';
 import { StudioInspector } from './components/StudioInspector';
 import { type StudioEngineApi, StudioViewport } from './components/StudioViewport';
 import {
@@ -130,6 +132,7 @@ export default function App() {
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const [isImportingAsset, setIsImportingAsset] = useState(false);
   const [assetImportError, setAssetImportError] = useState<string | null>(null);
+  const [assetImportProgress, setAssetImportProgress] = useState<ModelLoadProgress | null>(null);
 
   // Exterior Custom Tree Models state
   const [customTrees, setCustomTrees] = useState<CustomTreeAssetMeta[]>([]);
@@ -687,14 +690,21 @@ export default function App() {
     }));
   }, []);
 
-  const handleImportModelFiles = useCallback(async (files: FileList | File[]) => {
+  const handleImportModelFiles = useCallback(async (
+    files: FileList | File[],
+    options?: { unitMode: ModelUnitMode },
+  ) => {
     const api = engineApiRef.current;
     if (!api) return;
     setIsImportingAsset(true);
     setAssetImportError(null);
+    setAssetImportProgress({ stage: 'parse', ratio: null });
     setNotice(null);
     try {
-      const meta = await api.importModelFiles(files);
+      const meta = await api.importModelFiles(files, {
+        unitMode: options?.unitMode ?? 'auto',
+        onProgress: setAssetImportProgress,
+      });
       setAssets((prev) => [meta, ...prev]);
       setSelectedAssetId(meta.id);
     } catch (err) {
@@ -705,6 +715,7 @@ export default function App() {
       setAssetImportError(msg);
     } finally {
       setIsImportingAsset(false);
+      setAssetImportProgress(null);
     }
   }, []);
 
@@ -754,7 +765,7 @@ export default function App() {
   }, []);
 
   const handlePlaceInstance = useCallback(
-    (assetId: string, mode: 'floor' | 'ritualDesk') => {
+    (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => {
       const asset = assets.find((a) => a.id === assetId);
       if (!asset) return;
       const sameAssetCount = placedInstances.filter(
@@ -779,7 +790,7 @@ export default function App() {
           inst.id === instanceId
             ? {
                 ...inst,
-                transform: clampTransform({ ...inst.transform, ...patch }),
+                transform: clampTransform({ ...inst.transform, ...patch }, inst.zone),
               }
             : inst,
         ),
@@ -1096,6 +1107,7 @@ export default function App() {
         selectedInstanceId={selectedInstanceId}
         isImportingAsset={isImportingAsset}
         assetImportError={assetImportError}
+        assetImportProgress={assetImportProgress}
         onImportModelFiles={handleImportModelFiles}
         onSelectAsset={setSelectedAssetId}
         onUpdateAssetMeta={handleUpdateAssetMeta}

@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import type { ModelUnitMode } from '../studio/modelFiles';
+import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
 import {
   Bookmark,
   Flame,
@@ -148,7 +150,8 @@ interface StudioInspectorProps {
   selectedInstanceId: string | null;
   isImportingAsset: boolean;
   assetImportError: string | null;
-  onImportModelFiles: (files: FileList | File[]) => void;
+  assetImportProgress?: ModelLoadProgress | null;
+  onImportModelFiles: (files: FileList | File[], options?: { unitMode: ModelUnitMode }) => void;
   onSelectAsset: (assetId: string | null) => void;
   onUpdateAssetMeta: (
     assetId: string,
@@ -160,7 +163,7 @@ interface StudioInspectorProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
@@ -204,7 +207,7 @@ const TAB_SUBTITLES: Record<InspectorTab, string> = {
   ENVIRONMENT: '時間帯・窓外の自然光',
   EXTERIOR: '空・雲・窓外の樹木・風・空気遠近感',
   SKYBOX: '外部 Skybox・HDRI 背景・環境光 (IBL)',
-  'ASSET MANAGER': 'GLB/glTF 外部モデル管理・置き換え',
+  'ASSET MANAGER': 'GLB/glTF/FBX 外部モデル・屋外の建物',
 };
 
 const SUN_COLOR_SWATCHES = [
@@ -384,6 +387,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   selectedInstanceId,
   isImportingAsset,
   assetImportError,
+  assetImportProgress = null,
   onImportModelFiles,
   onSelectAsset,
   onUpdateAssetMeta,
@@ -2080,6 +2084,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             selectedInstanceId={selectedInstanceId}
             isImporting={isImportingAsset}
             importError={assetImportError}
+            importProgress={assetImportProgress}
             onImportFiles={onImportModelFiles}
             onSelectAsset={onSelectAsset}
             onUpdateAssetMeta={onUpdateAssetMeta}

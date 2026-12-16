@@ -1,5 +1,6 @@
 import type { MagicBurnColorId } from './magicBurnPalette';
 import type { CurtainColorId } from './curtainLight';
+import type { AssetZone, ModelFormat } from './modelFiles';
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight';
 
 export type CameraMode = 'overhead' | 'angle' | 'closeup' | 'free';
@@ -51,9 +52,13 @@ export interface AssetMaterialOverride {
 export interface ImportedAssetMeta {
   id: string;
   name: string;
-  format: 'glb' | 'gltf';
+  format: ModelFormat;
   fileSizeBytes: number;
   previewUrl: string | null;
+  /** Textures the model referenced but that were not among the selected files. */
+  missingTextures?: string[];
+  /** Applied file-unit → metre factor (FBX in cm = 0.01). */
+  unitScale?: number;
   author: string;
   license: string;
   notes: string;
@@ -74,6 +79,8 @@ export interface PlacedAssetInstance {
   label: string;
   transform: AssetTransform;
   visible: boolean;
+  /** 'exterior' = building outside the window wall (no shadows, kept clear of the wall). Missing = interior. */
+  zone?: AssetZone;
 }
 
 export type SlotReplacementMap = Record<ReplacementSlot, string | null>;

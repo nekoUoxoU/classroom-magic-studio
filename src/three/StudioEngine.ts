@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
+import type { LoadModelOptions } from './loaders/modelLoaders';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -151,7 +153,9 @@ export class StudioEngine {
   private postProcess: PostProcessPipeline;
   private assetLibrary: AssetLibrary;
   private placedAssetsGroup: THREE.Group;
-  private placedEntries = new Map<string, { root: THREE.Group; assetId: string }>();
+  /** Imported buildings outside the window wall: no shadow casting, excluded from AO. */
+  private exteriorAssetsGroup: THREE.Group;
+  private placedEntries = new Map<string, { root: THREE.Group; assetId: string; zone: AssetZone }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
   private isSoftwareGl: boolean;
   private callbacks: StudioEngineCallbacks;
@@ -335,6 +339,9 @@ export class StudioEngine {
     this.placedAssetsGroup = new THREE.Group();
     this.placedAssetsGroup.name = 'PlacedAssetsGroup';
     this.scene.add(this.placedAssetsGroup);
+    this.exteriorAssetsGroup = new THREE.Group();
+    this.exteriorAssetsGroup.name = 'ExteriorBuildingsGroup';
+    this.scene.add(this.exteriorAssetsGroup);
 
     // Primary Exterior DirectionalLight (sole shadow caster for high performance & crisp window bands)
     const sCfg =
@@ -915,8 +922,9 @@ export class StudioEngine {
 
   public async importModelFiles(
     files: FileList | File[],
+    options: LoadModelOptions = {},
   ): Promise<ImportedAssetMeta> {
-    return this.assetLibrary.importFiles(files);
+    return this.assetLibrary.importFiles(files, options);
   }
 
   public async importTreeFiles(
@@ -1045,7 +1053,7 @@ export class StudioEngine {
   public removeImportedAsset(assetId: string): void {
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
       if (entry.assetId === assetId) {
-        this.placedAssetsGroup.remove(entry.root);
+        entry.root.removeFromParent();
         this.placedEntries.delete(instId);
       }
     }
@@ -1069,15 +1077,17 @@ export class StudioEngine {
     const activeIds = new Set(instances.map((i) => i.id));
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
       if (!activeIds.has(instId)) {
-        this.placedAssetsGroup.remove(entry.root);
+        entry.root.removeFromParent();
         this.placedEntries.delete(instId);
       }
     }
 
+    let exteriorChanged = false;
     for (const inst of instances) {
+      const zone = inst.zone ?? 'interior';
       let entry = this.placedEntries.get(inst.id);
-      if (entry && entry.assetId !== inst.assetId) {
-        this.placedAssetsGroup.remove(entry.root);
+      if (entry && (entry.assetId !== inst.assetId || entry.zone !== zone)) {
+        entry.root.removeFromParent();
         this.placedEntries.delete(inst.id);
         entry = undefined;
       }
@@ -1088,8 +1098,23 @@ export class StudioEngine {
         const wrapper = new THREE.Group();
         wrapper.name = `PlacedAsset_${inst.id}`;
         wrapper.add(clone);
-        this.placedAssetsGroup.add(wrapper);
-        entry = { root: wrapper, assetId: inst.assetId };
+        if (zone === 'exterior') {
+          // Buildings are big: casting into the sun shadow map would cost a lot and
+          // could darken the classroom. They still receive shadows and skip GTAO
+          // like the rest of the exterior.
+          wrapper.traverse((obj) => {
+            obj.userData.excludeFromAO = true;
+            const mesh = obj as THREE.Mesh;
+            if (mesh.isMesh) {
+              mesh.castShadow = false;
+              mesh.receiveShadow = true;
+            }
+          });
+          this.exteriorAssetsGroup.add(wrapper);
+        } else {
+          this.placedAssetsGroup.add(wrapper);
+        }
+        entry = { root: wrapper, assetId: inst.assetId, zone };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -1103,7 +1128,16 @@ export class StudioEngine {
       );
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
+      if (zone === 'exterior') {
+        // Keep the building's nearest point outside the window wall whatever the
+        // rotation and scale (the position slider alone cannot guarantee that).
+        entry.root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(entry.root);
+        if (!box.isEmpty()) entry.root.position.x += computeExteriorPushX(box.max.x);
+        exteriorChanged = true;
+      }
     }
+    if (exteriorChanged) this.sunShadowDirty = true;
   }
 
   public syncSlotReplacements(slots: SlotReplacementMap): void {
