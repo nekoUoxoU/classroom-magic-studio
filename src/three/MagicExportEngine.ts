@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { computeCircleSpinPivotUv, computeExportSpinAngle } from '../studio/magicSpin';
 import JSZip from 'jszip';
 import { computeCenterOutBurnRadius, directionToShaderCode } from '../studio/magicBurn';
+import { resolveMagicBurnPalette } from '../studio/magicBurnPalette';
 import {
   MAGIC_SHEET_ASPECT,
   computeCameraFrustum,
@@ -17,6 +18,7 @@ import type {
 } from '../studio/magicExportTypes';
 import type { MagicSettings } from '../studio/types';
 import {
+  applyMagicBurnPalette,
   attachMagicBurnShader,
   createMagicBurnShaderUniforms,
   getCircleTextureSpan,
@@ -351,6 +353,7 @@ export class MagicExportEngine {
       uniforms.uCircleSpinAngle.value = computeExportSpinAngle(config, magicSettings, time);
       uniforms.uBurnProgress.value = progress;
       uniforms.uBurnAction.value = config.action === 'disappear' ? 1.0 : 0.0;
+      applyMagicBurnPalette(uniforms, resolveMagicBurnPalette(magicSettings.burnColor, config.action));
       uniforms.uBurnDir.value = directionToShaderCode(magicSettings.burnDirection);
       uniforms.uBurnRadius.value = computeCenterOutBurnRadius(magicSettings);
       uniforms.uBurnEdgeWidth.value = magicSettings.burnEdgeWidth;

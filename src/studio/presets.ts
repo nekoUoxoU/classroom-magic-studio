@@ -361,6 +361,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     burnIrregularity: 0.55,
     burnGlowEnabled: true,
     circleGlowEnabled: true,
+    burnColor: 'redOrange',
+    spinOnAppear: true,
     circleLightEnabled: true,
     circleLightIntensity: 1,
     circleLightShadows: true,

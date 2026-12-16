@@ -71,6 +71,14 @@ import {
 } from '../studio/magicSparks';
 import type { CandleRig } from './classroomBuilder';
 import {
+  MAGIC_BURN_COLOR_DEFAULT,
+  MAGIC_BURN_PALETTES,
+  resolveMagicBurnPalette,
+  type MagicBurnPalette,
+} from '../studio/magicBurnPalette';
+
+const DEFAULT_BURN_PALETTE = MAGIC_BURN_PALETTES[MAGIC_BURN_COLOR_DEFAULT];
+import {
   type PaperSheetShape,
   buildPaperContactShadowTexture,
   buildPaperOverlayGeometry,
@@ -331,6 +339,26 @@ export interface MagicBurnShaderUniforms {
   /** "発動" flash at the circle centre (0 = none; the export never sets it). */
   uFlash: { value: number };
   uFlashColor: { value: THREE.Color };
+  /** Burn Away colours (studio/magicBurnPalette): char / trail / crest diffuse, deep / mid / core fire. */
+  uBurnCharColor: { value: THREE.Vector3 };
+  uBurnTrailColor: { value: THREE.Vector3 };
+  uBurnCrestColor: { value: THREE.Vector3 };
+  uBurnFireDeep: { value: THREE.Vector3 };
+  uBurnFireMid: { value: THREE.Vector3 };
+  uBurnFireCore: { value: THREE.Vector3 };
+}
+
+/** Writes a burn palette into the burn shader uniforms. */
+export function applyMagicBurnPalette(
+  uniforms: MagicBurnShaderUniforms,
+  palette: MagicBurnPalette,
+): void {
+  uniforms.uBurnCharColor.value.set(...palette.char);
+  uniforms.uBurnTrailColor.value.set(...palette.trail);
+  uniforms.uBurnCrestColor.value.set(...palette.crest);
+  uniforms.uBurnFireDeep.value.set(...palette.deep);
+  uniforms.uBurnFireMid.value.set(...palette.mid);
+  uniforms.uBurnFireCore.value.set(...palette.core);
 }
 
 export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
@@ -349,6 +377,12 @@ export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
     uBurnRadius: { value: 0.45 },
     uFlash: { value: 0.0 },
     uFlashColor: { value: new THREE.Color(1.0, 0.3, 0.07) },
+    uBurnCharColor: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.char) },
+    uBurnTrailColor: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.trail) },
+    uBurnCrestColor: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.crest) },
+    uBurnFireDeep: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.deep) },
+    uBurnFireMid: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.mid) },
+    uBurnFireCore: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.core) },
   };
 }
 
@@ -412,6 +446,12 @@ export function attachMagicBurnShader(
       uniform float uBurnRadius;
       uniform float uFlash;
       uniform vec3 uFlashColor;
+      uniform vec3 uBurnCharColor;
+      uniform vec3 uBurnTrailColor;
+      uniform vec3 uBurnCrestColor;
+      uniform vec3 uBurnFireDeep;
+      uniform vec3 uBurnFireMid;
+      uniform vec3 uBurnFireCore;
 
       float burnHash(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -526,9 +566,9 @@ export function attachMagicBurnShader(
       float burnFlicker = 0.80 + 0.20 * sin(uBurnTime * 9.5 + burnCoarse * 12.0 + burnFine * 6.0);
       float burnSpark = smoothstep(0.56, 0.86, burnFine) * burnFlicker;
 
-      vec3 burnCharColor = vec3(0.09, 0.04, 0.02);
-      vec3 burnCrestColor = vec3(0.96, 0.44, 0.10);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.07, 0.025), burnTrailGlow * 0.48 * burnActiveEnv * runePresence);
+      vec3 burnCharColor = uBurnCharColor;
+      vec3 burnCrestColor = uBurnCrestColor;
+      diffuseColor.rgb = mix(diffuseColor.rgb, uBurnTrailColor, burnTrailGlow * 0.48 * burnActiveEnv * runePresence);
       float burnRimMix = clamp(burnCharBand * 0.82 * burnActiveEnv * runePresence, 0.0, 1.0);
       diffuseColor.rgb = mix(diffuseColor.rgb, burnCharColor, burnRimMix * (1.0 - burnEmberCrest * 0.55));
       if (uBurnGlowEnabled > 0.5) {
@@ -552,9 +592,9 @@ export function attachMagicBurnShader(
         totalEmissiveRadiance *= burnRevealMask;
       }
       if (uBurnGlowEnabled > 0.5 && burnActiveEnv > 0.001 && runePresence > 0.001) {
-        vec3 fireDeep = vec3(0.95, 0.18, 0.02);
-        vec3 fireGold = vec3(1.0, 0.54, 0.10);
-        vec3 fireCore = vec3(1.0, 0.88, 0.52);
+        vec3 fireDeep = uBurnFireDeep;
+        vec3 fireGold = uBurnFireMid;
+        vec3 fireCore = uBurnFireCore;
         vec3 edgeFire = mix(fireDeep, fireGold, clamp(burnEmberCrest * 1.15, 0.0, 1.0));
         edgeFire = mix(edgeFire, fireCore, clamp(pow(burnEmberCrest, 2.5) * (0.58 + 0.42 * burnSpark), 0.0, 1.0));
         float edgeEmissionStrength = (burnEmberCrest * (1.55 + 0.55 * burnSpark) + burnCharBand * 0.42) * burnActiveEnv * runePresence;
@@ -1182,6 +1222,10 @@ export class RitualPaperRig {
     this.burnUniforms.uBurnProgress.value = this.burnRuntime.progress;
     this.burnUniforms.uBurnAction.value =
       this.burnRuntime.action === 'disappear' ? 1.0 : 0.0;
+    applyMagicBurnPalette(
+      this.burnUniforms,
+      resolveMagicBurnPalette(this.latestSettings?.burnColor, this.burnRuntime.action),
+    );
   }
 
   public syncState(

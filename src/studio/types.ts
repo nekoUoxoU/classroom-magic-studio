@@ -1,3 +1,4 @@
+import type { MagicBurnColorId } from './magicBurnPalette';
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight';
 
 export type CameraMode = 'overhead' | 'angle' | 'closeup' | 'free';
@@ -292,6 +293,10 @@ export interface MagicSettings {
   burnIrregularity: number; // 0.0 - 1.0
   burnGlowEnabled: boolean;
   circleGlowEnabled: boolean;
+  /** Colour of the appear burn (front, afterglow, char). Optional: older settings use the original red-orange. */
+  burnColor?: MagicBurnColorId;
+  /** Spin while the appear animation plays (default on). Off: no spin until the appear completes. */
+  spinOnAppear?: boolean;
 
   // Magic circle light on its surroundings (a real light at the circle centre)
   /** Steady light on the surroundings, following the glow / appear / burn. Default off. */

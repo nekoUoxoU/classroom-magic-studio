@@ -41,6 +41,12 @@ import {
   MAGIC_SPIN_SPEED_MIN_DEG,
   clampSpinSettings,
 } from '../studio/magicSpin';
+import {
+  MAGIC_BURN_COLOR_DEFAULT,
+  MAGIC_BURN_COLOR_IDS,
+  MAGIC_BURN_COLOR_LABELS,
+  paletteSwatchCss,
+} from '../studio/magicBurnPalette';
 import type { MagicBurnAction, MagicSettings, PaperImageFit } from '../studio/types';
 import { MagicExportSection } from './MagicExportSection';
 import { PaperImagePreview } from './PaperImagePreview';
@@ -938,6 +944,49 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             </div>
           </div>
 
+          {/* Appear burn colour (burn front / afterglow only; ink, glow, light, sparks unchanged) */}
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-zinc-200">出現時の燃焼色</span>
+            <div className="grid grid-cols-5 gap-1" role="group" aria-label="出現時の燃焼色">
+              {MAGIC_BURN_COLOR_IDS.map((id) => {
+                const active = (magic.burnColor ?? MAGIC_BURN_COLOR_DEFAULT) === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={!magic.visible}
+                    onClick={() => onUpdateMagic({ burnColor: id })}
+                    title={MAGIC_BURN_COLOR_LABELS[id]}
+                    className={`flex flex-col items-center gap-1 py-1.5 px-1 text-[10px] font-medium rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                      active
+                        ? 'bg-[#2a2416] border-[#e5a93c] text-zinc-100'
+                        : 'bg-[#171b24] border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/20"
+                      style={{ background: paletteSwatchCss(id) }}
+                      aria-hidden="true"
+                    />
+                    <span className="leading-none whitespace-nowrap">{MAGIC_BURN_COLOR_LABELS[id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              出現時の燃焼（境界・残光・焦げ）の色だけが変わります。魔法陣の線・発光色・周囲の光・火の粉の色は変わりません。
+            </p>
+          </div>
+
+          <MiniToggle
+            id="toggle-magic-spin-on-appear"
+            label="出現時に回転する"
+            description="OFFにすると出現アニメーション中は回転しません（出現・燃焼の進行は同じ）"
+            checked={magic.spinOnAppear !== false}
+            onChange={(v) => onUpdateMagic({ spinOnAppear: v })}
+          />
+
           {/* Spin: speed / ease in / ease out (clockwise, fixed). Starts with the appear. */}
           <div className="space-y-0.5">
             <MiniSlider
@@ -1013,9 +1062,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             <p className="text-[10px] text-zinc-500 leading-relaxed">
               {spin.speedDegPerSec <= 0
                 ? '回転速度が0°/秒のため回転しません（出現・燃焼・発光は通常どおり動作します）。'
-                : magic.spinAfterAppear === 'stop'
-                  ? '出現の開始と同時にイーズインで回り始め、出現が完了する瞬間にイーズアウトで止まります（消失中も止まったまま）。'
-                  : '出現の開始と同時にイーズインで回り始め、出現の完了後も回り続けます。'}
+                : magic.spinOnAppear === false
+                  ? magic.spinAfterAppear === 'stop'
+                    ? '「出現時に回転する」がOFFで出現後も「停止」のため、回転しません。'
+                    : '出現中は回転せず、出現が完了した瞬間からイーズインで回り始めます。'
+                  : magic.spinAfterAppear === 'stop'
+                    ? '出現の開始と同時にイーズインで回り始め、出現が完了する瞬間にイーズアウトで止まります（消失中も止まったまま）。'
+                    : '出現の開始と同時にイーズインで回り始め、出現の完了後も回り続けます。'}
               燃焼エフェクトは回転の影響を受けません。
             </p>
           </div>

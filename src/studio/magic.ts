@@ -1,3 +1,4 @@
+import { resolveMagicBurnColorId } from './magicBurnPalette';
 import { DESK_DIMENSIONS, clamp } from './presets';
 import { sanitizeCircleLightIntensity } from './magicLight';
 import { sanitizeFlashSize, sanitizeFlashStrength, sanitizeSparkAmount } from './magicSparks';
@@ -331,6 +332,8 @@ export function clampMagicSettings(
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),
     burnGlowEnabled: Boolean(patch.burnGlowEnabled ?? prev.burnGlowEnabled),
     circleGlowEnabled: Boolean(patch.circleGlowEnabled ?? prev.circleGlowEnabled),
+    burnColor: resolveMagicBurnColorId(patch.burnColor ?? prev.burnColor),
+    spinOnAppear: (patch.spinOnAppear ?? prev.spinOnAppear) !== false,
     // Missing values (settings from before these options) fall back to the defaults.
     circleLightEnabled: Boolean(patch.circleLightEnabled ?? prev.circleLightEnabled ?? true),
     circleLightIntensity: sanitizeCircleLightIntensity(patch.circleLightIntensity ?? prev.circleLightIntensity),

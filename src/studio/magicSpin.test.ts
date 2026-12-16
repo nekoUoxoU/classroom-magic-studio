@@ -402,3 +402,56 @@ test('spin: pivot follows the circle offset (canvas y down -> uv y up)', () => {
   close(p.y, 0.3);
 });
 
+
+test('出現時に回転する: on (default / missing) keeps the exact former plan', () => {
+  for (const mode of ['continue', 'stop'] as const) {
+    const base = createCanonicalSpinTrack(spinSettings({ spinAfterAppear: mode }), 2.4);
+    for (const flag of [true, undefined]) {
+      const track = createCanonicalSpinTrack(
+        spinSettings({ spinAfterAppear: mode, spinOnAppear: flag }),
+        2.4,
+      );
+      assert.deepEqual(track, base);
+    }
+  }
+  assert.equal(DEFAULT_STUDIO_STATE.magic.spinOnAppear, true);
+});
+
+test('出現時に回転する OFF: angle 0 during the appear; continue starts at completion with its ease-in', () => {
+  const d = 2.4;
+  const off = createCanonicalSpinTrack(spinSettings({ spinOnAppear: false }), d);
+  for (let t = 0; t <= d; t += 0.05) {
+    assert.equal(evaluateSpinTrack(off, t).angle, 0);
+    assert.equal(evaluateSpinTrack(off, t).velocity, 0);
+  }
+  // After the completion: the same ease-in curve as an appear-start spin, shifted by d.
+  const on = createCanonicalSpinTrack(spinSettings(), d);
+  for (const u of [0.1, 0.4, 0.8, 2, 7]) {
+    close(evaluateSpinTrack(off, d + u).angle, evaluateSpinTrack(on, u).angle, 1e-9);
+  }
+  // 'stop' + OFF never turns.
+  const stopOff = createCanonicalSpinTrack(spinSettings({ spinOnAppear: false, spinAfterAppear: 'stop' }), d);
+  for (const t of [0, 1, d, d + 3]) assert.equal(evaluateSpinTrack(stopOff, t).angle, 0);
+  // Export uses the same track: OFF → 0 during an appear clip.
+  const cfg = { action: 'appear' as const, durationSec: d, startProgress: 0, endProgress: 1 };
+  for (const t of [0, 0.7, 1.9]) {
+    assert.equal(computeExportSpinAngle(cfg, spinSettings({ spinOnAppear: false }), t), 0);
+  }
+});
+
+test('出現時に回転する switched off mid-appear: no jump, rests, then resumes at completion', () => {
+  const d = computeMagicBurnDurationSec(1);
+  const on = spinSettings();
+  const offSettings = spinSettings({ spinOnAppear: false });
+  const track = createCanonicalSpinTrack(on, d);
+  let rt = triggerMagicBurnAction(createInitialMagicBurnRuntime(), 'appear');
+  const res = runLive(rt, 0, track, 1.0, 1);
+  rt = res.rt;
+  const t = res.clock;
+  const re = replanSpinTrack(track, t, offSettings, rt, d);
+  close(evaluateSpinTrack(re, t).angle, evaluateSpinTrack(track, t).angle, 1e-12);
+  const restAngle = evaluateSpinTrack(re, t + 0.8).angle;
+  close(evaluateSpinTrack(re, d - 0.01).angle, restAngle, 1e-9);
+  assert.ok(evaluateSpinTrack(re, d + 2).angle > restAngle + 0.1);
+  assert.notEqual(computeSpinPlanKey(on, d), computeSpinPlanKey(offSettings, d));
+});

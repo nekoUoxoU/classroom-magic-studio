@@ -46,8 +46,13 @@ const TWO_PI = Math.PI * 2;
 
 export type MagicSpinSettings = Pick<
   MagicSettings,
-  'spinSpeedDegPerSec' | 'spinEaseInSec' | 'spinEaseOutSec' | 'spinAfterAppear'
+  'spinSpeedDegPerSec' | 'spinEaseInSec' | 'spinEaseOutSec' | 'spinAfterAppear' | 'spinOnAppear'
 >;
+
+/** "出現時に回転する": on unless explicitly false (older settings keep spinning on appear). */
+export function spinsDuringAppear(settings: Pick<MagicSettings, 'spinOnAppear'>): boolean {
+  return settings.spinOnAppear !== false;
+}
 
 export interface ClampedSpinSettings {
   speedDegPerSec: number;
@@ -200,6 +205,19 @@ export function createCanonicalSpinTrack(
   if (!(omega > 0)) {
     return { startTime: 0, startAngle: 0, startVel: 0, segments: [] };
   }
+  if (!spinsDuringAppear(settings)) {
+    // No spin while the appear plays. 'continue' starts turning (with its ease-in) at the
+    // appear completion; 'stop' never turns.
+    if (settings.spinAfterAppear === 'stop') {
+      return { startTime: 0, startAngle: 0, startVel: 0, segments: [] };
+    }
+    return {
+      startTime: 0,
+      startAngle: 0,
+      startVel: 0,
+      segments: [{ t0: Math.max(0, appearDurationSec), targetVel: omega, durSec: spin.easeInSec }],
+    };
+  }
   if (settings.spinAfterAppear === 'stop') {
     const eases = computeStopModeEases(spin, appearDurationSec);
     const d = Math.max(0, appearDurationSec);
@@ -246,6 +264,16 @@ export function replanSpinTrack(
     durSec: target >= cur.velocity ? spin.easeInSec : spin.easeOutSec,
   });
 
+  const d = Math.max(0, appearDurationSec);
+  if (!spinsDuringAppear(settings) && runtime.action === 'appear' && runtime.status !== 'completed' && t < d) {
+    // Switched off mid-appear: come to rest, then (in 'continue') start at the appear completion.
+    const segments: SpinSegment[] = [{ t0: t, targetVel: 0, durSec: spin.easeOutSec }];
+    if (settings.spinAfterAppear !== 'stop' && omega > 0) {
+      segments.push({ t0: Math.max(d, t + spin.easeOutSec), targetVel: omega, durSec: spin.easeInSec });
+    }
+    return { ...base, segments };
+  }
+
   if (settings.spinAfterAppear === 'stop') {
     const appearRunning = runtime.action === 'appear' && runtime.status !== 'completed';
     const eases = computeStopModeEases(spin, appearDurationSec);
@@ -270,7 +298,7 @@ export function computeSpinPlanKey(
   appearDurationSec: number,
 ): string {
   const spin = clampSpinSettings(settings);
-  return `${settings.spinAfterAppear}|${spin.speedDegPerSec}|${spin.easeInSec}|${spin.easeOutSec}|${appearDurationSec}`;
+  return `${spinsDuringAppear(settings) ? 1 : 0}|${settings.spinAfterAppear}|${spin.speedDegPerSec}|${spin.easeInSec}|${spin.easeOutSec}|${appearDurationSec}`;
 }
 
 /** Wraps an angle into [0, 2π) so the shader never sees huge values (float precision). */
