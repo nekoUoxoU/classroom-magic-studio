@@ -1563,8 +1563,8 @@ varying float vTop;
 varying float vHot;
 void main() {
   vBright = iShape.z;
-  // How much the camera looks straight down (1 = top view): embers get a little larger and
-  // brighter there, where they sit over the bright paper and look smallest.
+  // How much the camera looks straight down (1 = top view): embers get a little brighter
+  // there (same size), where they sit over the bright paper.
   vec3 upView = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
   vTop = smoothstep(0.55, 0.92, upView.z);
   vBright *= 1.0 + 0.2 * vTop;
@@ -1584,7 +1584,7 @@ void main() {
   float sp = length(vv.xy);
   vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
   float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
-  float size = iShape.x * (1.0 + 0.2 * vTop);
+  float size = iShape.x;
   float minS = px * 2.5;
   if (size < minS) {
     vBright *= (size * size) / (minS * minS);
