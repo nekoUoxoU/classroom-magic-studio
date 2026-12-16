@@ -39,7 +39,7 @@ export const CIRCLE_LIGHT_EMBER_SUM_REF = 40;
 export const CIRCLE_LIGHT_MAX_CD = 0.8;
 /** Smoothing time constants (s). */
 export const CIRCLE_LIGHT_ATTACK_SEC = 0.08;
-export const CIRCLE_LIGHT_RELEASE_SEC = 0.35;
+export const CIRCLE_LIGHT_RELEASE_SEC = 0.6;
 /** The appear light starts fading at this point of the appear animation (progress)... */
 export const CIRCLE_LIGHT_APPEAR_FADE_FROM = 0.65;
 /** ...and fades this fast (its own smoothing; the flash keeps the slow release). */

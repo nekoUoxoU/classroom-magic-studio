@@ -154,7 +154,7 @@ test('candle shadows: away from the light, widening, long for candles taller tha
   assert.ok(CANDLE_SHADOW_MAX >= 0.8);
 });
 
-test('appear and flash light (and their candle shadows) are gone within a second', () => {
+test('appear light (and its candle shadows) gone within a second; the flash shadows a little later', () => {
   const done = { action: 'appear', status: 'completed', progress: 1 } as unknown as Parameters<
     typeof computeAppearLightLevel
   >[0];
@@ -171,7 +171,9 @@ test('appear and flash light (and their candle shadows) are gone within a second
     flash = smoothCircleLight(flash, 0, dt);
   }
   assert.ok(computeCandleShadowDarkness(appear) < 0.05, `appear shadow ${appear}`);
-  assert.ok(computeCandleShadowDarkness(flash) < 0.05, `flash light fades as quickly (${flash})`);
+  assert.ok(flash > appear, 'the flash (and its shadows) lingers a little longer');
+  for (let t = 1.0; t < 2.0; t += dt) flash = smoothCircleLight(flash, 0, dt);
+  assert.ok(computeCandleShadowDarkness(flash) < 0.05, `flash shadows gone within 2 s (${flash})`);
   // Both parts together saturate like before.
   assert.ok(Math.abs(combineCircleLight(0.2, 0.3, 1) - combineCircleLight(0.5, 0, 1)) < 1e-9);
 });
