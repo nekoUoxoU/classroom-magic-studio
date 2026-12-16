@@ -1576,7 +1576,7 @@ void main() {
   float sp = length(vv.xy);
   vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
   float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
-  float size = iShape.x * (1.0 + 0.3 * vTop);
+  float size = iShape.x * (1.0 + 0.2 * vTop);
   float minS = px * 2.5;
   if (size < minS) {
     vBright *= (size * size) / (minS * minS);
