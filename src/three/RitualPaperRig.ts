@@ -1552,8 +1552,17 @@ varying float vSoft;
 varying float vWaver;
 varying vec3 vForm;
 varying float vGrow;
+varying float vTop;
+varying float vHot;
 void main() {
   vBright = iShape.z;
+  // How much the camera looks straight down (1 = top view): embers get a little larger and
+  // brighter there, where they sit over the bright paper and look smallest.
+  vec3 upView = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
+  vTop = smoothstep(0.55, 0.92, upView.z);
+  vBright *= 1.0 + 0.2 * vTop;
+  // A few of the tiniest embers (~1 in 7 of them) burn hot enough for a touch of bloom.
+  vHot = (iShape.x < 0.0034 && fract(iShape.w * 7.31) < 0.15) ? 1.0 : 0.0;
   vForm = vec3(iForm.x, cos(iForm.y), sin(iForm.y));
   vWaver = iShape.y;
   vColor = iColor;
@@ -1567,7 +1576,7 @@ void main() {
   float sp = length(vv.xy);
   vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
   float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
-  float size = iShape.x;
+  float size = iShape.x * (1.0 + 0.3 * vTop);
   float minS = px * 2.5;
   if (size < minS) {
     vBright *= (size * size) / (minS * minS);
@@ -1601,6 +1610,8 @@ varying float vSoft;
 varying float vWaver;
 varying vec3 vForm;
 varying float vGrow;
+varying float vTop;
+varying float vHot;
 void main() {
   float d2 = dot(vUv, vUv);
   if (d2 >= 1.0) discard;
@@ -1615,10 +1626,14 @@ void main() {
   float ra = sqrt(max(vForm.x, 1.0));
   float d = length(vec2(q.x / ra, q.y * ra));
   float core = 1.0 - smoothstep(cr * 0.75, cr, d);
-  vec3 coreCol = vColor * vec3(1.0, 1.08, 1.0);
+  // Hot ones: the core alone goes over the bloom threshold (a small red-orange halo).
+  vec3 coreCol = vColor * vec3(1.0, 1.08, 1.0) * mix(1.0, 4.0, vHot);
   vec3 col = vColor * 0.42 * glow + coreCol * core;
-  float cover = core * 0.85 + glow * 0.18;
-  gl_FragColor = vec4(col * (vBright * uIntensity), cover * min(1.0, vBright * 1.4));
+  // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
+  // off from bright paper (a little stronger in the top view).
+  float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
+  float cover = core + glow * 0.18 + rim * (0.22 + 0.16 * vTop);
+  gl_FragColor = vec4(col * (vBright * uIntensity), min(cover, 1.0) * min(1.0, vBright * 1.4));
 }
 `;
 
