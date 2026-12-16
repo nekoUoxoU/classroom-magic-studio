@@ -102,16 +102,16 @@ export const EMBER_LIFE_MIN_SEC = 2.0;
 export const EMBER_LIFE_MAX_SEC = 3.8;
 
 /**
- * Fixed ember colours (linear RGB). Each ember picks one family at random (yellow 20 %,
- * orange 40 %, red 40 %), keeps it while bright, and cools to deep red as it fades. The
- * yellow is a saturated amber, never white.
+ * Fixed ember colours (linear RGB), chosen by "heat" (0..1, see computeEmberHeat): hot embers
+ * (bright, young, near the circle centre) are a saturated amber yellow (never white), cooler
+ * ones orange, most red-orange; all cool to deep red as they fade.
  */
-export const EMBER_COLOR_YELLOW: readonly [number, number, number] = [1.0, 0.58, 0.09];
-export const EMBER_COLOR_ORANGE: readonly [number, number, number] = [1.0, 0.27, 0.04];
-export const EMBER_COLOR_RED: readonly [number, number, number] = [0.95, 0.1, 0.025];
+export const EMBER_COLOR_YELLOW: readonly [number, number, number] = [1.0, 0.55, 0.085];
+export const EMBER_COLOR_ORANGE: readonly [number, number, number] = [1.0, 0.24, 0.036];
+export const EMBER_COLOR_RED_ORANGE: readonly [number, number, number] = [1.0, 0.14, 0.026];
 export const EMBER_COLOR_END: readonly [number, number, number] = [0.45, 0.05, 0.012];
-export const EMBER_YELLOW_SHARE = 0.07;
-export const EMBER_ORANGE_SHARE = 0.465;
+/** Heat of the orange stop (below: towards red-orange, above: towards yellow). */
+export const EMBER_HEAT_ORANGE = 0.6;
 /** Core ellipse: largest length / width ratio. */
 export const EMBER_CORE_ASPECT_MAX = 2.2;
 
@@ -214,7 +214,7 @@ export function emitSparkBurst(
     // Core shape: about a third round, the rest ellipses of varied length.
     const e = random();
     pool.axis[i * 3 + 2] = e < 0.35 ? 1 : 1 + (EMBER_CORE_ASPECT_MAX - 1) * Math.pow((e - 0.35) / 0.65, 1.3);
-    writeEmberColor(pool, i);
+    writeEmberColor(pool, i, computeEmberHeat(0, 0, pool.shape[i * 4 + 2], pool.axis[i * 3 + 1]));
   }
 }
 
@@ -230,26 +230,43 @@ const lerp3 = (
   out[o + 2] = a[2] + (b[2] - a[2]) * t;
 };
 
-/** The colour family an ember's pick (0..1) selects. */
-export function emberColorFamily(pick: number): readonly [number, number, number] {
-  if (pick < EMBER_YELLOW_SHARE) return EMBER_COLOR_YELLOW;
-  if (pick < EMBER_YELLOW_SHARE + EMBER_ORANGE_SHARE) return EMBER_COLOR_ORANGE;
-  return EMBER_COLOR_RED;
+const smooth = (a: number, b: number, x: number) => {
+  const k = clamp((x - a) / (b - a), 0, 1);
+  return k * k * (3 - 2 * k);
+};
+
+/**
+ * Heat 0..1 of an ember: high near the circle centre (`radial` = distance / circle radius),
+ * for bright embers (`brightness` = its base brightness, 0.6..1.35) and while young
+ * (`ageNorm`), plus a small per-ember jitter (`pick` 0..1). Most embers end up cool.
+ */
+export function computeEmberHeat(radial: number, ageNorm: number, brightness: number, pick: number): number {
+  const near = 1 - smooth(0.0, 0.45, radial);
+  const bright = 0.55 + 0.45 * clamp((brightness - 0.6) / 0.75, 0, 1);
+  const young = 1 - smooth(0.04, 0.32, ageNorm);
+  const heat = near * bright * young;
+  return clamp(heat * heat * (1.6 - 0.6 * heat) + (pick - 0.5) * 0.12, 0, 1);
 }
 
 /**
- * Colour at normalised age `t` for an ember of colour family `pick`, with a slight per-ember
- * `shade` (-1..1): its own colour while bright, cooling to deep red over the second half.
+ * Colour at normalised age `t` for an ember of the given heat, with a slight per-ember
+ * `shade` (-1..1): red-orange -> orange -> amber yellow by heat, cooling to deep red over
+ * the second half of its life.
  */
-export function computeEmberColor(t: number, shade: number, pick: number, out: Float32Array, o = 0): void {
-  const base = emberColorFamily(pick);
+export function computeEmberColor(t: number, shade: number, heat: number, out: Float32Array, o = 0): void {
+  const h = clamp(heat, 0, 1);
+  if (h < EMBER_HEAT_ORANGE) lerp3(EMBER_COLOR_RED_ORANGE, EMBER_COLOR_ORANGE, h / EMBER_HEAT_ORANGE, out, o);
+  else lerp3(EMBER_COLOR_ORANGE, EMBER_COLOR_YELLOW, (h - EMBER_HEAT_ORANGE) / (1 - EMBER_HEAT_ORANGE), out, o);
   const k = clamp((clamp(t, 0, 1) - 0.4) / 0.6, 0, 1);
-  lerp3(base, EMBER_COLOR_END, k * k, out, o);
-  out[o + 1] = Math.max(0, out[o + 1] * (1 + 0.15 * shade));
+  const k2 = k * k;
+  out[o] += (EMBER_COLOR_END[0] - out[o]) * k2;
+  out[o + 1] += (EMBER_COLOR_END[1] - out[o + 1]) * k2;
+  out[o + 2] += (EMBER_COLOR_END[2] - out[o + 2]) * k2;
+  out[o + 1] = Math.max(0, out[o + 1] * (1 + 0.12 * shade));
 }
 
-function writeEmberColor(pool: SparkPool, i: number): void {
-  computeEmberColor(sparkAgeNorm(pool, i), pool.axis[i * 3], pool.axis[i * 3 + 1], pool.color, i * 3);
+function writeEmberColor(pool: SparkPool, i: number, heat: number): void {
+  computeEmberColor(sparkAgeNorm(pool, i), pool.axis[i * 3], heat, pool.color, i * 3);
 }
 
 /**
@@ -310,7 +327,12 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
       pool.pos[o + 1] = field.floorY;
       if (pool.vel[o + 1] < 0) pool.vel[o + 1] = 0;
     }
-    writeEmberColor(pool, i);
+    const rNow = Math.hypot(pool.pos[o] - field.x, pool.pos[o + 2] - field.z) / R;
+    writeEmberColor(
+      pool,
+      i,
+      computeEmberHeat(rNow, sparkAgeNorm(pool, i), pool.shape[i * 4 + 2], pool.axis[i * 3 + 1]),
+    );
   }
 }
 

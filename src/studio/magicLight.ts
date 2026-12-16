@@ -40,8 +40,8 @@ export const CIRCLE_LIGHT_MAX_CD = 0.8;
 /** Smoothing time constants (s). */
 export const CIRCLE_LIGHT_ATTACK_SEC = 0.08;
 export const CIRCLE_LIGHT_RELEASE_SEC = 0.35;
-/** After the appear completes, the light holds this long before it fades... */
-export const CIRCLE_LIGHT_APPEAR_HOLD_SEC = 0.15;
+/** The appear light starts fading at this point of the appear animation (progress)... */
+export const CIRCLE_LIGHT_APPEAR_FADE_FROM = 0.65;
 /** ...and fades this fast (its own smoothing; the flash keeps the slow release). */
 export const CIRCLE_LIGHT_APPEAR_RELEASE_SEC = 0.35;
 
@@ -56,16 +56,19 @@ const smoothstep = (e0: number, e1: number, x: number) => {
 };
 
 /**
- * Appear part (0..1): rises with the appear, holds `CIRCLE_LIGHT_APPEAR_HOLD_SEC` after it
- * completes, then 0 (the smoothing turns that into a slow fade). Never on for a disappear or
- * at rest. `sinceAppearDoneSec` = seconds since this appear completed.
+ * Appear part (0..1): rises with the appear and fades over its last third (from
+ * `CIRCLE_LIGHT_APPEAR_FADE_FROM`), so it is nearly gone when the appear completes; 0 after
+ * that. Never on for a disappear or at rest. `_sinceAppearDoneSec` (seconds since this
+ * appear completed) is kept for callers but no longer used.
  */
-export function computeAppearLightLevel(burn: MagicBurnRuntimeState, sinceAppearDoneSec: number): number {
+export function computeAppearLightLevel(burn: MagicBurnRuntimeState, _sinceAppearDoneSec: number): number {
   if (burn.action !== 'appear') return 0;
   if (burn.status === 'playing' || burn.status === 'paused') {
-    return smoothstep(0, 0.3, clamp(burn.progress, 0, 1));
+    // Rises over the first 30 %, starts fading at 65 % and is nearly gone by the end.
+    const p = clamp(burn.progress, 0, 1);
+    return smoothstep(0, 0.3, p) * (1 - smoothstep(CIRCLE_LIGHT_APPEAR_FADE_FROM, 1, p));
   }
-  if (burn.status === 'completed') return sinceAppearDoneSec < CIRCLE_LIGHT_APPEAR_HOLD_SEC ? 1 : 0;
+  if (burn.status === 'completed') return 0;
   return 0;
 }
 

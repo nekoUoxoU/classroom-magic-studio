@@ -5,7 +5,7 @@ import { clampMagicSettings } from './magic';
 import {
   CANDLE_SHADOW_MAX,
   CIRCLE_LIGHT_APPEAR_CD,
-  CIRCLE_LIGHT_APPEAR_HOLD_SEC,
+  CIRCLE_LIGHT_APPEAR_FADE_FROM,
   CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
   CIRCLE_LIGHT_COLOR_HEX,
   CIRCLE_LIGHT_HEIGHT_M,
@@ -82,13 +82,15 @@ test('light colour is a fixed warm red-orange', () => {
   assert.ok(r === 255 && g < 0.45 * r && b < 0.2 * r);
 });
 
-test('appear light: rises with the appear, holds briefly, then off; never for disappear / rest', () => {
+test('appear light: rises with the appear, fades before it ends, off after; never for disappear / rest', () => {
   const at = (progress: number) => computeAppearLightLevel({ action: 'appear', status: 'playing', progress }, 0);
   assert.equal(at(0), 0);
   assert.ok(at(0.1) > 0 && at(0.1) < at(0.3));
   assert.equal(at(0.6), 1);
-  assert.equal(computeAppearLightLevel(shown, 0.1), 1);
-  assert.equal(computeAppearLightLevel(shown, CIRCLE_LIGHT_APPEAR_HOLD_SEC + 0.01), 0);
+  assert.equal(at(CIRCLE_LIGHT_APPEAR_FADE_FROM), 1);
+  assert.ok(at(0.85) < 0.6 && at(0.85) > 0, 'already fading');
+  assert.ok(at(0.97) < 0.05, 'nearly gone by the end');
+  assert.equal(computeAppearLightLevel(shown, 0), 0);
   assert.equal(computeAppearLightLevel({ action: 'disappear', status: 'playing', progress: 0.5 }, 0), 0);
   assert.equal(computeAppearLightLevel(hidden, 0), 0);
   // the switch turns the appear part off, but not the flash / ember part
