@@ -132,7 +132,7 @@ test('embers: varied size, life and brightness; gold-orange -> vermilion -> deep
   const c = new Float32Array(3);
   for (const t of [0, 0.2, 0.5, 0.9, 1]) {
     for (const shade of [-1, 0, 1]) {
-      for (const heat of [0, 0.3, 0.6, 1]) {
+      for (const heat of [-1, 0, 0.3, 0.6, 1]) {
         computeEmberColor(t, shade, heat, c);
         assert.ok(c[0] >= 0.4 && c[1] <= c[0] * 0.7 && c[2] <= c[0] * 0.15, `warm, not white (${Array.from(c)})`);
       }
@@ -141,6 +141,9 @@ test('embers: varied size, life and brightness; gold-orange -> vermilion -> deep
   // Heat: near the centre, bright and young -> yellow; far, dim or older -> red-orange.
   assert.ok(computeEmberHeat(0, 0, 1.35, 0.5) > 0.9);
   assert.ok(computeEmberHeat(0.9, 0, 1.35, 0.5) < 0.1);
+  assert.ok(computeEmberHeat(1.15, 0, 1.35, 1) < -0.8, 'outermost: deep red');
+  computeEmberColor(0.2, 0, -1, c);
+  assert.ok(c[1] < 0.07 * c[0] && c[0] < 0.85, 'deep red at the edge');
   assert.ok(computeEmberHeat(0, 0, 0.6, 0.5) < computeEmberHeat(0, 0, 1.3, 0.5));
   assert.ok(computeEmberHeat(0, 0.6, 1.35, 0.5) < 0.1);
   computeEmberColor(0, 0, 1, c);

@@ -1033,12 +1033,12 @@ export class RitualPaperRig {
       this.flashHaloSprite.userData.basePos.set(haloPos.x, haloPos.y, haloPos.z);
       const halo = radius * (1.1 + 0.9 * grow) * (0.9 + 0.1 * flashLevel);
       this.flashHaloSprite.userData.baseScale.set(halo, halo);
-      (this.flashHaloSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.32, flashLevel * 0.2 * flicker);
+      (this.flashHaloSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.26, flashLevel * 0.16 * flicker);
       const corePos = this.computeCircleCentre(settings, 0.0015);
       this.flashCoreSprite.userData.basePos.set(corePos.x, corePos.y, corePos.z);
       const core = radius * (0.32 + 0.22 * grow) * flicker;
       this.flashCoreSprite.userData.baseScale.set(core, core * 1.25);
-      (this.flashCoreSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.36, flashLevel * 0.22);
+      (this.flashCoreSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.29, flashLevel * 0.18);
     }
 
     this.updateCandleShadows(settings);
@@ -1784,18 +1784,29 @@ function placeOnPaperTowardsCamera(sprite: THREE.Sprite, camera: THREE.Camera): 
 
 /** Soft round glow (white centre fading to clear), tinted by the flash pool's colour. */
 function createRadialGlowTexture(): THREE.CanvasTexture {
+  // Smooth, bell-like falloff with no bright pinpoint: a soft, blurred glow that still ends
+  // at the sprite's edge (same extent as before).
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.18, 'rgba(255,255,255,0.75)');
-  g.addColorStop(0.45, 'rgba(255,255,255,0.22)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5) / (size / 2) - 1;
+      const dy = (y + 0.5) / (size / 2) - 1;
+      const r2 = dx * dx + dy * dy;
+      const e = Math.max(0, 1 - r2);
+      const v = r2 >= 1 ? 0 : e * e * Math.exp(-2.4 * r2);
+      const i = (y * size + x) * 4;
+      img.data[i] = 255;
+      img.data[i + 1] = 255;
+      img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(v * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

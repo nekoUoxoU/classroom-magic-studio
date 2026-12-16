@@ -109,6 +109,8 @@ export const EMBER_LIFE_MAX_SEC = 3.8;
 export const EMBER_COLOR_YELLOW: readonly [number, number, number] = [1.0, 0.55, 0.085];
 export const EMBER_COLOR_ORANGE: readonly [number, number, number] = [1.0, 0.24, 0.036];
 export const EMBER_COLOR_RED_ORANGE: readonly [number, number, number] = [1.0, 0.14, 0.026];
+/** The outermost embers (negative heat) go towards this deep red. */
+export const EMBER_COLOR_DEEP_RED: readonly [number, number, number] = [0.72, 0.035, 0.01];
 export const EMBER_COLOR_END: readonly [number, number, number] = [0.45, 0.05, 0.012];
 /** Heat of the orange stop (below: towards red-orange, above: towards yellow). */
 export const EMBER_HEAT_ORANGE = 0.6;
@@ -236,16 +238,18 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 /**
- * Heat 0..1 of an ember: high near the circle centre (`radial` = distance / circle radius),
+ * Heat -1..1 of an ember: high near the circle centre (`radial` = distance / circle radius),
  * for bright embers (`brightness` = its base brightness, 0.6..1.35) and while young
- * (`ageNorm`), plus a small per-ember jitter (`pick` 0..1). Most embers end up cool.
+ * (`ageNorm`), plus a small per-ember jitter (`pick` 0..1). Most embers end up cool; the
+ * outermost (beyond ~0.6 radii) go negative, towards deep red.
  */
 export function computeEmberHeat(radial: number, ageNorm: number, brightness: number, pick: number): number {
   const near = 1 - smooth(0.0, 0.45, radial);
   const bright = 0.55 + 0.45 * clamp((brightness - 0.6) / 0.75, 0, 1);
   const young = 1 - smooth(0.04, 0.32, ageNorm);
   const heat = near * bright * young;
-  return clamp(heat * heat * (1.6 - 0.6 * heat) + (pick - 0.5) * 0.12, 0, 1);
+  const outer = smooth(0.6, 1.1, radial);
+  return clamp(heat * heat * (1.6 - 0.6 * heat) + (pick - 0.5) * 0.12 - outer, -1, 1);
 }
 
 /**
@@ -254,8 +258,9 @@ export function computeEmberHeat(radial: number, ageNorm: number, brightness: nu
  * the second half of its life.
  */
 export function computeEmberColor(t: number, shade: number, heat: number, out: Float32Array, o = 0): void {
-  const h = clamp(heat, 0, 1);
-  if (h < EMBER_HEAT_ORANGE) lerp3(EMBER_COLOR_RED_ORANGE, EMBER_COLOR_ORANGE, h / EMBER_HEAT_ORANGE, out, o);
+  const h = clamp(heat, -1, 1);
+  if (h < 0) lerp3(EMBER_COLOR_RED_ORANGE, EMBER_COLOR_DEEP_RED, -h, out, o);
+  else if (h < EMBER_HEAT_ORANGE) lerp3(EMBER_COLOR_RED_ORANGE, EMBER_COLOR_ORANGE, h / EMBER_HEAT_ORANGE, out, o);
   else lerp3(EMBER_COLOR_ORANGE, EMBER_COLOR_YELLOW, (h - EMBER_HEAT_ORANGE) / (1 - EMBER_HEAT_ORANGE), out, o);
   const k = clamp((clamp(t, 0, 1) - 0.4) / 0.6, 0, 1);
   const k2 = k * k;
