@@ -19,6 +19,7 @@ import {
 import {
   WIND_STRENGTH_PRESETS,
   WINDOW_BAY_COUNT,
+  normalizeIndividualOpenness,
   getTargetBayOpenness,
   matchWindStrengthPreset,
 } from '../studio/windAndWindow';
@@ -26,11 +27,19 @@ import { CANDLE_CORNER_LABELS, setSingleCandleLit } from '../studio/candles';
 import {
   CURTAIN_COUNT_MAX,
   CURTAIN_COUNT_MIN,
-  CURTAIN_WIDTH_MAX,
-  CURTAIN_WIDTH_MIN,
-  clampCurtainLayout,
-  computeEffectiveCurtainWidth,
+  CURTAIN_GAP_CENTER_MAX_CM,
+  CURTAIN_GAP_EDGE_MAX_CM,
+  CURTAIN_GAP_HEM_MAX_CM,
+  clampCurtainCount,
+  clampCurtainGapsCm,
+  computeCurtainsPerWindow,
 } from '../studio/curtainLayout';
+import {
+  CURTAIN_COLORS,
+  CURTAIN_COLOR_IDS,
+  clampCurtainBlackout,
+  resolveCurtainColorId,
+} from '../studio/curtainLight';
 import {
   RITUAL_OFFSET_LIMIT_X,
   RITUAL_OFFSET_LIMIT_Z,
@@ -404,15 +413,19 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
   if (!isOpen) return null;
 
-  // Missing count/width (older settings) show as the default 6 panels x 1.18m
-  const curtainLayout = clampCurtainLayout(
-    state.scene.curtainCount,
-    state.scene.curtainWidth,
+  // Missing curtain values (older settings) show as the defaults (8 panels, linen, 45%)
+  const curtainCount = clampCurtainCount(state.scene.curtainCount);
+  const curtainsPerWindow = computeCurtainsPerWindow(curtainCount);
+  const curtainColor = resolveCurtainColorId(state.scene.curtainColor);
+  const curtainBlackout = clampCurtainBlackout(state.scene.curtainBlackout);
+  const curtainGapsCm = clampCurtainGapsCm(
+    state.scene.curtainGapCenterCm,
+    state.scene.curtainGapEdgeCm,
+    state.scene.curtainGapHemCm,
   );
-  const effectiveCurtainWidth = computeEffectiveCurtainWidth(
-    curtainLayout.curtainCount,
-    curtainLayout.curtainWidth,
-  );
+  const curtainGapBoost = Number.isFinite(state.scene.curtainGapLightBoost)
+    ? (state.scene.curtainGapLightBoost as number)
+    : 1;
   // Missing offsets (older settings) show as the original position
   const ritualOffset = getRitualOffset(state.scene);
 
@@ -712,31 +725,117 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <SliderRow
                 id="slider-curtain-count"
                 label="カーテンの枚数"
-                valueText={`${curtainLayout.curtainCount}枚`}
-                value={curtainLayout.curtainCount}
+                valueText={`${curtainCount}枚`}
+                value={curtainCount}
                 min={CURTAIN_COUNT_MIN}
                 max={CURTAIN_COUNT_MAX}
                 step={1}
                 disabled={!state.scene.showCurtains}
                 onChange={(v) => onUpdateScene({ curtainCount: Math.round(v) })}
               />
+              <p className="text-[11px] text-zinc-400">
+                窓ごとの枚数（黒板側から）: {curtainsPerWindow.map((n) => (n === 0 ? 'なし' : `${n}枚`)).join(' ・ ')}
+                。1〜4枚は1窓に1枚、5〜8枚は1窓に2枚まで、中央の窓から割り当てます。
+              </p>
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-zinc-200">カーテンの色</span>
+                <div className="grid grid-cols-6 gap-1" role="group" aria-label="カーテンの色">
+                  {CURTAIN_COLOR_IDS.map((id) => {
+                    const active = curtainColor === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={!state.scene.showCurtains}
+                        onClick={() => onUpdateScene({ curtainColor: id })}
+                        title={CURTAIN_COLORS[id].labelJa}
+                        className={`flex flex-col items-center gap-1 py-1.5 px-0.5 text-[10px] rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-[#2a2416] border-[#e5a93c] text-zinc-100'
+                            : 'bg-[#171b24] border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full border border-white/25"
+                          style={{ background: CURTAIN_COLORS[id].color }}
+                          aria-hidden="true"
+                        />
+                        <span className="leading-none whitespace-nowrap">{CURTAIN_COLORS[id].labelJa}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <SliderRow
-                id="slider-curtain-width"
-                label="カーテン1枚の横幅"
-                valueText={`${curtainLayout.curtainWidth.toFixed(2)} m`}
-                value={curtainLayout.curtainWidth}
-                min={CURTAIN_WIDTH_MIN}
-                max={CURTAIN_WIDTH_MAX}
-                step={0.02}
+                id="slider-curtain-blackout"
+                label="遮光率"
+                valueText={`${Math.round(curtainBlackout * 100)}%`}
+                value={curtainBlackout}
+                min={0}
+                max={1}
+                step={0.01}
                 disabled={!state.scene.showCurtains}
-                onChange={(v) => onUpdateScene({ curtainWidth: v })}
+                onChange={(v) => onUpdateScene({ curtainBlackout: v })}
               />
-              {effectiveCurtainWidth < curtainLayout.curtainWidth - 0.005 && (
-                <p className="text-[11px] text-zinc-400">
-                  {curtainLayout.curtainCount}枚では重ならないよう、横幅は
-                  {effectiveCurtainWidth.toFixed(2)} m までに抑えて表示しています。
-                </p>
-              )}
+              <p className="text-[11px] text-zinc-400">
+                低いほど光が布を透け、高いほど外光と影をしっかり遮ります（45%が従来のカーテン）。閉めるほど教室全体も暗くなります。
+              </p>
+              <details className="rounded-md border border-white/10 bg-[#141821] px-2.5 py-2">
+                <summary className="text-xs font-medium text-zinc-200 cursor-pointer select-none">
+                  隙間の光
+                </summary>
+                <div className="pt-2 space-y-2">
+                  <SliderRow
+                    id="slider-curtain-gap-center"
+                    label="合わせ目の隙間（2枚の窓）"
+                    valueText={`${curtainGapsCm.center.toFixed(1)} cm`}
+                    value={curtainGapsCm.center}
+                    min={0}
+                    max={CURTAIN_GAP_CENTER_MAX_CM}
+                    step={0.5}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapCenterCm: v })}
+                  />
+                  <SliderRow
+                    id="slider-curtain-gap-edge"
+                    label="窓枠側の隙間"
+                    valueText={`${curtainGapsCm.edge.toFixed(1)} cm`}
+                    value={curtainGapsCm.edge}
+                    min={0}
+                    max={CURTAIN_GAP_EDGE_MAX_CM}
+                    step={0.5}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapEdgeCm: v })}
+                  />
+                  <SliderRow
+                    id="slider-curtain-gap-hem"
+                    label="裾の隙間"
+                    valueText={`${curtainGapsCm.hem.toFixed(1)} cm`}
+                    value={curtainGapsCm.hem}
+                    min={0}
+                    max={CURTAIN_GAP_HEM_MAX_CM}
+                    step={0.5}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapHemCm: v })}
+                  />
+                  <SliderRow
+                    id="slider-curtain-gap-boost"
+                    label="隙間の光の強さ"
+                    valueText={curtainGapBoost.toFixed(2)}
+                    value={curtainGapBoost}
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapLightBoost: v })}
+                  />
+                  <p className="text-[11px] text-zinc-400">
+                    閉めたときに残す隙間です。0にすると窓枠の外まで覆い、隙間からの光は入りません。
+                    光の筋は太陽の向き（時間帯）に沿って差し込みます。
+                  </p>
+                </div>
+              </details>
             </div>
 
             {/* Sliding Classroom Windows */}
@@ -861,19 +960,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         max={1}
                         step={0.02}
                         onChange={(v) => {
-                          const base: [number, number, number, number, number] =
-                            state.windows.individualOpenness
-                              ? [...state.windows.individualOpenness]
-                              : [
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                ];
+                          const base: [number, number, number, number] =
+                            normalizeIndividualOpenness(state.windows.individualOpenness) ?? [
+                              state.windows.openness,
+                              state.windows.openness,
+                              state.windows.openness,
+                              state.windows.openness,
+                            ];
                           base[idx] = v;
-                          const avg =
-                            (base[0] + base[1] + base[2] + base[3] + base[4]) / 5;
+                          const avg = (base[0] + base[1] + base[2] + base[3]) / 4;
                           onUpdateWindows({
                             individualOpenness: base,
                             openness: avg,

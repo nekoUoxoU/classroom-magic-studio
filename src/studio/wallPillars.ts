@@ -1,8 +1,14 @@
 import { CLASSROOM_DIMENSIONS } from './presets';
 import { REAR_EQUIPMENT_RECTS } from './schoolProps';
+import { WINDOW_CENTER_PIER_WIDTH } from './windAndWindow';
 
-/** Width of a wall pillar along the wall (z). */
+/** Width of a corner wall pillar along the wall (z). */
 export const WALL_PILLAR_WIDTH = 0.34;
+/**
+ * Width of the middle pillar on both long walls: the same as the window wall's centre pier, so
+ * on the window side the pillar face meets the window frames on both sides without a gap.
+ */
+export const WALL_PILLAR_CENTER_WIDTH = WINDOW_CENTER_PIER_WIDTH;
 /**
  * How far a pillar stands out from the wall surface into the room. Limited on the window side
  * by the curtain track (x = -4.78) running in front of the wall.
@@ -62,8 +68,9 @@ export function computeWallPillarSpecs(): WallPillarSpec[] {
     };
 
     zs.forEach((z, idx) => {
-      const zMin = z - WALL_PILLAR_WIDTH / 2;
-      const zMax = z + WALL_PILLAR_WIDTH / 2;
+      const w = idx === 1 ? WALL_PILLAR_CENTER_WIDTH : WALL_PILLAR_WIDTH;
+      const zMin = z - w / 2;
+      const zMax = z + w / 2;
       const behindLocker =
         side === 'corridor' && zMax > locker.zMin && zMin < locker.zMax;
 

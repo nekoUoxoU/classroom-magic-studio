@@ -1,4 +1,5 @@
 import type { MagicBurnColorId } from './magicBurnPalette';
+import type { CurtainColorId } from './curtainLight';
 export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight';
 
 export type CameraMode = 'overhead' | 'angle' | 'closeup' | 'free';
@@ -96,10 +97,20 @@ export interface SceneSettings {
   showOtherDesks: boolean;
   showCurtains: boolean;
   curtainOpenness: number; // 0 (closed) to 1 (open)
-  /** Number of window-side curtain panels (2-12). Optional so older settings default to 6. */
+  /** Number of window-side curtain panels (1-8, one or two per window). Optional: missing = 8; older 2-12 are clamped. */
   curtainCount?: number;
-  /** Width of one curtain panel in metres (0.6-2.0). Optional so older settings default to 1.18. */
+  /** No longer used (panel widths follow the windows); kept so older settings still load. */
   curtainWidth?: number;
+  /** Curtain colour. Optional: missing = 'linen' (the former colour). */
+  curtainColor?: CurtainColorId;
+  /** 遮光率 0..1: cloth look, sun shadow and room daylight. Optional: missing = 0.45 (the former look). */
+  curtainBlackout?: number;
+  /** Gaps left when closed (cm): between a window's two panels, at the frame edges, under the hem. 0 = sealed. */
+  curtainGapCenterCm?: number;
+  curtainGapEdgeCm?: number;
+  curtainGapHemCm?: number;
+  /** Extra light-shaft strength while closed curtains darken the room (0-2, default 1). */
+  curtainGapLightBoost?: number;
   chalkboardNotesVisible: boolean;
   showRitualChair: boolean;
   /** Ritual set (desk, paper, candles, chair) offset left/right in metres (-0.5 to 0.5). Optional: older settings stay at 0. */
@@ -114,7 +125,8 @@ export interface WindowSettings {
   isOpen: boolean;
   openness: number; // 0 (closed) to 1 (fully open)
   animationSpeed: number; // 0.25 to 3.0
-  individualOpenness: [number, number, number, number, number] | null;
+  /** Per-window openness of the 4 windows (front to back); null = all follow `openness`. */
+  individualOpenness: [number, number, number, number] | null;
 }
 
 export interface CurtainWindSettings {

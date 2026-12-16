@@ -553,6 +553,8 @@ export class PostProcessPipeline {
 
   private readonly viewCamera: THREE.PerspectiveCamera;
   private cameraFilter = { opacity: 0, radius: 0.45, softness: 0.7, circle: false, pierce: 0.8 };
+  /** Multiplier on the light-shaft strength (curtain gap light); 1 = as set. */
+  public volumetricBoost = 1;
   private lastAoRadius = -1;
   private lastAoSamples = -1;
 
@@ -660,7 +662,8 @@ export class PostProcessPipeline {
 
     this.volumetricPass.enabled =
       lighting.volumetricEnabled && lighting.volumetricIntensity > 0.005;
-    this.volumetricPass.volumetricIntensity = lighting.volumetricIntensity;
+    // Gap light: closed blackout curtains strengthen the shafts a little (capped, never blown out)
+    this.volumetricPass.volumetricIntensity = Math.min(2.4, lighting.volumetricIntensity * this.volumetricBoost);
     this.volumetricPass.volumetricDensity = lighting.volumetricDensity;
     this.volumetricPass.volumetricColor.set(lighting.volumetricColor);
     this.volumetricPass.steps = qCfg.volumetricSteps;

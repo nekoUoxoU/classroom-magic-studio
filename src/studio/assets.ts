@@ -1,3 +1,4 @@
+import { WINDOW_GEOMETRY_SPEC } from './windAndWindow';
 import { DESK_DIMENSIONS, RITUAL_DESK_POS, clamp } from './presets';
 import type {
   AssetMaterialOverride,
@@ -52,8 +53,8 @@ export const REPLACEMENT_SLOT_INFO: Record<
   },
   window: {
     labelJa: '窓',
-    targetDims: [0.08, 1.72, 2.14],
-    hint: '左壁の4連窓サッシを置き換え（外光は維持）',
+    targetDims: [0.08, WINDOW_GEOMETRY_SPEC.bayHeight, WINDOW_GEOMETRY_SPEC.bayWidth],
+    hint: '左壁の4つの窓サッシを置き換え（外光は維持）',
   },
   curtain: {
     labelJa: 'カーテン',

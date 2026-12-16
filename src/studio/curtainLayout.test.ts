@@ -1,110 +1,160 @@
-import { test } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CURTAIN_COUNT_DEFAULT,
   CURTAIN_COUNT_MAX,
   CURTAIN_COUNT_MIN,
-  CURTAIN_LAYOUT_HALF_SPAN,
-  CURTAIN_WIDTH_DEFAULT,
-  CURTAIN_WIDTH_MAX,
-  CURTAIN_WIDTH_MIN,
-  clampCurtainLayout,
-  computeCurtainMeshDetail,
-  computeCurtainPanelCentersZ,
-  computeCurtainWindowOpennessAtZ,
-  computeEffectiveCurtainWidth,
+  CURTAIN_FULL_BOTTOM_Y,
+  CURTAIN_GAP_DEFAULTS_CM,
+  CURTAIN_PIER_OVERLAP,
+  WINDOW_SILL_TOP_Y,
+  clampCurtainCount,
+  clampCurtainGapsCm,
+  computeCurtainHemPlacement,
+  computeCurtainLayoutKey,
+  computeCurtainPanelPlacement,
+  computeCurtainPanelSpecs,
+  computeCurtainsPerWindow,
+  computeWindowCurtainCoverage,
+  curtainGapsFromCm,
+  windowClearSpan,
+  type CurtainGaps,
 } from './curtainLayout';
-import {
-  CURTAIN_PANEL_CENTERS_Z,
-  CURTAIN_PANEL_COUNT,
-  computeCurtainPanelWindowOpenness,
-} from './windAndWindow';
-import { DEFAULT_CURTAIN_SPEC } from './curtain';
+import { WINDOW_BAY_CENTERS_Z, WINDOW_GEOMETRY_SPEC } from './windAndWindow';
+import { DEFAULT_STUDIO_STATE } from './presets';
 
-const EPS = 1e-9;
+const SEALED: CurtainGaps = { center: 0, edge: 0, hem: 0 };
+const DEFAULT_GAPS = curtainGapsFromCm(CURTAIN_GAP_DEFAULTS_CM);
 
-test('default curtain layout reproduces the original six pier-centred panels', () => {
-  const centers = computeCurtainPanelCentersZ(CURTAIN_COUNT_DEFAULT, CURTAIN_WIDTH_DEFAULT);
-  assert.equal(centers.length, CURTAIN_PANEL_COUNT);
-  centers.forEach((z, i) => assert.ok(Math.abs(z - CURTAIN_PANEL_CENTERS_Z[i]) < 1e-9, `panel ${i}: ${z}`));
-  assert.equal(computeEffectiveCurtainWidth(6, 1.18), 1.18);
-  const detail = computeCurtainMeshDetail(1.18, DEFAULT_CURTAIN_SPEC.segX);
-  assert.equal(detail.pleats, DEFAULT_CURTAIN_SPEC.pleats);
-  assert.equal(detail.segX, DEFAULT_CURTAIN_SPEC.segX);
+test('count: 1-8, default 8; older 2-12 / missing values are clamped', () => {
+  assert.equal(CURTAIN_COUNT_MIN, 1);
+  assert.equal(CURTAIN_COUNT_MAX, 8);
+  assert.equal(CURTAIN_COUNT_DEFAULT, 8);
+  assert.equal(DEFAULT_STUDIO_STATE.scene.curtainCount, 8);
+  assert.equal(clampCurtainCount(undefined), 8);
+  assert.equal(clampCurtainCount(Number.NaN), 8);
+  assert.equal(clampCurtainCount(0), 1);
+  assert.equal(clampCurtainCount(12), 8);
+  assert.equal(clampCurtainCount(6.4), 6);
 });
 
-test('count and width are clamped, rounded and defaulted for old or invalid settings', () => {
-  assert.deepEqual(clampCurtainLayout(undefined, undefined), { curtainCount: 6, curtainWidth: 1.18 });
-  assert.deepEqual(clampCurtainLayout(Number.NaN, Number.NaN), { curtainCount: 6, curtainWidth: 1.18 });
-  assert.deepEqual(clampCurtainLayout(0, 0.1), { curtainCount: CURTAIN_COUNT_MIN, curtainWidth: CURTAIN_WIDTH_MIN });
-  assert.deepEqual(clampCurtainLayout(40, 9), { curtainCount: CURTAIN_COUNT_MAX, curtainWidth: CURTAIN_WIDTH_MAX });
-  assert.equal(clampCurtainLayout(7.6, 1).curtainCount, 8);
+test('assignment: 1-4 one per window, 5-8 up to two per window, centre windows first', () => {
+  const table: Record<number, number[]> = {
+    1: [0, 1, 0, 0],
+    2: [0, 1, 1, 0],
+    3: [1, 1, 1, 0],
+    4: [1, 1, 1, 1],
+    5: [1, 2, 1, 1],
+    6: [1, 2, 2, 1],
+    7: [2, 2, 2, 1],
+    8: [2, 2, 2, 2],
+  };
+  for (let n = 1; n <= 8; n++) {
+    const per = computeCurtainsPerWindow(n);
+    assert.deepEqual(per, table[n], `${n} panels`);
+    assert.equal(per.reduce((a, b) => a + b, 0), n);
+    assert.ok(Math.max(...per) - Math.min(...per) <= 1, 'never more than one apart');
+    assert.equal(computeCurtainPanelSpecs(n, DEFAULT_GAPS).length, n);
+  }
 });
 
-test('every count/width combination stays on the track without overlapping panels', () => {
-  for (let count = CURTAIN_COUNT_MIN; count <= CURTAIN_COUNT_MAX; count++) {
-    for (let width = CURTAIN_WIDTH_MIN; width <= CURTAIN_WIDTH_MAX + EPS; width += 0.02) {
-      const w = computeEffectiveCurtainWidth(count, width);
-      const centers = computeCurtainPanelCentersZ(count, width);
-      assert.equal(centers.length, count);
-      assert.ok(w <= width + EPS && w > 0);
-      // Outer edges exactly at the original span: never beyond the rail ends / front-back walls
-      assert.ok(Math.abs(centers[0] - w / 2 + CURTAIN_LAYOUT_HALF_SPAN) < 1e-9);
-      assert.ok(Math.abs(centers[count - 1] + w / 2 - CURTAIN_LAYOUT_HALF_SPAN) < 1e-9);
-      assert.ok(CURTAIN_LAYOUT_HALF_SPAN < 6.4, 'inside the 12.8m room');
-      for (let i = 1; i < count; i++) {
-        assert.ok(centers[i] - centers[i - 1] >= w - 1e-9, `overlap count=${count} width=${width}`);
+test('closed with no gaps: every assigned window is covered beyond its frame (1-8 panels)', () => {
+  for (let n = 1; n <= 8; n++) {
+    const specs = computeCurtainPanelSpecs(n, SEALED);
+    const per = computeCurtainsPerWindow(n);
+    const cover = computeWindowCurtainCoverage(specs, 0);
+    for (let w = 0; w < 4; w++) {
+      assert.equal(cover[w], per[w] > 0 ? 1 : 0, `${n} panels, window ${w}`);
+      if (per[w] === 0) continue;
+      const mine = specs.filter((s) => s.windowIndex === w);
+      const lo = Math.min(...mine.map((s) => Math.min(s.fixedEdgeZ, s.closedLeadZ)));
+      const hi = Math.max(...mine.map((s) => Math.max(s.fixedEdgeZ, s.closedLeadZ)));
+      const cz = WINDOW_BAY_CENTERS_Z[w];
+      const half = WINDOW_GEOMETRY_SPEC.bayWidth / 2;
+      // Reaches over the frame onto the piers on both sides
+      assert.ok(lo <= cz - half - CURTAIN_PIER_OVERLAP + 1e-9);
+      assert.ok(hi >= cz + half + CURTAIN_PIER_OVERLAP - 1e-9);
+      if (mine.length === 2) {
+        // The two panels overlap in the middle (no slit) and hang at different depths
+        const [front, back] = mine;
+        assert.ok(front.closedLeadZ > back.closedLeadZ);
+        assert.notEqual(front.depthOffset, back.depthOffset);
       }
-      // Symmetric about the room centre
-      assert.ok(Math.abs(centers[0] + centers[count - 1]) < 1e-9);
     }
   }
 });
 
-test('width is limited only when the requested panels cannot fit side by side', () => {
-  assert.equal(computeEffectiveCurtainWidth(6, 2.0), 2.0);
-  assert.ok(Math.abs(computeEffectiveCurtainWidth(12, 2.0) - (2 * CURTAIN_LAYOUT_HALF_SPAN) / 12) < 1e-9);
-  assert.equal(computeEffectiveCurtainWidth(12, 0.6), 0.6);
-});
-
-test('mesh detail follows panel width so the fold spacing stays the same', () => {
-  const narrow = computeCurtainMeshDetail(0.6, 78);
-  const wide = computeCurtainMeshDetail(2.0, 78);
-  assert.ok(narrow.pleats >= 3 && narrow.pleats < 7);
-  assert.ok(wide.pleats > 7);
-  assert.ok(narrow.segX < 78 && wide.segX > 78);
-  assert.ok(Math.abs(2.0 / wide.pleats - 1.18 / 7) < 0.02);
-});
-
-test('z-based window coupling matches the original per-panel mapping for the default layout', () => {
-  const samples = [
-    [0, 0, 0, 0, 0],
-    [1, 0, 0.5, 0.2, 1],
-    [0.3, 0.9, 0.1, 0.7, 0.4],
-  ];
-  for (const bays of samples) {
-    for (const dir of [-90, -20, 0, 20, 65, 120]) {
-      CURTAIN_PANEL_CENTERS_Z.forEach((z, i) => {
-        const a = computeCurtainWindowOpennessAtZ(bays, z, dir);
-        const b = computeCurtainPanelWindowOpenness(bays, i, dir);
-        assert.ok(Math.abs(a - b) < 1e-12, `bays=${bays} dir=${dir} panel=${i}`);
-      });
+test('panels never run into the neighbouring window or past the track ends', () => {
+  for (let n = 1; n <= 8; n++) {
+    const specs = computeCurtainPanelSpecs(n, SEALED);
+    const spans = specs
+      .map((s) => [Math.min(s.fixedEdgeZ, s.closedLeadZ), Math.max(s.fixedEdgeZ, s.closedLeadZ), s.windowIndex] as const)
+      .sort((a, b) => a[0] - b[0]);
+    for (const [lo, hi] of spans) {
+      assert.ok(lo > -6.1 && hi < 6.1, 'stays on the track');
+    }
+    for (let i = 1; i < spans.length; i++) {
+      if (spans[i][2] !== spans[i - 1][2]) {
+        assert.ok(spans[i][0] >= spans[i - 1][1], 'different windows do not overlap');
+      }
     }
   }
 });
 
-test('z-based window coupling follows the nearest windows for added panels', () => {
-  const bays = [0, 0, 1, 0, 0];
-  // Panel hanging right in front of the open middle window
-  assert.equal(computeCurtainWindowOpennessAtZ(bays, 0, 0), 1);
-  // Panel in front of a closed window far from the open one
-  assert.equal(computeCurtainWindowOpennessAtZ(bays, -4.6, 0), 0);
-  // Panel on the pier next to the open window gets a share of it
-  const pier = computeCurtainWindowOpennessAtZ(bays, -1.15, 0);
-  assert.ok(pier > 0 && pier < 1);
-  // Values stay in range everywhere along the track
-  for (let z = -6.34; z <= 6.34; z += 0.05) {
-    const o = computeCurtainWindowOpennessAtZ([0.2, 1, 0.4, 0, 0.9], z, 30);
-    assert.ok(o >= 0 && o <= 1);
+test('gaps: centre / edge slits are exactly the set width; open curtains leave most of the window clear', () => {
+  const gaps: CurtainGaps = { center: 0.03, edge: 0.02, hem: 0 };
+  const specs = computeCurtainPanelSpecs(8, gaps);
+  for (let w = 0; w < 4; w++) {
+    const [front, back] = specs.filter((s) => s.windowIndex === w);
+    assert.ok(Math.abs(back.closedLeadZ - front.closedLeadZ - 0.03) < 1e-9, 'centre gap');
+    const [a, b] = windowClearSpan(w);
+    assert.ok(Math.abs(front.fixedEdgeZ - (a + 0.02)) < 1e-9, 'front edge gap');
+    assert.ok(Math.abs(back.fixedEdgeZ - (b - 0.02)) < 1e-9, 'back edge gap');
+    const span = b - a;
+    const cover = computeWindowCurtainCoverage(specs, 0)[w];
+    assert.ok(Math.abs(cover - (span - 0.07) / span) < 1e-9);
   }
+  for (let n = 1; n <= 8; n++) {
+    const cover = computeWindowCurtainCoverage(computeCurtainPanelSpecs(n, SEALED), 1);
+    for (const c of cover) assert.ok(c <= 0.3, `fully open leaves >= 70 % clear (${n} panels: ${c})`);
+  }
+});
+
+test('opening gathers against the fixed edge: the fixed edge never moves, the cloth never stretches', () => {
+  for (const spec of computeCurtainPanelSpecs(5, DEFAULT_GAPS)) {
+    let prevLead = spec.closedLeadZ;
+    for (let o = 0; o <= 1.0001; o += 0.1) {
+      const p = computeCurtainPanelPlacement(spec, o);
+      const lo = p.centerZ - (spec.width * p.widthScale) / 2;
+      const hi = p.centerZ + (spec.width * p.widthScale) / 2;
+      const fixed = spec.dir > 0 ? lo : hi;
+      assert.ok(Math.abs(fixed - spec.fixedEdgeZ) < 1e-9, 'fixed edge stays');
+      assert.ok(p.widthScale <= 1 + 1e-12, 'never wider than the cloth');
+      // Lead moves monotonically toward the fixed edge
+      assert.ok(spec.dir * (prevLead - p.leadZ) >= -1e-12);
+      prevLead = p.leadZ;
+    }
+  }
+  // Single panels on inner windows gather toward the centre pier, outer ones toward the ends
+  const singles = computeCurtainPanelSpecs(4, SEALED);
+  assert.deepEqual(singles.map((s) => s.dir), [1, -1, 1, -1]);
+});
+
+test('hem: 0 keeps the full-length panel below the sill; a gap lifts the hem above the sill', () => {
+  const sealed = computeCurtainHemPlacement(0);
+  assert.ok(Math.abs(sealed.scaleY - 1) < 1e-12);
+  assert.ok(Math.abs(sealed.bottomY - CURTAIN_FULL_BOTTOM_Y) < 1e-12);
+  assert.ok(sealed.bottomY < WINDOW_SILL_TOP_Y);
+  const lifted = computeCurtainHemPlacement(0.03);
+  assert.ok(Math.abs(lifted.bottomY - (WINDOW_SILL_TOP_Y + 0.03)) < 1e-12);
+  assert.ok(lifted.scaleY < 1 && lifted.scaleY > 0.9);
+});
+
+test('gap settings: cm clamped, defaults 1.5 / 1 / 3 cm; layout key ignores the hem', () => {
+  assert.deepEqual(clampCurtainGapsCm(undefined, undefined, undefined), { center: 1.5, edge: 1, hem: 3 });
+  assert.deepEqual(clampCurtainGapsCm(-1, 99, 99), { center: 0, edge: 5, hem: 10 });
+  const a = computeCurtainLayoutKey(8, { center: 0.01, edge: 0, hem: 0 });
+  const b = computeCurtainLayoutKey(8, { center: 0.01, edge: 0, hem: 0.05 });
+  assert.equal(a, b);
+  assert.notEqual(a, computeCurtainLayoutKey(7, { center: 0.01, edge: 0, hem: 0 }));
 });

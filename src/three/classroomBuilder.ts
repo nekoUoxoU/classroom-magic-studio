@@ -14,19 +14,26 @@ import {
 import {
   WINDOW_BAY_CENTERS_Z,
   WINDOW_GEOMETRY_SPEC,
+  WINDOW_BAY_CENTER_Y,
+  WINDOW_PIER_SPECS,
 } from '../studio/windAndWindow';
 import { computeWallPillarSpecs } from '../studio/wallPillars';
 import {
   CURTAIN_COUNT_DEFAULT,
-  CURTAIN_WIDTH_DEFAULT,
-  clampCurtainLayout,
-  computeCurtainPanelCentersZ,
-  computeEffectiveCurtainWidth,
+  CURTAIN_GAP_DEFAULTS_CM,
+  CURTAIN_PANEL_CENTER_Y,
+  CURTAIN_PANEL_HEIGHT,
+  computeCurtainLayoutKey,
+  computeCurtainPanelSpecs,
+  curtainGapsFromCm,
+  type CurtainGaps,
+  type CurtainPanelSpec,
 } from '../studio/curtainLayout';
 import {
   buildCurtainPanelMesh,
   createCurtainMaterials,
   type CurtainSunUniforms,
+  type CurtainClothUniforms,
   type CurtainWindUniforms,
 } from './curtainRig';
 import { RitualPaperRig } from './RitualPaperRig';
@@ -95,13 +102,15 @@ export interface ClassroomRig {
   curtainSlots: SlotAnchor[];
   curtainSunUniforms: CurtainSunUniforms;
   curtainWindUniforms: CurtainWindUniforms;
+  curtainClothUniforms: CurtainClothUniforms;
+  curtainMaterial: THREE.MeshPhysicalMaterial;
   /**
-   * Rebuilds the default curtain panels for a new count / width (clamped to the allowed ranges).
+   * Rebuilds the default curtain panels for a new count / gaps (1-8 panels on the 4 windows).
    * curtainPanels / curtainSlots are updated in place; custom curtain assets must be re-applied.
    */
-  rebuildCurtainPanels: (count: number, width: number) => void;
-  /** Count and effective width the curtain panels are currently built with. */
-  curtainLayout: { count: number; width: number };
+  rebuildCurtainPanels: (count: number, gaps: CurtainGaps) => void;
+  /** Layout the curtain panels are currently built with (key + one spec per panel). */
+  curtainLayout: { key: string; specs: CurtainPanelSpec[] };
   windowBays: WindowBayRig[];
   windowSlots: SlotAnchor[];
   schoolProps: SchoolPropsRig;
@@ -489,23 +498,22 @@ export function buildClassroomScene(
   upperWinWall.receiveShadow = true;
   windowWallGroup.add(upperWinWall);
 
-  // Structural piers between 5 window bays (6 piers)
-  const pierPositions = [-5.75, -3.45, -1.15, 1.15, 3.45, 5.75];
-  const pierGeo = track(new THREE.BoxGeometry(0.22, 1.76, 0.34));
-  for (const pz of pierPositions) {
-    const pier = new THREE.Mesh(pierGeo, wallPlasterMat);
-    pier.position.set(winWallX - 0.09, 1.81, pz);
+  // Structural piers around the 4 window bays (end piers, the pier between the two windows on
+  // each side, and the wide centre pier). Each pier meets the bay frames on both sides.
+  for (const pierSpec of WINDOW_PIER_SPECS) {
+    const pier = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 1.76, pierSpec.width)), wallPlasterMat);
+    pier.position.set(winWallX - 0.09, 1.81, pierSpec.z);
     pier.castShadow = true;
     pier.receiveShadow = true;
     windowWallGroup.add(pier);
   }
 
-  // 5 Window Bays with Aluminum Outer Frames, Upper Fixed Transom & Dual-Track Sliding Sashes
+  // 4 Window Bays with Aluminum Outer Frames, Upper Fixed Transom & Dual-Track Sliding Sashes
   const windowGlassMaterials: THREE.MeshPhysicalMaterial[] = [];
   const bayCenters = WINDOW_BAY_CENTERS_Z;
   const bayWidth = WINDOW_GEOMETRY_SPEC.bayWidth;
   const bayHeight = WINDOW_GEOMETRY_SPEC.bayHeight;
-  const bayCenterY = 1.8;
+  const bayCenterY = WINDOW_BAY_CENTER_Y;
 
   const glassMat = track(
     new THREE.MeshPhysicalMaterial({
@@ -711,32 +719,29 @@ export function buildClassroomScene(
   const curtainSlots: SlotAnchor[] = [];
   // Panel geometries are owned here (not in `disposables`) so a rebuild can free them
   const curtainPanelGeometries: THREE.BufferGeometry[] = [];
-  const curtainLayout = { count: CURTAIN_COUNT_DEFAULT, width: CURTAIN_WIDTH_DEFAULT };
+  const curtainLayout: { key: string; specs: CurtainPanelSpec[] } = { key: '', specs: [] };
 
-  const buildCurtainPanels = (requestedCount: number, requestedWidth: number): void => {
+  const buildCurtainPanels = (count: number, gaps: CurtainGaps): void => {
     for (const panel of curtainPanels) curtainsGroup.remove(panel);
     for (const geo of curtainPanelGeometries) geo.dispose();
     curtainPanels.length = 0;
     curtainSlots.length = 0;
     curtainPanelGeometries.length = 0;
 
-    const { curtainCount } = clampCurtainLayout(requestedCount, requestedWidth);
-    const panelWidth = computeEffectiveCurtainWidth(curtainCount, requestedWidth);
-    // Default (6 x 1.18m) gives the original pier-centred positions [-5.75 ... 5.75]
-    const curtainPositions = computeCurtainPanelCentersZ(curtainCount, requestedWidth);
-    curtainLayout.count = curtainCount;
-    curtainLayout.width = panelWidth;
+    // Panels are assigned to the 4 windows (1 or 2 per window); each keeps its own closed width.
+    const specs = computeCurtainPanelSpecs(count, gaps);
+    curtainLayout.key = computeCurtainLayoutKey(count, gaps);
+    curtainLayout.specs = specs;
 
-    for (let idx = 0; idx < curtainPositions.length; idx++) {
-      const pz = curtainPositions[idx];
+    for (const spec of specs) {
       const slotWrapper = new THREE.Group();
       slotWrapper.rotation.y = Math.PI / 2;
-      slotWrapper.position.set(winWallX + 0.15, 1.77, pz);
-      slotWrapper.userData.baseZ = pz;
+      slotWrapper.position.set(winWallX + 0.15 + spec.depthOffset, CURTAIN_PANEL_CENTER_Y, spec.fixedEdgeZ);
+      slotWrapper.userData.curtainSpec = spec;
 
       const defaultWrap = new THREE.Group();
       const { panelMesh, geometry, hookXs } = buildCurtainPanelMesh(
-        idx,
+        spec.index,
         textures,
         _isSoftwareGl,
         {
@@ -744,20 +749,21 @@ export function buildClassroomScene(
           depthMaterial: curtainMats.depthMaterial,
           aoNormalMaterial: curtainMats.aoNormalMaterial,
         },
-        panelWidth,
+        spec.width,
       );
+      // Each panel keeps its own geometry: it carries the panel's wind slot and gust seed
       curtainPanelGeometries.push(geometry);
       defaultWrap.add(panelMesh);
 
       for (const hx of hookXs) {
         const runner = new THREE.Mesh(runnerGeo, runnerMat);
-        runner.position.set(hx, 1.85 * 0.5 + 0.004, 0.006);
+        runner.position.set(hx, CURTAIN_PANEL_HEIGHT * 0.5 + 0.004, 0.006);
         defaultWrap.add(runner);
       }
 
       const customCurtainAnchor = new THREE.Group();
-      // Bottom-center of curtain panel is at -1.85/2
-      customCurtainAnchor.position.y = -1.85 / 2;
+      // Bottom-center of curtain panel
+      customCurtainAnchor.position.y = -CURTAIN_PANEL_HEIGHT / 2;
 
       slotWrapper.add(defaultWrap);
       slotWrapper.add(customCurtainAnchor);
@@ -765,12 +771,12 @@ export function buildClassroomScene(
       curtainSlots.push({
         defaultGroup: defaultWrap,
         customAnchor: customCurtainAnchor,
-        baseZ: pz,
+        baseZ: spec.fixedEdgeZ,
       });
       curtainsGroup.add(slotWrapper);
     }
   };
-  buildCurtainPanels(CURTAIN_COUNT_DEFAULT, CURTAIN_WIDTH_DEFAULT);
+  buildCurtainPanels(CURTAIN_COUNT_DEFAULT, curtainGapsFromCm(CURTAIN_GAP_DEFAULTS_CM));
   root.add(curtainsGroup);
 
   // =========================================================================
@@ -1354,6 +1360,8 @@ export function buildClassroomScene(
     curtainSlots,
     curtainSunUniforms: curtainMats.sunUniforms,
     curtainWindUniforms: curtainMats.windUniforms,
+    curtainClothUniforms: curtainMats.clothUniforms,
+    curtainMaterial: curtainMats.material,
     rebuildCurtainPanels: buildCurtainPanels,
     curtainLayout,
     windowBays,

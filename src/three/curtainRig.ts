@@ -14,6 +14,21 @@ export interface CurtainSunUniforms {
   uSunIntensity: { value: number };
 }
 
+/** Blackout / colour controls of the cloth (studio/curtainLight). Defaults = the former curtain. */
+export interface CurtainClothUniforms {
+  /** 遮光率 0..1 (0.45 = former). Drives the shadow-map coverage in the depth shader. */
+  uCurtainBlackout: { value: number };
+  /** 0 = former per-fold alpha, 1 = fully opaque. */
+  uCurtainOpaqueMix: { value: number };
+  /** Multiplier on the backlit glow through the cloth. */
+  uCurtainTransmission: { value: number };
+  /** Colour glowing through the cloth (used with uCurtainTransmitMix, e.g. for black cloth). */
+  uCurtainTransmitColor: { value: THREE.Color };
+  uCurtainTransmitMix: { value: number };
+  /** Glow on the cloth edges facing a gap while the room is dark (0 = off). */
+  uCurtainEdgeGlow: { value: number };
+}
+
 export interface CurtainWindUniforms {
   uWindActive: { value: number };
   uWindTime: { value: number };
@@ -214,7 +229,16 @@ export function createCurtainMaterials(
   aoNormalMaterial: THREE.MeshNormalMaterial;
   sunUniforms: CurtainSunUniforms;
   windUniforms: CurtainWindUniforms;
+  clothUniforms: CurtainClothUniforms;
 } {
+  const clothUniforms: CurtainClothUniforms = {
+    uCurtainBlackout: { value: 0.45 },
+    uCurtainOpaqueMix: { value: 0 },
+    uCurtainTransmission: { value: 1 },
+    uCurtainTransmitColor: { value: new THREE.Color(0, 0, 0) },
+    uCurtainTransmitMix: { value: 0 },
+    uCurtainEdgeGlow: { value: 0 },
+  };
   const sunUniforms: CurtainSunUniforms = {
     uSunDir: { value: new THREE.Vector3(-0.85, 0.38, 0.32).normalize() },
     uSunColor: { value: new THREE.Color('#fff2dc') },
@@ -251,11 +275,12 @@ export function createCurtainMaterials(
     side: THREE.FrontSide,
   });
 
-  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v3-wind';
+  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v4-blackout';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = sunUniforms.uSunDir;
     shader.uniforms.uSunColor = sunUniforms.uSunColor;
     shader.uniforms.uSunIntensity = sunUniforms.uSunIntensity;
+    Object.assign(shader.uniforms, clothUniforms);
     bindCurtainWindUniforms(shader.uniforms, windUniforms);
 
     shader.vertexShader = shader.vertexShader
@@ -267,6 +292,7 @@ uniform vec3 uSunDir;
 varying float vCurtainThinness;
 varying float vCurtainCavity;
 varying vec3 vCurtainSunViewDir;
+varying float vCurtainU;
 ${CURTAIN_WIND_VERTEX_COMMON}
 
 void main() {`,
@@ -286,6 +312,7 @@ ${CURTAIN_WIND_TRANSFORM_VERTEX}`,
         `#include <worldpos_vertex>
   vCurtainThinness = aCurtainThinness;
   vCurtainCavity = aCurtainCavity;
+  vCurtainU = uv.x;
   vCurtainSunViewDir = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);`,
       );
 
@@ -297,6 +324,12 @@ uniform float uSunIntensity;
 varying float vCurtainThinness;
 varying float vCurtainCavity;
 varying vec3 vCurtainSunViewDir;
+varying float vCurtainU;
+uniform float uCurtainOpaqueMix;
+uniform float uCurtainTransmission;
+uniform vec3 uCurtainTransmitColor;
+uniform float uCurtainTransmitMix;
+uniform float uCurtainEdgeGlow;
 
 void main() {`,
       )
@@ -315,6 +348,8 @@ void main() {`,
     0.78,
     0.98
   );
+  // Blackout: heavier cloth turns fully opaque
+  diffuseColor.a = mix(diffuseColor.a, 1.0, uCurtainOpaqueMix);
 
   // Smooth analytic fold self-occlusion (noiseless alternative to self-shadowing across 4mm cloth)
   outgoingLight *= mix(0.74, 1.03, vCurtainCavity);
@@ -325,8 +360,14 @@ void main() {`,
 
   float rawSun = clamp(uSunIntensity, 0.0, 2.2);
   float compressedSun = rawSun / (1.0 + rawSun * 0.85);
-  vec3 backlitGlow = diffuseColor.rgb * uSunColor * compressedSun * clothTransmission * 0.54;
+  vec3 curtainTransmitBase = mix(diffuseColor.rgb, uCurtainTransmitColor, uCurtainTransmitMix);
+  vec3 backlitGlow = curtainTransmitBase * uSunColor * compressedSun * clothTransmission * 0.54 * uCurtainTransmission;
   outgoingLight += backlitGlow;
+  // Light wrapping round the cloth edges at the gaps (only while blackout curtains darken the room)
+  if (uCurtainEdgeGlow > 0.0) {
+    float curtainEdge = 1.0 - smoothstep(0.0, 0.03, min(vCurtainU, 1.0 - vCurtainU));
+    outgoingLight += uSunColor * compressedSun * curtainEdge * uCurtainEdgeGlow * (0.35 + 0.65 * vCurtainThinness);
+  }
 
   #include <opaque_fragment>`,
       );
@@ -338,9 +379,10 @@ void main() {`,
     side: THREE.FrontSide,
   });
 
-  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v3-wind';
+  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v4-blackout';
   depthMaterial.onBeforeCompile = (shader) => {
     bindCurtainWindUniforms(shader.uniforms, windUniforms);
+    shader.uniforms.uCurtainBlackout = clothUniforms.uCurtainBlackout;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -365,6 +407,7 @@ void main() {`,
       .replace(
         'void main() {',
         `varying float vCurtainThinness;
+uniform float uCurtainBlackout;
 
 void main() {`,
       )
@@ -372,14 +415,21 @@ void main() {`,
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
   float curtainIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float shadowDensity = mix(0.64, 0.30, vCurtainThinness);
+  // Share of the cloth that blocks the sun (studio/curtainLight computeCurtainShadowBlock):
+  // the former mix(0.64, 0.30, thinness) at 45 %, sheerer below, solid at 100 %.
+  float curtainFormer = mix(0.64, 0.30, vCurtainThinness);
+  float curtainSheer = mix(0.30, 0.10, vCurtainThinness);
+  float curtainB = clamp(uCurtainBlackout, 0.0, 1.0);
+  float shadowDensity = curtainB <= 0.45
+    ? mix(curtainSheer, curtainFormer, curtainB / 0.45)
+    : mix(curtainFormer, 1.0, (curtainB - 0.45) / 0.55);
   if (curtainIgn > shadowDensity) discard;`,
       );
   };
 
   const aoNormalMaterial = createCurtainAoNormalMaterial(windUniforms);
 
-  return { material, depthMaterial, aoNormalMaterial, sunUniforms, windUniforms };
+  return { material, depthMaterial, aoNormalMaterial, sunUniforms, windUniforms, clothUniforms };
 }
 
 export function buildCurtainPanelMesh(

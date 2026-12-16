@@ -8,6 +8,12 @@ import {
   computeWallPillarSpecs,
   type WallPillarSegment,
 } from './wallPillars';
+import {
+  WINDOW_BAY_CENTERS_Z,
+  WINDOW_BAY_COUNT,
+  WINDOW_GEOMETRY_SPEC,
+  WINDOW_PIER_SPECS,
+} from './windAndWindow';
 
 const EPS = 1e-9;
 const specs = computeWallPillarSpecs();
@@ -119,4 +125,36 @@ test('corridor-side pillars avoid doors, cleaning locker and floor props', () =>
     !anySegmentOverlaps({ xMin: 4.7, xMax: 4.9, yMin: 0, yMax: 0.8, zMin: 0.44, zMax: 0.86 }),
     'stepladder',
   );
+});
+
+test('middle pillars are 0.60 m wide on both walls; corner pillars keep 0.34 m', () => {
+  for (const spec of specs) {
+    const w = spec.segments[0].zMax - spec.segments[0].zMin;
+    if (Math.abs(spec.z) < EPS) assert.ok(Math.abs(w - 0.6) < EPS, `${spec.id} middle width`);
+    else assert.ok(Math.abs(w - WALL_PILLAR_WIDTH) < EPS, `${spec.id} corner width`);
+  }
+});
+
+test('4 windows: piers and window frames meet without gaps, the centre pier matches the pillar', () => {
+  assert.equal(WINDOW_BAY_COUNT, 4);
+  const half = WINDOW_GEOMETRY_SPEC.bayWidth / 2;
+  // Walk the window run from the front: pier, bay, pier, bay, ... each starts where the last ended
+  const parts: Array<[number, number]> = [
+    ...WINDOW_PIER_SPECS.map((p) => [p.z - p.width / 2, p.z + p.width / 2] as [number, number]),
+    ...WINDOW_BAY_CENTERS_Z.map((z) => [z - half, z + half] as [number, number]),
+  ].sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < parts.length; i++) {
+    assert.ok(Math.abs(parts[i][0] - parts[i - 1][1]) < 1e-9, `no gap / overlap at z=${parts[i][0]}`);
+  }
+  assert.ok(Math.abs(parts[parts.length - 1][1] - 5.92) < 1e-9);
+  assert.ok(Math.abs(parts[0][0] + 5.92) < 1e-9);
+  // Symmetric, centre pier = centre wall pillar
+  assert.deepEqual(WINDOW_BAY_CENTERS_Z.map((z) => Math.round(z * 1000) / 1000), [-4.43, -1.45, 1.45, 4.43]);
+  const centrePier = WINDOW_PIER_SPECS.find((p) => Math.abs(p.z) < EPS)!;
+  const centrePillar = specs.find((s) => s.side === 'window' && Math.abs(s.z) < EPS)!;
+  assert.ok(Math.abs(centrePillar.segments[0].zMax - centrePillar.segments[0].zMin - centrePier.width) < EPS);
+  // Sashes: closed they span the frame clear width with a 3 cm meeting overlap
+  const g = WINDOW_GEOMETRY_SPEC;
+  assert.ok(Math.abs(g.closedSashOffsetZ + g.sashWidth / 2 - g.frameClearWidth / 2) < 1e-9);
+  assert.ok(Math.abs(2 * g.sashWidth - g.frameClearWidth - 0.03) < 1e-9);
 });

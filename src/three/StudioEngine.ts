@@ -39,10 +39,26 @@ import {
 } from '../studio/flameNoise';
 import { resolveActiveSkyboxAssetId } from '../studio/skybox';
 import {
-  clampCurtainLayout,
-  computeCurtainWindowOpennessAtZ,
-  computeEffectiveCurtainWidth,
+  clampCurtainCount,
+  computeCurtainGatherDepthScale,
+  computeCurtainHemPlacement,
+  computeCurtainLayoutKey,
+  computeCurtainPanelPlacement,
+  computeCurtainWidthScale,
+  computeWindowCurtainCoverage,
+  type CurtainGaps,
+  type CurtainPanelSpec,
 } from '../studio/curtainLayout';
+import {
+  CURTAIN_COLORS,
+  clampCurtainBlackout,
+  computeCurtainClothParams,
+  computeCurtainRoomDimming,
+  computeDaylightScales,
+  computeGapShaftBoost,
+  resolveCurtainColorId,
+  resolveCurtainGaps,
+} from '../studio/curtainLight';
 import {
   WINDOW_BAY_COUNT,
   computeSlidingSashPositions,
@@ -180,6 +196,10 @@ export class StudioEngine {
   private elapsedWallSec = 0;
   /** Sun shadow map: redrawn only when something it sees changed (see updateSunShadowNeed). */
   private sunShadowDirty = true;
+  /** How much closed blackout curtains dim the room's daylight (0..1). */
+  private curtainDimming = 0;
+  /** Light-shaft multiplier while the room is dimmed by curtains. */
+  private curtainShaftBoost = 1;
   private sunShadowSum = Number.NaN;
   private sunShadowFrame = 0;
   private sunShadowAcc = 0;
@@ -593,39 +613,18 @@ export class StudioEngine {
     this.applyRitualSetOffset(nextState);
     this.classroom.curtainsGroup.visible = nextState.scene.showCurtains;
 
-    // Curtain count / width: settings from before these options existed fall back to 6 x 1.18m
-    const curtainLayout = clampCurtainLayout(
-      nextState.scene.curtainCount,
-      nextState.scene.curtainWidth,
-    );
-    const effectiveCurtainWidth = computeEffectiveCurtainWidth(
-      curtainLayout.curtainCount,
-      curtainLayout.curtainWidth,
-    );
-    if (
-      curtainLayout.curtainCount !== this.classroom.curtainLayout.count ||
-      Math.abs(effectiveCurtainWidth - this.classroom.curtainLayout.width) > 1e-6
-    ) {
-      this.classroom.rebuildCurtainPanels(
-        curtainLayout.curtainCount,
-        curtainLayout.curtainWidth,
-      );
+    // Curtains: 1-8 panels on the 4 windows (older settings: count clamped, width ignored)
+    const curtainGaps = resolveCurtainGaps(nextState.scene);
+    const curtainLayoutKey = computeCurtainLayoutKey(nextState.scene.curtainCount, curtainGaps);
+    if (curtainLayoutKey !== this.classroom.curtainLayout.key) {
+      this.classroom.rebuildCurtainPanels(clampCurtainCount(nextState.scene.curtainCount), curtainGaps);
       // New slot anchors: put a replaced curtain asset back on every panel
       if (this.appliedSlotAssets.curtain) {
         this.applySlotReplacement('curtain', this.appliedSlotAssets.curtain);
       }
     }
-
-    const open = nextState.scene.curtainOpenness;
-    const widthScale = 1.0 - open * 0.68;
-    for (const panel of this.classroom.curtainPanels) {
-      panel.scale.x = widthScale;
-      const baseZ = Number(panel.userData.baseZ ?? 0);
-      // A panel exactly at the room centre (odd counts) has no side to gather toward
-      const side = Math.abs(baseZ) < 1e-6 ? 0 : baseZ > 0 ? 1 : -1;
-      const shift = open * 0.28 * side;
-      panel.position.z = baseZ + shift * 0.15;
-    }
+    this.placeCurtainPanels(nextState.scene.curtainOpenness, curtainGaps);
+    this.applyCurtainLight(nextState);
 
     const cbMat = this.classroom.chalkboardMesh.material as THREE.MeshStandardMaterial;
     const desiredCbMap = nextState.scene.chalkboardNotesVisible
@@ -733,14 +732,16 @@ export class StudioEngine {
 
     this.hemiLight.color.set(preset.hemiSkyColor);
     this.hemiLight.groundColor.set(preset.hemiGroundColor);
-    this.hemiLight.intensity = preset.hemiIntensity * (0.65 + 0.35 * sunMult);
+    // Closed blackout curtains dim the daylight that comes in through the windows
+    const daylight = computeDaylightScales(this.curtainDimming);
+    this.hemiLight.intensity = preset.hemiIntensity * (0.65 + 0.35 * sunMult) * daylight.hemi;
 
     this.windowFillLight.color.set(nextState.lighting.sunColor);
     this.windowFillLight.intensity =
-      preset.windowFillIntensity * (0.65 + 0.35 * sunMult);
+      preset.windowFillIntensity * (0.65 + 0.35 * sunMult) * daylight.windowFill;
 
     this.ambientLight.color.set(preset.ambientColor);
-    this.ambientLight.intensity = preset.ambientIntensity;
+    this.ambientLight.intensity = preset.ambientIntensity * daylight.ambient;
 
     this.syncSkyboxAndEnvironment();
 
@@ -984,7 +985,8 @@ export class StudioEngine {
       );
       this.scene.environmentIntensity = Math.min(
         3.0,
-        this.state.skybox.envIntensity * (0.45 + 0.55 * (baseTodEnv / 0.42)) +
+        this.state.skybox.envIntensity * (0.45 + 0.55 * (baseTodEnv / 0.42)) *
+          computeDaylightScales(this.curtainDimming).environment +
           ceilingBoost,
       );
     } else {
@@ -992,7 +994,7 @@ export class StudioEngine {
       this.scene.environmentRotation.set(0, 0, 0);
       this.scene.environmentIntensity = Math.min(
         0.75,
-        baseTodEnv + ceilingBoost,
+        baseTodEnv * computeDaylightScales(this.curtainDimming).environment + ceilingBoost,
       );
     }
   }
@@ -1553,15 +1555,12 @@ export class StudioEngine {
       this.curtainWindElapsedSec += dt * curtainWind.speed;
     }
 
-    // Each panel follows the windows behind its own position (same result as before for 6 panels)
     const weights = windUniforms.uPanelWindWeights.value;
     const panels = this.classroom.curtainPanels;
     for (let i = 0; i < panels.length && i < weights.length; i++) {
-      const localOpen = computeCurtainWindowOpennessAtZ(
-        this.bayCurrentOpenness,
-        Number(panels[i].userData.baseZ ?? 0),
-        curtainWind.directionDeg,
-      );
+      // Each panel sways with the window it is assigned to
+      const spec = panels[i].userData.curtainSpec as CurtainPanelSpec | undefined;
+      const localOpen = spec ? (this.bayCurrentOpenness[spec.windowIndex] ?? 0) : 0;
       weights[i] = computeWindowWindCoupling(localOpen);
     }
 
@@ -1571,7 +1570,54 @@ export class StudioEngine {
     windUniforms.uWindDirRad.value = THREE.MathUtils.degToRad(
       curtainWind.directionDeg,
     );
-    windUniforms.uCurtainWidthScale.value = 1.0 - scene.curtainOpenness * 0.68;
+    windUniforms.uCurtainWidthScale.value = computeCurtainWidthScale(scene.curtainOpenness);
+  }
+
+  /**
+   * Curtain colour and blackout: cloth look and shadow coverage (uniforms), and how much the
+   * covered windows dim the room's daylight. Only runs on a state change.
+   */
+  private applyCurtainLight(nextState: StudioState): void {
+    const scene = nextState.scene;
+    const blackout = clampCurtainBlackout(scene.curtainBlackout);
+    const colorSpec = CURTAIN_COLORS[resolveCurtainColorId(scene.curtainColor)];
+    const mat = this.classroom.curtainMaterial;
+    mat.color.set(colorSpec.color);
+    mat.sheen = colorSpec.sheen;
+    mat.sheenColor.set(colorSpec.sheenColor);
+    mat.roughness = colorSpec.roughness;
+    const cloth = computeCurtainClothParams(blackout);
+    mat.opacity = cloth.opacity;
+    const cu = this.classroom.curtainClothUniforms;
+    cu.uCurtainBlackout.value = blackout;
+    cu.uCurtainOpaqueMix.value = cloth.opaqueMix;
+    cu.uCurtainTransmission.value = cloth.transmission;
+    if (colorSpec.transmitColor) {
+      cu.uCurtainTransmitColor.value.setRGB(...colorSpec.transmitColor);
+      cu.uCurtainTransmitMix.value = 1;
+    } else {
+      cu.uCurtainTransmitMix.value = 0;
+    }
+    const coverage = computeWindowCurtainCoverage(this.classroom.curtainLayout.specs, scene.curtainOpenness);
+    this.curtainDimming = computeCurtainRoomDimming(coverage, blackout, scene.showCurtains);
+    this.curtainShaftBoost = computeGapShaftBoost(this.curtainDimming, scene.curtainGapLightBoost);
+    cu.uCurtainEdgeGlow.value = 0.22 * this.curtainDimming;
+  }
+
+  /**
+   * Places every curtain panel for an openness: the fixed (stack) edge stays on the track and
+   * the leading edge moves, the folds deepen as the cloth gathers, and the hem follows the gap.
+   */
+  private placeCurtainPanels(openness: number, gaps: CurtainGaps): void {
+    const hem = computeCurtainHemPlacement(gaps.hem);
+    for (const panel of this.classroom.curtainPanels) {
+      const spec = panel.userData.curtainSpec as CurtainPanelSpec | undefined;
+      if (!spec) continue;
+      const placement = computeCurtainPanelPlacement(spec, openness);
+      panel.scale.set(placement.widthScale, hem.scaleY, computeCurtainGatherDepthScale(placement.widthScale));
+      panel.position.z = placement.centerZ;
+      panel.position.y = hem.centerY;
+    }
   }
 
   private renderCurrentFrame(dt = 0): void {
@@ -1622,6 +1668,7 @@ export class StudioEngine {
     });
 
     this.postProcess.setCameraFilter(resolveCameraVignette(this.state.camera));
+    this.postProcess.volumetricBoost = this.curtainShaftBoost;
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,
