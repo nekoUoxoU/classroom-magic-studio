@@ -177,3 +177,12 @@ test('appear light (and its candle shadows) gone within a second; the flash shad
   // Both parts together saturate like before.
   assert.ok(Math.abs(combineCircleLight(0.2, 0.3, 1) - combineCircleLight(0.5, 0, 1)) < 1e-9);
 });
+
+test('flash size: default 1, clamped, old settings without it get 1', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.flashSize, 1);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.flashSize;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).flashSize, 1);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { flashSize: 9 }).flashSize, 2.5);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { flashSize: 0 }).flashSize, 0.3);
+});

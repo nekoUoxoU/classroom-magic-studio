@@ -1077,6 +1077,17 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               onChange={(v) => onUpdateMagic({ flashStrength: v })}
             />
             <MiniSlider
+              id="slider-flash-size"
+              label="閃光の大きさ"
+              valueText={`${(magic.flashSize ?? 1).toFixed(2)}倍`}
+              value={magic.flashSize ?? 1}
+              min={0.3}
+              max={2.5}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ flashSize: v })}
+            />
+            <MiniSlider
               id="slider-spark-amount"
               label="火の粉の量"
               valueText={`${computeSparkBurstCount(magic.sparkAmount)}個`}

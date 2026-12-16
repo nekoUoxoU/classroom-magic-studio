@@ -28,6 +28,15 @@ export const FLASH_DECAY_SEC = 0.3;
 /** After this the flash counts as over (value < ~1 % of its peak). */
 export const FLASH_END_SEC = FLASH_RISE_SEC + FLASH_DECAY_SEC * 4.6;
 
+export const FLASH_SIZE_MIN = 0.3;
+export const FLASH_SIZE_MAX = 2.5;
+
+/** Flash glow size multiplier (1 = default); missing / invalid -> 1. */
+export function sanitizeFlashSize(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, FLASH_SIZE_MIN, FLASH_SIZE_MAX);
+}
+
 export function sanitizeFlashStrength(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return FLASH_DEFAULT_STRENGTH;
   return clamp(value, 0, FLASH_STRENGTH_MAX);

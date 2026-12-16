@@ -57,6 +57,7 @@ import {
   computeEmberBrightness,
   computeEmberSizeFactor,
   computeHotEmberShare,
+  sanitizeFlashSize,
   computeSparkBurstCount,
   countLiveSparks,
   createSparkPool,
@@ -1033,7 +1034,10 @@ export class RitualPaperRig {
       const grow = this.flashGrow;
       const flicker =
         1 + 0.06 * Math.sin(this.animClock * 23.0) + 0.04 * Math.sin(this.animClock * 37.0 + 1.3);
-      const radius = computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
+      const radius =
+        computeCenterOutBurnRadius(settings) *
+        computePaperDimensions(settings.paperSize).depth *
+        sanitizeFlashSize(settings.flashSize);
       // Centred on the paper surface (see placeOnPaperTowardsCamera).
       const haloPos = this.computeCircleCentre(settings, 0.0015);
       this.flashHaloSprite.userData.basePos.set(haloPos.x, haloPos.y, haloPos.z);

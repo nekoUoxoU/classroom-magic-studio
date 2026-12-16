@@ -366,6 +366,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     circleLightShadows: true,
     flashStrength: 1,
     sparkAmount: 1,
+    flashSize: 1,
   },
   environment: {
     timeOfDay: 'evening',
