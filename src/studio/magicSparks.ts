@@ -24,7 +24,7 @@ export const SPARK_CAPACITY = 320;
 
 /** Flash: quick rise, then a smooth fade. */
 export const FLASH_RISE_SEC = 0.12;
-export const FLASH_DECAY_SEC = 0.42;
+export const FLASH_DECAY_SEC = 0.3;
 /** After this the flash counts as over (value < ~1 % of its peak). */
 export const FLASH_END_SEC = FLASH_RISE_SEC + FLASH_DECAY_SEC * 4.6;
 
@@ -98,8 +98,8 @@ export const EMBER_HOVER_HEIGHT_M = 0.12;
 export const EMBER_CENTRE_PULL = 2.6;
 /** Beyond this many circle radii from the centre they are eased back in. */
 export const EMBER_RANGE_RADII = 1.15;
-export const EMBER_LIFE_MIN_SEC = 3.0;
-export const EMBER_LIFE_MAX_SEC = 6.0;
+export const EMBER_LIFE_MIN_SEC = 2.0;
+export const EMBER_LIFE_MAX_SEC = 3.8;
 
 /**
  * Fixed ember colours (linear RGB). Each ember picks one family at random (yellow 20 %,
@@ -107,11 +107,11 @@ export const EMBER_LIFE_MAX_SEC = 6.0;
  * yellow is a saturated amber, never white.
  */
 export const EMBER_COLOR_YELLOW: readonly [number, number, number] = [1.0, 0.58, 0.09];
-export const EMBER_COLOR_ORANGE: readonly [number, number, number] = [1.0, 0.33, 0.05];
+export const EMBER_COLOR_ORANGE: readonly [number, number, number] = [1.0, 0.27, 0.04];
 export const EMBER_COLOR_RED: readonly [number, number, number] = [0.95, 0.1, 0.025];
 export const EMBER_COLOR_END: readonly [number, number, number] = [0.45, 0.05, 0.012];
-export const EMBER_YELLOW_SHARE = 0.2;
-export const EMBER_ORANGE_SHARE = 0.4;
+export const EMBER_YELLOW_SHARE = 0.07;
+export const EMBER_ORANGE_SHARE = 0.465;
 /** Core ellipse: largest length / width ratio. */
 export const EMBER_CORE_ASPECT_MAX = 2.2;
 

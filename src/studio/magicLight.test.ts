@@ -114,13 +114,13 @@ test('overlapping events saturate (no spike); the intensity slider scales it', (
   assert.ok(computeFlashCircleLight(3) < 1.6 * computeFlashCircleLight(1), 'saturates: no white-out at max');
 });
 
-test('smoothing: quick rise, slow release, holds when paused (dt 0)', () => {
+test('smoothing: quick rise, softer release, holds when paused (dt 0)', () => {
   let v = 0;
   for (let i = 0; i < 6; i++) v = smoothCircleLight(v, 0.5, 1 / 60);
   assert.ok(v > 0.3, `rises within ~0.1 s (${v})`);
   let w = 0.5;
-  for (let i = 0; i < 30; i++) w = smoothCircleLight(w, 0, 1 / 60);
-  assert.ok(w > 0.25, `releases slowly (${w})`);
+  for (let i = 0; i < 6; i++) w = smoothCircleLight(w, 0, 1 / 60);
+  assert.ok(w > 0.3, `releases slower than it rises (${w})`);
   for (let i = 0; i < 60 * 15; i++) w = smoothCircleLight(w, 0, 1 / 60);
   assert.equal(w, 0);
   assert.equal(smoothCircleLight(0.3, 0, 0), 0.3);
@@ -152,7 +152,7 @@ test('candle shadows: away from the light, widening, long for candles taller tha
   assert.ok(CANDLE_SHADOW_MAX >= 0.8);
 });
 
-test('appear light (and its candle shadows) is gone within a second; flash keeps the slow fade', () => {
+test('appear and flash light (and their candle shadows) are gone within a second', () => {
   const done = { action: 'appear', status: 'completed', progress: 1 } as unknown as Parameters<
     typeof computeAppearLightLevel
   >[0];
@@ -169,7 +169,7 @@ test('appear light (and its candle shadows) is gone within a second; flash keeps
     flash = smoothCircleLight(flash, 0, dt);
   }
   assert.ok(computeCandleShadowDarkness(appear) < 0.05, `appear shadow ${appear}`);
-  assert.ok(flash > appear * 3, 'flash release stays slow');
+  assert.ok(computeCandleShadowDarkness(flash) < 0.05, `flash light fades as quickly (${flash})`);
   // Both parts together saturate like before.
   assert.ok(Math.abs(combineCircleLight(0.2, 0.3, 1) - combineCircleLight(0.5, 0, 1)) < 1e-9);
 });

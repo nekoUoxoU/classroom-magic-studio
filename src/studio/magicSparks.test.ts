@@ -140,7 +140,7 @@ test('embers: varied size, life and brightness; gold-orange -> vermilion -> deep
       }
     }
   }
-  // yellow, orange and red embers, roughly 2 : 4 : 4
+  // mostly orange and red embers, a few yellow ones (~7 : 46 : 46)
   const families = { y: 0, o: 0, r: 0 };
   let ellipses = 0;
   for (let i = 0; i < 200; i++) {
@@ -152,7 +152,7 @@ test('embers: varied size, life and brightness; gold-orange -> vermilion -> deep
     assert.ok(aspect >= 1 && aspect <= EMBER_CORE_ASPECT_MAX + 1e-9);
     if (aspect > 1.2) ellipses++;
   }
-  assert.ok(families.y > 20 && families.y < 60 && families.o > 55 && families.r > 55, JSON.stringify(families));
+  assert.ok(families.y >= 3 && families.y < 30 && families.o > 70 && families.r > 70, JSON.stringify(families));
   assert.ok(ellipses > 60 && ellipses < 180, `round and elliptic cores mixed (${ellipses})`);
   computeEmberColor(0, 0, 0.1, c);
   const g0 = c[1];

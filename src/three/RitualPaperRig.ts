@@ -1542,6 +1542,7 @@ varying float vBright;
 varying float vSoft;
 varying float vWaver;
 varying vec3 vForm;
+varying float vGrow;
 void main() {
   vBright = iShape.z;
   vForm = vec3(iForm.x, cos(iForm.y), sin(iForm.y));
@@ -1564,8 +1565,12 @@ void main() {
     size = minS;
   }
   vSoft = clamp((size / px - 10.0) / 30.0, 0.0, 1.0);
-  // The quad holds the glow (1.7 x the ember size); the core is its inner part.
-  float qHalf = size * 1.7;
+  // Big embers (and ones close to the camera) get a wider, blurrier glow; the core keeps
+  // its size.
+  float big = max(smoothstep(0.0045, 0.011, iShape.x), vSoft);
+  vGrow = 1.0 + 0.9 * big;
+  // The quad holds the glow (1.7 - 3.2 x the ember size); the core is its inner part.
+  float qHalf = size * 1.7 * vGrow;
   float stretch = 1.0 + 2.2 * min(sp, 0.25);
   mv.xy += dir * (position.x * qHalf * stretch) + vec2(-dir.y, dir.x) * (position.y * qHalf);
   gl_Position = projectionMatrix * mv;
@@ -1585,13 +1590,17 @@ varying float vBright;
 varying float vSoft;
 varying float vWaver;
 varying vec3 vForm;
+varying float vGrow;
 void main() {
   float d2 = dot(vUv, vUv);
   if (d2 >= 1.0) discard;
-  float gk = mix(3.0, 2.2, vSoft) / max(vWaver, 0.5);
-  float glow = exp(-d2 * gk) * (1.0 - d2);
+  // Soft glow fading smoothly to nothing at the quad's edge; flatter (blurrier) for big ones.
+  float soft = (vGrow - 1.0) / 0.9;
+  float gk = mix(3.0, 1.7, soft) / max(vWaver, 0.5);
+  float e = 1.0 - d2;
+  float glow = exp(-d2 * gk) * e * e * mix(1.0, 0.8, soft);
   // Core: a small disc or ellipse (same area) with a short, crisp edge.
-  float cr = mix(0.18, 0.15, vSoft);
+  float cr = mix(0.18, 0.15, vSoft) / vGrow;
   vec2 q = vec2(vForm.y * vUv.x + vForm.z * vUv.y, -vForm.z * vUv.x + vForm.y * vUv.y);
   float ra = sqrt(max(vForm.x, 1.0));
   float d = length(vec2(q.x / ra, q.y * ra));
