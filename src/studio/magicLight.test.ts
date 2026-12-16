@@ -4,13 +4,16 @@ import type { MagicBurnRuntimeState } from './magicBurn';
 import { clampMagicSettings } from './magic';
 import {
   CANDLE_SHADOW_MAX,
+  CIRCLE_LIGHT_APPEAR_CD,
   CIRCLE_LIGHT_APPEAR_HOLD_SEC,
+  CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
   CIRCLE_LIGHT_COLOR_HEX,
   CIRCLE_LIGHT_HEIGHT_M,
   CIRCLE_LIGHT_INTENSITY_MAX,
   CIRCLE_LIGHT_MAX_CD,
   type CircleLightInputs,
   candleShadowHalfWidthAt,
+  combineCircleLight,
   computeAppearLightLevel,
   computeCandleShadowDarkness,
   computeCandleShadowStrip,
@@ -147,4 +150,26 @@ test('candle shadows: away from the light, widening, long for candles taller tha
   assert.equal(computeCandleShadowDarkness(0), 0);
   assert.equal(computeCandleShadowDarkness(1), CANDLE_SHADOW_MAX);
   assert.ok(CANDLE_SHADOW_MAX >= 0.8);
+});
+
+test('appear light (and its candle shadows) is gone within a second; flash keeps the slow fade', () => {
+  const done = { action: 'appear', status: 'completed', progress: 1 } as unknown as Parameters<
+    typeof computeAppearLightLevel
+  >[0];
+  let appear = CIRCLE_LIGHT_APPEAR_CD;
+  let flash = CIRCLE_LIGHT_APPEAR_CD;
+  const dt = 1 / 60;
+  for (let t = 0; t < 1.0; t += dt) {
+    appear = smoothCircleLight(
+      appear,
+      CIRCLE_LIGHT_APPEAR_CD * computeAppearLightLevel(done, t),
+      dt,
+      CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
+    );
+    flash = smoothCircleLight(flash, 0, dt);
+  }
+  assert.ok(computeCandleShadowDarkness(appear) < 0.05, `appear shadow ${appear}`);
+  assert.ok(flash > appear * 3, 'flash release stays slow');
+  // Both parts together saturate like before.
+  assert.ok(Math.abs(combineCircleLight(0.2, 0.3, 1) - combineCircleLight(0.5, 0, 1)) < 1e-9);
 });

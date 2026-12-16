@@ -102,12 +102,18 @@ export const EMBER_LIFE_MIN_SEC = 3.0;
 export const EMBER_LIFE_MAX_SEC = 6.0;
 
 /**
- * Fixed colours over an ember's life (linear RGB): bright orange at birth (like a candle
- * flame, never white or yellow), then vivid vermilion, then deep red as it fades.
+ * Fixed ember colours (linear RGB). Each ember picks one family at random (yellow 20 %,
+ * orange 40 %, red 40 %), keeps it while bright, and cools to deep red as it fades. The
+ * yellow is a saturated amber, never white.
  */
-export const EMBER_COLOR_BIRTH: readonly [number, number, number] = [1.0, 0.34, 0.07];
-export const EMBER_COLOR_MID: readonly [number, number, number] = [1.0, 0.24, 0.045];
+export const EMBER_COLOR_YELLOW: readonly [number, number, number] = [1.0, 0.58, 0.09];
+export const EMBER_COLOR_ORANGE: readonly [number, number, number] = [1.0, 0.33, 0.05];
+export const EMBER_COLOR_RED: readonly [number, number, number] = [0.95, 0.1, 0.025];
 export const EMBER_COLOR_END: readonly [number, number, number] = [0.45, 0.05, 0.012];
+export const EMBER_YELLOW_SHARE = 0.2;
+export const EMBER_ORANGE_SHARE = 0.4;
+/** Core ellipse: largest length / width ratio. */
+export const EMBER_CORE_ASPECT_MAX = 2.2;
 
 /** Where the embers live: circle centre (x, z), its radius and the paper top (m). */
 export interface EmberField {
@@ -128,7 +134,7 @@ export interface SparkPool {
   readonly shape: Float32Array; // 4 per ember
   /** Current colour (rgb), updated every step from the ember's age. */
   readonly color: Float32Array;
-  /** Per ember colour variation: hue shift (-1..1), and two spare values. */
+  /** Per ember: hue shift (-1..1), colour family pick (0..1), core ellipse aspect (1..max). */
   readonly axis: Float32Array;
 }
 
@@ -205,7 +211,9 @@ export function emitSparkBurst(
     pool.shape[i * 4 + 3] = random() < 0.8 ? 1 : -1;
     pool.axis[i * 3] = random() * 2 - 1;
     pool.axis[i * 3 + 1] = random();
-    pool.axis[i * 3 + 2] = random();
+    // Core shape: about a third round, the rest ellipses of varied length.
+    const e = random();
+    pool.axis[i * 3 + 2] = e < 0.35 ? 1 : 1 + (EMBER_CORE_ASPECT_MAX - 1) * Math.pow((e - 0.35) / 0.65, 1.3);
     writeEmberColor(pool, i);
   }
 }
@@ -222,15 +230,26 @@ const lerp3 = (
   out[o + 2] = a[2] + (b[2] - a[2]) * t;
 };
 
-/** Colour at normalised age `t`: gold-orange -> vermilion -> deep red (with a per-ember shade). */
-export function computeEmberColor(t: number, shade: number, out: Float32Array, o = 0): void {
-  const k = clamp(t + shade * 0.12, 0, 1);
-  if (k < 0.3) lerp3(EMBER_COLOR_BIRTH, EMBER_COLOR_MID, k / 0.3, out, o);
-  else lerp3(EMBER_COLOR_MID, EMBER_COLOR_END, (k - 0.3) / 0.7, out, o);
+/** The colour family an ember's pick (0..1) selects. */
+export function emberColorFamily(pick: number): readonly [number, number, number] {
+  if (pick < EMBER_YELLOW_SHARE) return EMBER_COLOR_YELLOW;
+  if (pick < EMBER_YELLOW_SHARE + EMBER_ORANGE_SHARE) return EMBER_COLOR_ORANGE;
+  return EMBER_COLOR_RED;
+}
+
+/**
+ * Colour at normalised age `t` for an ember of colour family `pick`, with a slight per-ember
+ * `shade` (-1..1): its own colour while bright, cooling to deep red over the second half.
+ */
+export function computeEmberColor(t: number, shade: number, pick: number, out: Float32Array, o = 0): void {
+  const base = emberColorFamily(pick);
+  const k = clamp((clamp(t, 0, 1) - 0.4) / 0.6, 0, 1);
+  lerp3(base, EMBER_COLOR_END, k * k, out, o);
+  out[o + 1] = Math.max(0, out[o + 1] * (1 + 0.15 * shade));
 }
 
 function writeEmberColor(pool: SparkPool, i: number): void {
-  computeEmberColor(sparkAgeNorm(pool, i), pool.axis[i * 3], pool.color, i * 3);
+  computeEmberColor(sparkAgeNorm(pool, i), pool.axis[i * 3], pool.axis[i * 3 + 1], pool.color, i * 3);
 }
 
 /**

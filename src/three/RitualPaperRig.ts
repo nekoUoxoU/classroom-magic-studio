@@ -44,7 +44,10 @@ import {
   CIRCLE_LIGHT_HEIGHT_M,
   computeCandleShadowDarkness,
   computeCircleCentreLocal,
-  computeCircleLightTarget,
+  CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
+  combineCircleLight,
+  computeAppearLightTarget,
+  computeFlashLightTarget,
   computeFlashVisualLevel,
   smoothCircleLight,
 } from '../studio/magicLight';
@@ -645,10 +648,14 @@ export class RitualPaperRig {
   private readonly emberMaterial: THREE.ShaderMaterial;
   /** Per ember this frame: length (m), width (m), brightness, seed. */
   private readonly emberShape: Float32Array;
+  /** Per ember this frame: core ellipse aspect, core angle (rad). */
+  private readonly emberForm: Float32Array;
   private readonly sparkPool = createSparkPool();
   private flash: FlashState = IDLE_FLASH;
   /** Smoothed light level (cd). */
   private circleLightLevel = 0;
+  private appearLightCd = 0;
+  private flashLightCd = 0;
   private sinceAppearDoneSec = Number.POSITIVE_INFINITY;
   private lastBurnStatus: string;
   /**
@@ -771,6 +778,7 @@ export class RitualPaperRig {
     // (no per-frame allocation, no per-ember object).
     const cap = this.sparkPool.capacity;
     this.emberShape = new Float32Array(cap * 4);
+    this.emberForm = new Float32Array(cap * 2);
     const eg = new THREE.InstancedBufferGeometry();
     eg.setAttribute(
       'position',
@@ -781,6 +789,7 @@ export class RitualPaperRig {
     eg.setAttribute('iVel', new THREE.InstancedBufferAttribute(this.sparkPool.vel, 3).setUsage(THREE.DynamicDrawUsage));
     eg.setAttribute('iColor', new THREE.InstancedBufferAttribute(this.sparkPool.color, 3).setUsage(THREE.DynamicDrawUsage));
     eg.setAttribute('iShape', new THREE.InstancedBufferAttribute(this.emberShape, 4).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iForm', new THREE.InstancedBufferAttribute(this.emberForm, 2).setUsage(THREE.DynamicDrawUsage));
     eg.instanceCount = 0;
     this.emberGeometry = eg;
     this.emberMaterial = new THREE.ShaderMaterial({
@@ -827,8 +836,33 @@ export class RitualPaperRig {
   }
 
   /** Lets another material (the desk top's) receive the circle light's candle shadows. */
-  public addCandleShadowReceiver(material: THREE.MeshStandardMaterial, key: string): void {
+  public addCandleShadowReceiver(material: THREE.Material, key: string): void {
     attachCandleShadowReceiver(material, this.candleShadowUniforms, key);
+  }
+
+  /**
+   * Lets every lit material of a (custom, e.g. GLB) desk model receive the candle shadows.
+   * Materials shared between clones are hooked once.
+   */
+  public addCandleShadowReceiversFrom(root: THREE.Object3D, key: string): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m && isCandleShadowReceivable(m)) attachCandleShadowReceiver(m, this.candleShadowUniforms, key);
+      }
+    });
+  }
+
+  /**
+   * Desk-top rectangle (half width / half depth, metres, props frame) the candle shadows are
+   * clipped to. null restores the standard desk.
+   */
+  public setCandleShadowDeskSize(width: number | null, depth: number | null): void {
+    const w = width && width > 0 ? width : DESK_DIMENSIONS.width;
+    const d = depth && depth > 0 ? depth : DESK_DIMENSIONS.depth;
+    this.candleShadowUniforms.uCsDeskHalf.value.set(w / 2 - 0.002, d / 2 - 0.002);
   }
 
   public attachTo(parent: THREE.Group): void {
@@ -926,6 +960,9 @@ export class RitualPaperRig {
       shape[i * 4 + 1] = 1 + 0.16 * Math.sin(ag * (3.1 + pool.seed[i] * 2.3) + s) + 0.08 * Math.sin(ag * 7.3 + s * 0.7);
       shape[i * 4 + 2] = b;
       shape[i * 4 + 3] = pool.seed[i];
+      // Core ellipse: its own aspect, turning slowly as the ember drifts.
+      this.emberForm[i * 2] = pool.axis[i * 3 + 2];
+      this.emberForm[i * 2 + 1] = pool.seed[i] * 6.2832 + ag * 0.35 * pool.shape[i * 4 + 3];
       count = i + 1;
     }
     this.emberGeometry.instanceCount = count;
@@ -935,10 +972,11 @@ export class RitualPaperRig {
       this.emberGeometry.getAttribute('iVel').needsUpdate = true;
       this.emberGeometry.getAttribute('iShape').needsUpdate = true;
       this.emberGeometry.getAttribute('iColor').needsUpdate = true;
+      this.emberGeometry.getAttribute('iForm').needsUpdate = true;
     }
 
     // Light: event-driven, fixed warm colour, smoothed.
-    const target = computeCircleLightTarget({
+    const lightInputs = {
       visible: settings.visible,
       appearLightEnabled: settings.circleLightEnabled !== false,
       intensity: settings.circleLightIntensity,
@@ -947,9 +985,21 @@ export class RitualPaperRig {
       flash,
       // The embers' own glow does not light the surroundings (by request).
       emberGlowSum: 0,
-    });
-    this.circleLightLevel = smoothCircleLight(this.circleLightLevel, target, dt);
-    if (!settings.visible) this.circleLightLevel = 0;
+    };
+    // Appear and flash are smoothed separately: the appear light (and its candle shadows)
+    // goes quickly once the circle has appeared; the flash keeps its slow fade.
+    this.appearLightCd = smoothCircleLight(
+      this.appearLightCd,
+      computeAppearLightTarget(lightInputs),
+      dt,
+      CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
+    );
+    this.flashLightCd = smoothCircleLight(this.flashLightCd, computeFlashLightTarget(lightInputs), dt);
+    if (!settings.visible) {
+      this.appearLightCd = 0;
+      this.flashLightCd = 0;
+    }
+    this.circleLightLevel = combineCircleLight(this.appearLightCd, this.flashLightCd, settings.circleLightIntensity);
     const light = this.circleLight;
     const centre = this.computeCircleCentre(settings, CIRCLE_LIGHT_HEIGHT_M);
     light.position.set(centre.x, centre.y, centre.z);
@@ -1485,15 +1535,16 @@ attribute vec3 iPos;
 attribute vec3 iVel;
 attribute vec4 iShape;
 attribute vec3 iColor;
+attribute vec2 iForm;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vBright;
 varying float vSoft;
 varying float vWaver;
-varying float vSeed;
+varying vec3 vForm;
 void main() {
   vBright = iShape.z;
-  vSeed = iShape.w;
+  vForm = vec3(iForm.x, cos(iForm.y), sin(iForm.y));
   vWaver = iShape.y;
   vColor = iColor;
   vUv = position.xy;
@@ -1522,9 +1573,9 @@ void main() {
 `;
 
 /**
- * Crisp red-to-orange core (its own shade per ember) + soft, wavering orange-red glow, like a
- * tiny flame. All colours stay in red-orange (green <= ~0.45 of red) and dim enough that tone
- * mapping keeps them so.
+ * Small crisp core (round or an ellipse, per ember) in the ember's own colour (yellow, orange
+ * or red) + soft, wavering glow, like a tiny flame. Dim enough that tone mapping never turns
+ * them white.
  */
 const EMBER_FRAGMENT_SHADER = /* glsl */ `
 uniform float uIntensity;
@@ -1533,17 +1584,19 @@ varying vec3 vColor;
 varying float vBright;
 varying float vSoft;
 varying float vWaver;
-varying float vSeed;
+varying vec3 vForm;
 void main() {
   float d2 = dot(vUv, vUv);
   if (d2 >= 1.0) discard;
   float gk = mix(3.0, 2.2, vSoft) / max(vWaver, 0.5);
   float glow = exp(-d2 * gk) * (1.0 - d2);
-  // Core: a disc with a short, crisp edge (radius ~0.3 of the quad, ~0.5 of the ember size).
-  float cr = mix(0.3, 0.24, vSoft);
-  float d = sqrt(d2);
-  float core = 1.0 - smoothstep(cr * 0.78, cr, d);
-  vec3 coreCol = mix(vec3(1.0, 0.13, 0.03), vec3(1.0, 0.4, 0.07), vSeed);
+  // Core: a small disc or ellipse (same area) with a short, crisp edge.
+  float cr = mix(0.18, 0.15, vSoft);
+  vec2 q = vec2(vForm.y * vUv.x + vForm.z * vUv.y, -vForm.z * vUv.x + vForm.y * vUv.y);
+  float ra = sqrt(max(vForm.x, 1.0));
+  float d = length(vec2(q.x / ra, q.y * ra));
+  float core = 1.0 - smoothstep(cr * 0.75, cr, d);
+  vec3 coreCol = vColor * vec3(1.0, 1.08, 1.0);
   vec3 col = vColor * 0.42 * glow + coreCol * core;
   float cover = core * 0.85 + glow * 0.18;
   gl_FragColor = vec4(col * (vBright * uIntensity), cover * min(1.0, vBright * 1.4));
@@ -1587,11 +1640,24 @@ function createCandleShadowUniforms(): CandleShadowUniforms {
  * material are outside the clip box). The material keeps working as before when the
  * darkness is 0 (an early-out).
  */
+const candleShadowHooked = new WeakSet<THREE.Material>();
+
+/** Materials whose shaders have the lit `outgoingLight` + opaque_fragment we hook into. */
+function isCandleShadowReceivable(m: THREE.Material): boolean {
+  const any = m as THREE.Material & Record<string, boolean | undefined>;
+  return Boolean(
+    any.isMeshStandardMaterial || any.isMeshPhysicalMaterial || any.isMeshLambertMaterial ||
+      any.isMeshPhongMaterial || any.isMeshToonMaterial || any.isMeshBasicMaterial,
+  );
+}
+
 function attachCandleShadowReceiver(
-  material: THREE.MeshStandardMaterial,
+  material: THREE.Material,
   uniforms: CandleShadowUniforms,
   key: string,
 ): void {
+  if (candleShadowHooked.has(material)) return;
+  candleShadowHooked.add(material);
   const prevCompile = material.onBeforeCompile;
   const prevKey = material.customProgramCacheKey.bind(material);
   material.customProgramCacheKey = () => `${prevKey()}|candle-shadow-${key}`;

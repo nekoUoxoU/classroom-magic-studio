@@ -158,6 +158,8 @@ export interface CameraSettings {
   filterVignetteSoftness?: number;
   /** 'ellipse' follows the frame's aspect; 'circle' is round. */
   filterVignetteShape?: 'ellipse' | 'circle';
+  /** How much bright light (candle flames) shines through the filter, 0 (none) - 1. */
+  filterVignettePierce?: number;
 }
 
 export interface LightingSettings {

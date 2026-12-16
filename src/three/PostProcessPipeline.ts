@@ -357,12 +357,6 @@ const ColorGradingShader = {
     uContrast: { value: 1.06 },
     uColorTone: { value: 0.08 },
     uVignette: { value: 0.09 },
-    // Camera filter ①: multiply with black towards the edges (0 opacity = off)
-    uFilterOpacity: { value: 0.0 },
-    uFilterRadius: { value: 0.45 },
-    uFilterSoft: { value: 0.7 },
-    uFilterRound: { value: 0.0 },
-    uViewAspect: { value: 1.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -377,11 +371,6 @@ const ColorGradingShader = {
     uniform float uContrast;
     uniform float uColorTone;
     uniform float uVignette;
-    uniform float uFilterOpacity;
-    uniform float uFilterRadius;
-    uniform float uFilterSoft;
-    uniform float uFilterRound;
-    uniform float uViewAspect;
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
@@ -400,13 +389,53 @@ const ColorGradingShader = {
       float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
       col *= vig;
 
-      if (uFilterOpacity > 0.0) {
-        vec2 fp = (vUv - 0.5) * 2.0;
-        fp.x *= mix(1.0, uViewAspect, uFilterRound);
-        float fm = smoothstep(uFilterRadius, uFilterRadius + uFilterSoft, length(fp));
-        col *= 1.0 - uFilterOpacity * fm;
-      }
+      gl_FragColor = vec4(col, tex.a);
+    }
+  `,
+};
 
+/**
+ * Camera filter ①: multiply with black towards the edges, applied to the HDR image before
+ * bloom. Bright light (candle flames and what they light strongly) is protected by
+ * `uFilterPierce`, and bloom then spreads it over the darkened edge, so candle light seems
+ * to shine through the filter.
+ */
+const CameraFilterShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uFilterOpacity: { value: 0.0 },
+    uFilterRadius: { value: 0.45 },
+    uFilterSoft: { value: 0.7 },
+    uFilterRound: { value: 0.0 },
+    uFilterPierce: { value: 0.8 },
+    uViewAspect: { value: 1.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    varying vec2 vUv;
+    uniform sampler2D tDiffuse;
+    uniform float uFilterOpacity;
+    uniform float uFilterRadius;
+    uniform float uFilterSoft;
+    uniform float uFilterRound;
+    uniform float uFilterPierce;
+    uniform float uViewAspect;
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      vec2 fp = (vUv - 0.5) * 2.0;
+      fp.x *= mix(1.0, uViewAspect, uFilterRound);
+      float fm = smoothstep(uFilterRadius, uFilterRadius + uFilterSoft, length(fp));
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float keep = uFilterPierce * smoothstep(0.7, 2.6, lum);
+      col *= 1.0 - uFilterOpacity * fm * (1.0 - keep);
       gl_FragColor = vec4(col, tex.a);
     }
   `,
@@ -417,12 +446,13 @@ export class PostProcessPipeline {
   private readonly beautyPass: SceneBeautyPass;
   private readonly gtaoPass: SafeGTAOPass;
   private readonly volumetricPass: VolumetricScatteringPass;
+  private readonly filterPass: ShaderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
   private readonly gradingPass: ShaderPass;
 
   private readonly viewCamera: THREE.PerspectiveCamera;
-  private cameraFilter = { opacity: 0, radius: 0.45, softness: 0.7, circle: false };
+  private cameraFilter = { opacity: 0, radius: 0.45, softness: 0.7, circle: false, pierce: 0.8 };
   private lastAoRadius = -1;
   private lastAoSamples = -1;
 
@@ -462,6 +492,10 @@ export class PostProcessPipeline {
     );
     this.composer.addPass(this.volumetricPass);
 
+    this.filterPass = new ShaderPass(CameraFilterShader);
+    this.filterPass.enabled = false;
+    this.composer.addPass(this.filterPass);
+
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(rtW, rtH),
       0.22,
@@ -478,7 +512,13 @@ export class PostProcessPipeline {
   }
 
   /** Camera filter ① (edge vignette); applied with the next syncSettings. */
-  public setCameraFilter(filter: { opacity: number; radius: number; softness: number; circle: boolean }): void {
+  public setCameraFilter(filter: {
+    opacity: number;
+    radius: number;
+    softness: number;
+    circle: boolean;
+    pierce: number;
+  }): void {
     this.cameraFilter = filter;
   }
 
@@ -530,11 +570,14 @@ export class PostProcessPipeline {
     this.gradingPass.uniforms.uContrast.value = lighting.contrast;
     this.gradingPass.uniforms.uColorTone.value = lighting.colorTone;
     const filter = this.cameraFilter;
-    this.gradingPass.uniforms.uFilterOpacity.value = filter.opacity;
-    this.gradingPass.uniforms.uFilterRadius.value = filter.radius;
-    this.gradingPass.uniforms.uFilterSoft.value = filter.softness;
-    this.gradingPass.uniforms.uFilterRound.value = filter.circle ? 1 : 0;
-    this.gradingPass.uniforms.uViewAspect.value = this.viewCamera.aspect;
+    const fu = this.filterPass.uniforms;
+    this.filterPass.enabled = filter.opacity > 0;
+    fu.uFilterOpacity.value = filter.opacity;
+    fu.uFilterRadius.value = filter.radius;
+    fu.uFilterSoft.value = filter.softness;
+    fu.uFilterRound.value = filter.circle ? 1 : 0;
+    fu.uFilterPierce.value = filter.pierce;
+    fu.uViewAspect.value = this.viewCamera.aspect;
   }
 
   public setSize(width: number, height: number, pixelRatio: number): void {
@@ -550,6 +593,7 @@ export class PostProcessPipeline {
     this.beautyPass.dispose();
     this.gtaoPass.dispose();
     this.volumetricPass.dispose();
+    this.filterPass.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();
     this.gradingPass.dispose();

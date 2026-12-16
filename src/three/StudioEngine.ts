@@ -1095,13 +1095,21 @@ export class StudioEngine {
         'studentDesk',
         assetId,
       );
+      const rig = this.classroom.ritualPaperRig;
       if (res.applied && res.scale && res.dims) {
         const customTopY = Math.max(0.15, res.dims[1] * res.scale[1]);
         this.classroom.ritualPropsGroup.position.y =
           customTopY - DESK_DIMENSIONS.height;
+        // The custom desk receives the circle light's candle shadows too, clipped to its top.
+        for (const s of this.classroom.deskSlots) {
+          rig.addCandleShadowReceiversFrom(s.customAnchor, 'custom-desk');
+        }
+        rig.setCandleShadowDeskSize(res.dims[0] * res.scale[0], res.dims[2] * res.scale[2]);
       } else {
         this.classroom.ritualPropsGroup.position.y = 0;
+        rig.setCandleShadowDeskSize(null, null);
       }
+      rig.markCircleShadowDirty();
       return;
     }
 

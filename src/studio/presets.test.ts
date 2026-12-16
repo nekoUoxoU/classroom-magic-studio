@@ -112,13 +112,15 @@ test('camera filter ①: off by default (no change to the frame); values clamped
   assert.equal(on.opacity, 0.75);
   assert.equal(on.circle, false);
   const old = resolveCameraVignette({ filterVignetteEnabled: true });
-  assert.deepEqual(old, { opacity: 0.75, radius: 0.45, softness: 0.7, circle: false });
+  assert.deepEqual(old, { opacity: 0.75, radius: 0.45, softness: 0.7, circle: false, pierce: 0.8 });
   const wild = resolveCameraVignette({
     filterVignetteEnabled: true,
     filterVignetteOpacity: 5,
     filterVignetteRadius: -1,
     filterVignetteSoftness: Number.NaN,
     filterVignetteShape: 'circle',
+    filterVignettePierce: 3,
   });
-  assert.deepEqual(wild, { opacity: 1, radius: 0, softness: 0.7, circle: true });
+  assert.deepEqual(wild, { opacity: 1, radius: 0, softness: 0.7, circle: true, pierce: 1 });
+  assert.equal(on.pierce, 0.8);
 });

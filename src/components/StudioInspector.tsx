@@ -1097,6 +1097,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={state.camera.filterVignetteEnabled !== true}
                 onChange={(v) => onUpdateCamera({ filterVignetteSoftness: v })}
               />
+              <SliderRow
+                id="slider-camera-filter-pierce"
+                label="光の貫通"
+                valueText={`${Math.round((state.camera.filterVignettePierce ?? 0.8) * 100)}%`}
+                value={state.camera.filterVignettePierce ?? 0.8}
+                min={0}
+                max={1}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignettePierce: v })}
+              />
               <ToggleRow
                 id="toggle-camera-filter-round"
                 label="真円にする"

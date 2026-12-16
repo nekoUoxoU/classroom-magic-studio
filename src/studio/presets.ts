@@ -275,6 +275,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     filterVignetteRadius: 0.45,
     filterVignetteSoftness: 0.7,
     filterVignetteShape: 'ellipse',
+    filterVignettePierce: 0.8,
   },
   lighting: {
     qualityPreset: 'HIGH',
@@ -531,7 +532,8 @@ export function resolveCameraVignette(camera: {
   filterVignetteRadius?: number;
   filterVignetteSoftness?: number;
   filterVignetteShape?: 'ellipse' | 'circle';
-}): { opacity: number; radius: number; softness: number; circle: boolean } {
+  filterVignettePierce?: number;
+}): { opacity: number; radius: number; softness: number; circle: boolean; pierce: number } {
   const num = (v: number | undefined, def: number, lo: number, hi: number) =>
     typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : def;
   return {
@@ -539,5 +541,6 @@ export function resolveCameraVignette(camera: {
     radius: num(camera.filterVignetteRadius, 0.45, 0, 1.2),
     softness: num(camera.filterVignetteSoftness, 0.7, 0.02, 1.5),
     circle: camera.filterVignetteShape === 'circle',
+    pierce: num(camera.filterVignettePierce, 0.8, 0, 1),
   };
 }

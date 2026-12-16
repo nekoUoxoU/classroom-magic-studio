@@ -40,8 +40,10 @@ export const CIRCLE_LIGHT_MAX_CD = 0.8;
 /** Smoothing time constants (s). */
 export const CIRCLE_LIGHT_ATTACK_SEC = 0.08;
 export const CIRCLE_LIGHT_RELEASE_SEC = 1.1;
-/** After the appear completes, the light holds this long before it fades. */
-export const CIRCLE_LIGHT_APPEAR_HOLD_SEC = 0.5;
+/** After the appear completes, the light holds this long before it fades... */
+export const CIRCLE_LIGHT_APPEAR_HOLD_SEC = 0.15;
+/** ...and fades this fast (its own smoothing; the flash keeps the slow release). */
+export const CIRCLE_LIGHT_APPEAR_RELEASE_SEC = 0.35;
 
 export function sanitizeCircleLightIntensity(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return CIRCLE_LIGHT_DEFAULT_INTENSITY;
@@ -93,22 +95,47 @@ export interface CircleLightInputs {
   emberGlowSum: number;
 }
 
-/** Target light (cd) for this frame, before smoothing. */
-export function computeCircleLightTarget(inp: CircleLightInputs): number {
-  if (!inp.visible) return 0;
-  const intensity = sanitizeCircleLightIntensity(inp.intensity);
-  if (intensity <= 0) return 0;
-  const appear = inp.appearLightEnabled
-    ? CIRCLE_LIGHT_APPEAR_CD * computeAppearLightLevel(inp.burn, inp.sinceAppearDoneSec)
-    : 0;
-  const raw = appear + computeFlashCircleLight(inp.flash) + computeEmberCircleLight(inp.emberGlowSum);
-  return intensity * CIRCLE_LIGHT_MAX_CD * (1 - Math.exp(-raw / CIRCLE_LIGHT_MAX_CD));
+/** Appear part (cd, before intensity / saturation). */
+export function computeAppearLightTarget(inp: CircleLightInputs): number {
+  if (!inp.visible || !inp.appearLightEnabled) return 0;
+  return CIRCLE_LIGHT_APPEAR_CD * computeAppearLightLevel(inp.burn, inp.sinceAppearDoneSec);
 }
 
-/** One smoothing step from `current` to `target`: quick rise, slow release. dt <= 0 keeps it. */
-export function smoothCircleLight(current: number, target: number, dt: number): number {
+/** Flash (+ ember) part (cd, before intensity / saturation). */
+export function computeFlashLightTarget(inp: CircleLightInputs): number {
+  if (!inp.visible) return 0;
+  return computeFlashCircleLight(inp.flash) + computeEmberCircleLight(inp.emberGlowSum);
+}
+
+/**
+ * Light (cd) from the two (separately smoothed) parts: scaled by the intensity slider and
+ * saturating, so overlapping events never spike.
+ */
+export function combineCircleLight(appearCd: number, flashCd: number, intensity: number | undefined): number {
+  const k = sanitizeCircleLightIntensity(intensity);
+  if (k <= 0) return 0;
+  const raw = Math.max(0, appearCd) + Math.max(0, flashCd);
+  return k * CIRCLE_LIGHT_MAX_CD * (1 - Math.exp(-raw / CIRCLE_LIGHT_MAX_CD));
+}
+
+/** Target light (cd) for this frame, before smoothing (both parts together). */
+export function computeCircleLightTarget(inp: CircleLightInputs): number {
+  if (!inp.visible) return 0;
+  return combineCircleLight(computeAppearLightTarget(inp), computeFlashLightTarget(inp), inp.intensity);
+}
+
+/**
+ * One smoothing step from `current` to `target`: quick rise, slow release (or the given
+ * release time). dt <= 0 keeps it.
+ */
+export function smoothCircleLight(
+  current: number,
+  target: number,
+  dt: number,
+  releaseSec = CIRCLE_LIGHT_RELEASE_SEC,
+): number {
   if (!(dt > 0)) return current;
-  const tau = target > current ? CIRCLE_LIGHT_ATTACK_SEC : CIRCLE_LIGHT_RELEASE_SEC;
+  const tau = target > current ? CIRCLE_LIGHT_ATTACK_SEC : releaseSec;
   const next = current + (target - current) * (1 - Math.exp(-dt / tau));
   return next < 1e-4 && target === 0 ? 0 : next;
 }
