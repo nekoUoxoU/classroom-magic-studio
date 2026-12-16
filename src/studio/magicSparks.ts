@@ -5,9 +5,9 @@ import { clamp } from './presets';
  * only by the button. Runtime only (never saved in StudioState), so it changes no setting,
  * the burn / appear progress or the spin.
  *
- * Embers are not falling sparks: thrown outwards from the centre, they lose their speed to
- * the air within a fraction of a second, then drift upwards on the heat, swaying slowly,
- * and fade out over a few seconds. No gravity.
+ * Embers are soft, round glowing grains, not falling sparks: they well up from the centre,
+ * then swirl and drift gently around the circle (no gravity, no flying off upwards), twinkle,
+ * and fade out over a few seconds.
  */
 
 export const FLASH_STRENGTH_MAX = 3;
@@ -23,8 +23,8 @@ export const SPARKS_PER_BURST = 72;
 export const SPARK_CAPACITY = 320;
 
 /** Flash: quick rise, then a smooth fade. */
-export const FLASH_RISE_SEC = 0.06;
-export const FLASH_DECAY_SEC = 0.32;
+export const FLASH_RISE_SEC = 0.12;
+export const FLASH_DECAY_SEC = 0.42;
 /** After this the flash counts as over (value < ~1 % of its peak). */
 export const FLASH_END_SEC = FLASH_RISE_SEC + FLASH_DECAY_SEC * 4.6;
 
@@ -82,22 +82,40 @@ export function stepFlash(state: FlashState, dt: number): FlashState {
 
 // ---------------------------------------------------------------- embers
 
-/** Air drag (1/s): the initial throw dies down in ~0.3-0.5 s. */
-export const EMBER_DRAG = 3.2;
+/** Air drag (1/s): soft, so the slow drift keeps going. */
+export const EMBER_DRAG = 1.6;
 /** Upward pull of the heat (m/s²) at birth; fades as the ember cools. */
-export const EMBER_BUOYANCY = 0.22;
-/** Slow sway: amplitude of the smooth wandering acceleration (m/s²). */
-export const EMBER_SWAY = 0.12;
-export const EMBER_LIFE_MIN_SEC = 1.6;
-export const EMBER_LIFE_MAX_SEC = 4.2;
+export const EMBER_BUOYANCY = 0.12;
+/** Swirl around the circle centre (m/s² tangential, at the circle radius). */
+export const EMBER_SWIRL = 0.16;
+/** Smooth air turbulence (m/s²). */
+export const EMBER_TURBULENCE = 0.22;
+/** Height above the paper the embers float around (m). */
+export const EMBER_FLOAT_HEIGHT_M = 0.06;
+/** Embers hover below this height above the paper (m); above it they are eased back down. */
+export const EMBER_HOVER_HEIGHT_M = 0.12;
+/** Spring towards the circle centre (1/s²), horizontal. */
+export const EMBER_CENTRE_PULL = 2.6;
+/** Beyond this many circle radii from the centre they are eased back in. */
+export const EMBER_RANGE_RADII = 1.15;
+export const EMBER_LIFE_MIN_SEC = 3.0;
+export const EMBER_LIFE_MAX_SEC = 6.0;
 
-/** Fixed warm palette (linear RGB): dark red, deep vermilion, vivid red-orange, warm orange. */
-export const EMBER_PALETTE: ReadonlyArray<readonly [number, number, number]> = [
-  [0.5, 0.045, 0.012],
-  [0.82, 0.13, 0.025],
-  [1.0, 0.26, 0.04],
-  [1.0, 0.42, 0.09],
-];
+/**
+ * Fixed colours over an ember's life (linear RGB): bright gold-orange at birth (like a candle
+ * flame, never white), then vivid vermilion, then deep red as it fades.
+ */
+export const EMBER_COLOR_BIRTH: readonly [number, number, number] = [1.0, 0.5, 0.13];
+export const EMBER_COLOR_MID: readonly [number, number, number] = [1.0, 0.2, 0.035];
+export const EMBER_COLOR_END: readonly [number, number, number] = [0.42, 0.035, 0.01];
+
+/** Where the embers live: circle centre (x, z), its radius and the paper top (m). */
+export interface EmberField {
+  x: number;
+  z: number;
+  radius: number;
+  floorY: number;
+}
 
 export interface SparkPool {
   readonly capacity: number;
@@ -105,11 +123,12 @@ export interface SparkPool {
   readonly vel: Float32Array; // xyz (m/s)
   readonly age: Float32Array; // s
   readonly life: Float32Array; // s; 0 = free slot
-  readonly seed: Float32Array; // 0..1: shape / sway phase
-  /** Per ember: length (m), width (m), brightness, buoyancy factor. */
+  readonly seed: Float32Array; // 0..1: sway / twinkle phase
+  /** Per ember: size (diameter, m), unused, brightness, swirl sign (+1 / -1). */
   readonly shape: Float32Array; // 4 per ember
-  readonly color: Float32Array; // rgb base colour, 3 per ember
-  /** Orientation axis when slow (unit xyz), so a drifting ember keeps a direction. */
+  /** Current colour (rgb), updated every step from the ember's age. */
+  readonly color: Float32Array;
+  /** Per ember colour variation: hue shift (-1..1), and two spare values. */
   readonly axis: Float32Array;
 }
 
@@ -153,16 +172,15 @@ function pickSlots(pool: SparkPool, n: number): number[] {
 }
 
 /**
- * Emits `count` embers from around `origin` (within `spreadRadius`): thrown outwards in all
- * horizontal directions and somewhat upwards, each with its own speed, size, brightness,
- * colour, buoyancy and life.
+ * Emits `count` embers welling up from around `origin` (within `spreadRadius`): gently pushed
+ * outwards and up, each with its own size, brightness, colour shade, swirl and life.
  */
 export function emitSparkBurst(
   pool: SparkPool,
   count: number,
   origin: { x: number; y: number; z: number },
   random: () => number = Math.random,
-  spreadRadius = 0.012,
+  spreadRadius = 0.015,
 ): void {
   const n = Math.min(pool.capacity, Math.max(0, Math.floor(count)));
   for (const i of pickSlots(pool, n)) {
@@ -171,55 +189,61 @@ export function emitSparkBurst(
     pool.pos[i * 3] = origin.x + Math.cos(a) * r;
     pool.pos[i * 3 + 1] = origin.y + random() * 0.004;
     pool.pos[i * 3 + 2] = origin.z + Math.sin(a) * r;
-    // Outwards from the centre (with some scatter), mostly flat to slightly rising.
-    const dir = a + (random() - 0.5) * 1.2;
-    const speed = 0.12 + Math.pow(random(), 1.5) * 0.46;
-    const lift = 0.06 + random() * 0.32;
+    const dir = a + (random() - 0.5) * 0.9;
+    const speed = 0.04 + Math.pow(random(), 1.4) * 0.16;
     pool.vel[i * 3] = Math.cos(dir) * speed;
-    pool.vel[i * 3 + 1] = lift;
+    pool.vel[i * 3 + 1] = 0.03 + random() * 0.1;
     pool.vel[i * 3 + 2] = Math.sin(dir) * speed;
     pool.age[i] = 0;
-    pool.life[i] = EMBER_LIFE_MIN_SEC + Math.pow(random(), 0.8) * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC);
+    pool.life[i] = EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC);
     pool.seed[i] = random();
-    // Shape: most embers small and fine, ~1 in 5 large and bright.
+    // Size: most embers small, ~1 in 5 large, round and full.
     const big = random() < 0.2;
-    const len = big ? 0.013 + random() * 0.014 : 0.0045 + random() * 0.0075;
-    const width = (big ? 0.0022 : 0.0012) + random() * 0.0011;
-    const bright = (big ? 1.0 : 0.6) + random() * 0.5;
-    const buoy = 0.6 + random() * 0.8;
-    pool.shape[i * 4] = len;
-    pool.shape[i * 4 + 1] = width;
-    pool.shape[i * 4 + 2] = bright;
-    pool.shape[i * 4 + 3] = buoy;
-    // Colour: a mix of the palette (no white / yellow).
-    const p = random() * (EMBER_PALETTE.length - 1);
-    const k = Math.floor(p);
-    const f = p - k;
-    const c0 = EMBER_PALETTE[k];
-    const c1 = EMBER_PALETTE[Math.min(EMBER_PALETTE.length - 1, k + 1)];
-    pool.color[i * 3] = c0[0] + (c1[0] - c0[0]) * f;
-    pool.color[i * 3 + 1] = c0[1] + (c1[1] - c0[1]) * f;
-    pool.color[i * 3 + 2] = c0[2] + (c1[2] - c0[2]) * f;
-    // Drift axis: random 3D direction, leaning upwards.
-    const ax = random() * 2 - 1;
-    const ay = 0.15 + random() * 0.55;
-    const az = random() * 2 - 1;
-    const al = Math.hypot(ax, ay, az) || 1;
-    pool.axis[i * 3] = ax / al;
-    pool.axis[i * 3 + 1] = ay / al;
-    pool.axis[i * 3 + 2] = az / al;
+    pool.shape[i * 4] = big ? 0.007 + random() * 0.006 : 0.0025 + random() * 0.003;
+    pool.shape[i * 4 + 1] = 0;
+    pool.shape[i * 4 + 2] = (big ? 0.9 : 0.6) + random() * 0.45;
+    pool.shape[i * 4 + 3] = random() < 0.8 ? 1 : -1;
+    pool.axis[i * 3] = random() * 2 - 1;
+    pool.axis[i * 3 + 1] = random();
+    pool.axis[i * 3 + 2] = random();
+    writeEmberColor(pool, i);
   }
 }
 
+const lerp3 = (
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  t: number,
+  out: Float32Array,
+  o: number,
+) => {
+  out[o] = a[0] + (b[0] - a[0]) * t;
+  out[o + 1] = a[1] + (b[1] - a[1]) * t;
+  out[o + 2] = a[2] + (b[2] - a[2]) * t;
+};
+
+/** Colour at normalised age `t`: gold-orange -> vermilion -> deep red (with a per-ember shade). */
+export function computeEmberColor(t: number, shade: number, out: Float32Array, o = 0): void {
+  const k = clamp(t + shade * 0.12, 0, 1);
+  if (k < 0.3) lerp3(EMBER_COLOR_BIRTH, EMBER_COLOR_MID, k / 0.3, out, o);
+  else lerp3(EMBER_COLOR_MID, EMBER_COLOR_END, (k - 0.3) / 0.7, out, o);
+}
+
+function writeEmberColor(pool: SparkPool, i: number): void {
+  computeEmberColor(sparkAgeNorm(pool, i), pool.axis[i * 3], pool.color, i * 3);
+}
+
 /**
- * Advances every live ember: air drag slows the throw, the heat lifts it (less as it
- * cools), a smooth per-ember wander makes the path curve. Positions change continuously
- * (no jitter, no jumps). Never below `floorY` (the paper).
+ * Advances every live ember. Soft drag, a fading lift, a slow swirl around the circle and
+ * smooth turbulence make it wander and dance around the circle; past the hover height or the
+ * circle's range it is eased back (no hard walls). Continuous motion: no jitter, no jumps.
  */
-export function stepSparks(pool: SparkPool, dt: number, floorY: number): void {
+export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void {
   if (!(dt > 0)) return;
   const h = Math.min(dt, 0.1);
   const drag = Math.exp(-EMBER_DRAG * h);
+  const R = Math.max(0.02, field.radius);
+  const range = R * EMBER_RANGE_RADII;
   for (let i = 0; i < pool.capacity; i++) {
     if (!isSparkAlive(pool, i)) continue;
     pool.age[i] += dt;
@@ -231,42 +255,64 @@ export function stepSparks(pool: SparkPool, dt: number, floorY: number): void {
     const t = pool.age[i];
     const s = pool.seed[i] * 6.2832;
     const cool = 1 - pool.age[i] / pool.life[i];
-    // Smooth wander: low-frequency sines with per-ember phase / frequency.
-    const wx = Math.sin(t * (1.1 + pool.seed[i]) + s) + 0.5 * Math.sin(t * 2.3 + s * 1.7);
-    const wz = Math.cos(t * (0.9 + pool.seed[i] * 0.8) + s * 1.3) + 0.5 * Math.sin(t * 1.9 + s * 0.6);
-    const ax = EMBER_SWAY * wx;
-    const az = EMBER_SWAY * wz;
-    const ay =
-      EMBER_BUOYANCY * pool.shape[i * 4 + 3] * (0.35 + 0.65 * cool) +
-      EMBER_SWAY * 0.3 * Math.sin(t * 1.5 + s);
+    const dx = pool.pos[o] - field.x;
+    const dz = pool.pos[o + 2] - field.z;
+    const r = Math.hypot(dx, dz) || 1e-6;
+    const height = pool.pos[o + 1] - field.floorY;
+    // Swirl: tangential push around the centre, strongest near the circle radius.
+    const sw = EMBER_SWIRL * pool.shape[i * 4 + 3] * Math.min(1, r / (R * 0.5));
+    let ax = (-dz / r) * sw;
+    let az = (dx / r) * sw;
+    // Turbulence: slow, smooth, per-ember (sum of low-frequency sines of time and position).
+    const f1 = 0.7 + pool.seed[i] * 0.6;
+    ax += EMBER_TURBULENCE * (Math.sin(t * f1 + s + pool.pos[o + 2] * 9) + 0.5 * Math.sin(t * 1.9 + s * 1.7));
+    az += EMBER_TURBULENCE * (Math.cos(t * f1 * 0.9 + s * 1.3 + pool.pos[o] * 9) + 0.5 * Math.sin(t * 1.6 + s * 0.6));
+    // Gentle pull towards the circle centre: with the swirl, embers orbit and weave over it.
+    ax -= dx * EMBER_CENTRE_PULL;
+    az -= dz * EMBER_CENTRE_PULL;
+    let ay =
+      EMBER_BUOYANCY * (0.3 + 0.7 * cool) * (1 - height / EMBER_FLOAT_HEIGHT_M) +
+      EMBER_TURBULENCE * 0.35 * Math.sin(t * 1.3 + s * 2.1);
+    // Soft limits: ease back below the hover height and inside the circle's range.
+    if (height > EMBER_HOVER_HEIGHT_M) ay -= (height - EMBER_HOVER_HEIGHT_M) * 6;
+    if (height < 0.01) ay += (0.01 - height) * 20;
+    if (r > range) {
+      const pull = (r - range) * 30;
+      ax -= (dx / r) * pull;
+      az -= (dz / r) * pull;
+    }
     pool.vel[o] = pool.vel[o] * drag + ax * h;
     pool.vel[o + 1] = pool.vel[o + 1] * drag + ay * h;
     pool.vel[o + 2] = pool.vel[o + 2] * drag + az * h;
     pool.pos[o] += pool.vel[o] * h;
     pool.pos[o + 1] += pool.vel[o + 1] * h;
     pool.pos[o + 2] += pool.vel[o + 2] * h;
-    if (pool.pos[o + 1] < floorY) {
-      pool.pos[o + 1] = floorY;
+    if (pool.pos[o + 1] < field.floorY) {
+      pool.pos[o + 1] = field.floorY;
       if (pool.vel[o + 1] < 0) pool.vel[o + 1] = 0;
     }
+    writeEmberColor(pool, i);
   }
 }
 
 /**
- * Brightness of an ember at normalised age 0..1: bright soon after birth, then a long,
- * smooth fade to nothing (with a gentle, slow flicker).
+ * Brightness at normalised age 0..1: soft rise, long smooth fade, and a per-ember twinkle
+ * (two slow-ish sines, so it shimmers rather than strobes).
  */
 export function computeEmberBrightness(ageNorm: number, seed: number, ageSec: number): number {
   const t = clamp(ageNorm, 0, 1);
-  const rise = Math.min(1, t / 0.04);
-  const fade = Math.pow(1 - t, 1.7);
-  const flicker = 0.86 + 0.14 * Math.sin(ageSec * (7 + seed * 5) + seed * 40);
-  return rise * fade * flicker;
+  const rise = Math.min(1, t / 0.06);
+  const fade = Math.pow(1 - t, 1.3);
+  const twinkle =
+    0.7 +
+    0.18 * Math.sin(ageSec * (5 + seed * 6) + seed * 40) +
+    0.12 * Math.sin(ageSec * (11 + seed * 7) + seed * 17);
+  return rise * fade * twinkle;
 }
 
-/** Length factor 1 -> 0.55 as the ember cools (it keeps its streak shape to the end). */
-export function computeEmberLengthFactor(ageNorm: number): number {
-  return 0.55 + 0.45 * (1 - clamp(ageNorm, 0, 1));
+/** Size factor 1 -> 0.6 as the ember cools. */
+export function computeEmberSizeFactor(ageNorm: number): number {
+  return 0.6 + 0.4 * (1 - clamp(ageNorm, 0, 1));
 }
 
 /** Sum of live ember brightness (for the lingering warm light while they drift). */

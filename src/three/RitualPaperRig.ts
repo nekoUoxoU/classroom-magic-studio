@@ -54,7 +54,7 @@ import {
   type FlashState,
   IDLE_FLASH,
   computeEmberBrightness,
-  computeEmberLengthFactor,
+  computeEmberSizeFactor,
   computeSparkBurstCount,
   countLiveSparks,
   createSparkPool,
@@ -77,13 +77,18 @@ import {
   rasterizeCustomPaperImage,
 } from './paperSheetBuilder';
 
-/** Fixed warm colour of the "発動" flash on the circle and the paper (linear RGB). */
-const FLASH_COLOR_LINEAR = new THREE.Color(1.0, 0.3, 0.07);
+/**
+ * "発動" flash: a glow welling up from the circle centre, built like the candle flame's halo
+ * (soft outer glow + small bright core). Fixed colours (linear RGB): gold-orange core like a
+ * candle flame (never white), red-orange halo.
+ */
+const FLASH_CORE_COLOR = new THREE.Color(1.0, 0.52, 0.14).multiplyScalar(1.6);
+const FLASH_HALO_COLOR = new THREE.Color(1.0, 0.3, 0.07);
 /** Candle shadow decals: segments along each strip, max length (m) from the light. */
 const CANDLE_SHADOW_SEGMENTS = 40;
 const CANDLE_SHADOW_MAX_LEN_M = 0.7;
 /** Strip half width = umbra half width × this (room for the soft penumbra). */
-const CANDLE_SHADOW_WIDTH_PAD = 1.6;
+const CANDLE_SHADOW_WIDTH_PAD = 2.2;
 /** Lift of the decal over the surface (m). */
 const CANDLE_SHADOW_LIFT_M = 0.0006;
 const CANDLE_SHADOW_SLOTS = 4;
@@ -636,7 +641,8 @@ export class RitualPaperRig {
   // every move of the set, and none of them spin with the circle. The export renders only
   // magicCircleMesh (own scene, own uniforms), so none of this reaches it.
   public readonly circleLight: THREE.PointLight;
-  private readonly flashPoolMesh: THREE.Mesh;
+  private readonly flashHaloSprite: THREE.Sprite;
+  private readonly flashCoreSprite: THREE.Sprite;
   private readonly flashGlowTexture: THREE.CanvasTexture;
   /** All embers in one instanced draw (a 4-vertex quad per ember, streak shader). */
   private readonly emberMesh: THREE.Mesh;
@@ -657,6 +663,8 @@ export class RitualPaperRig {
   private readonly candleShadowKey = new Float64Array(8 + CANDLE_SHADOW_SLOTS * 7);
   private candleShadowEdgeStyle = '';
   private candleShadowMask: Float32Array | null = null;
+  private flashGrow = 0;
+  private readonly emberField = { x: 0, z: 0, radius: 0.1, floorY: 0 };
   private readonly tmpBox = new THREE.Box3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpViewport = new THREE.Vector4();
@@ -742,23 +750,26 @@ export class RitualPaperRig {
     this.lastBurnStatus = this.burnRuntime.status;
 
     this.flashGlowTexture = createRadialGlowTexture();
-    this.flashPoolMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({
-        map: this.flashGlowTexture,
-        color: FLASH_COLOR_LINEAR,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        opacity: 0,
-      }),
-    );
-    this.flashPoolMesh.name = 'MagicFlashPool';
-    this.flashPoolMesh.rotation.x = -Math.PI / 2;
-    this.flashPoolMesh.visible = false;
-    this.flashPoolMesh.renderOrder = 3;
-    this.flashPoolMesh.userData.excludeFromAO = true;
+    const makeFlashSprite = (name: string, color: THREE.Color, order: number) => {
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.flashGlowTexture,
+          color,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+          opacity: 0,
+        }),
+      );
+      sprite.name = name;
+      sprite.visible = false;
+      sprite.renderOrder = order;
+      sprite.userData.excludeFromAO = true;
+      return sprite;
+    };
+    this.flashHaloSprite = makeFlashSprite('MagicFlashHalo', FLASH_HALO_COLOR, 3);
+    this.flashCoreSprite = makeFlashSprite('MagicFlashCore', FLASH_CORE_COLOR, 4);
 
     // Embers: one instanced quad per ember; the pool's typed arrays are the instance buffers
     // (no per-frame allocation, no per-ember object).
@@ -772,7 +783,6 @@ export class RitualPaperRig {
     eg.setIndex([0, 1, 2, 0, 2, 3]);
     eg.setAttribute('iPos', new THREE.InstancedBufferAttribute(this.sparkPool.pos, 3).setUsage(THREE.DynamicDrawUsage));
     eg.setAttribute('iVel', new THREE.InstancedBufferAttribute(this.sparkPool.vel, 3).setUsage(THREE.DynamicDrawUsage));
-    eg.setAttribute('iAxis', new THREE.InstancedBufferAttribute(this.sparkPool.axis, 3).setUsage(THREE.DynamicDrawUsage));
     eg.setAttribute('iColor', new THREE.InstancedBufferAttribute(this.sparkPool.color, 3).setUsage(THREE.DynamicDrawUsage));
     eg.setAttribute('iShape', new THREE.InstancedBufferAttribute(this.emberShape, 4).setUsage(THREE.DynamicDrawUsage));
     eg.instanceCount = 0;
@@ -882,7 +892,8 @@ export class RitualPaperRig {
     parent.add(this.magicCircleMesh);
     parent.add(this.circleLight);
     parent.add(this.candleShadowMesh);
-    parent.add(this.flashPoolMesh);
+    parent.add(this.flashHaloSprite);
+    parent.add(this.flashCoreSprite);
     parent.add(this.emberMesh);
   }
 
@@ -896,9 +907,6 @@ export class RitualPaperRig {
     this.flash = triggerFlash(this.flash, settings.flashStrength);
     const centre = this.computeCircleCentre(settings, 0.004);
     emitSparkBurst(this.sparkPool, computeSparkBurstCount(settings.sparkAmount), centre);
-    // Per-emit attributes (colour, drift axis) change only here.
-    this.emberGeometry.getAttribute('iColor').needsUpdate = true;
-    this.emberGeometry.getAttribute('iAxis').needsUpdate = true;
   }
 
   public getFlashValue(): number {
@@ -948,7 +956,14 @@ export class RitualPaperRig {
     this.lastBurnStatus = status;
 
     // Embers (simulation + per-instance shape / brightness), and their total glow.
-    stepSparks(this.sparkPool, dt, this.paperTopY(settings) + 0.0015);
+    const pivot = this.computeCircleCentre(settings, 0);
+    const circleRadius =
+      computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
+    this.emberField.x = pivot.x;
+    this.emberField.z = pivot.z;
+    this.emberField.radius = circleRadius;
+    this.emberField.floorY = this.paperTopY(settings) + 0.0015;
+    stepSparks(this.sparkPool, dt, this.emberField);
     const pool = this.sparkPool;
     const shape = this.emberShape;
     let count = 0;
@@ -960,9 +975,8 @@ export class RitualPaperRig {
       }
       const t = sparkAgeNorm(pool, i);
       const b = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
-      const lf = computeEmberLengthFactor(t);
-      shape[i * 4] = pool.shape[i * 4] * lf;
-      shape[i * 4 + 1] = pool.shape[i * 4 + 1] * (0.7 + 0.3 * lf);
+      shape[i * 4] = pool.shape[i * 4] * computeEmberSizeFactor(t);
+      shape[i * 4 + 1] = 0;
       shape[i * 4 + 2] = b;
       shape[i * 4 + 3] = pool.seed[i];
       glowSum += b;
@@ -974,6 +988,7 @@ export class RitualPaperRig {
       this.emberGeometry.getAttribute('iPos').needsUpdate = true;
       this.emberGeometry.getAttribute('iVel').needsUpdate = true;
       this.emberGeometry.getAttribute('iShape').needsUpdate = true;
+      this.emberGeometry.getAttribute('iColor').needsUpdate = true;
     }
 
     // Light: event-driven, fixed warm colour, smoothed.
@@ -993,17 +1008,31 @@ export class RitualPaperRig {
     light.position.set(centre.x, centre.y, centre.z);
     light.intensity = this.circleLightLevel;
 
-    // Warm flash on the circle (shader) and a soft warm pool on the paper. No white core.
+    // "発動" flash: a glow welling up from the circle centre (the circle's ink itself is not
+    // lit up), like a candle flame's halo: soft red-orange glow + small gold-orange core that
+    // swell and rise a little, with a faint flame-like flicker.
     const flashLevel = computeFlashVisualLevel(flash);
-    this.burnUniforms.uFlash.value = flashLevel;
-    const poolOn = flash > 0.002;
-    this.flashPoolMesh.visible = poolOn;
-    if (poolOn) {
+    this.burnUniforms.uFlash.value = 0;
+    const flashOn = flash > 0.002;
+    this.flashHaloSprite.visible = flashOn;
+    this.flashCoreSprite.visible = flashOn;
+    if (!flashOn) this.flashGrow = 0;
+    if (flashOn) {
+      // Swell (continuous: a re-press while it glows never makes it jump back).
+      if (dt > 0) this.flashGrow += (1 - this.flashGrow) * (1 - Math.exp(-dt / 0.25));
+      const grow = this.flashGrow;
+      const flicker =
+        1 + 0.06 * Math.sin(this.animClock * 23.0) + 0.04 * Math.sin(this.animClock * 37.0 + 1.3);
       const radius = computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
-      const top = this.computeCircleCentre(settings, 0.0012);
-      this.flashPoolMesh.position.set(top.x, top.y, top.z);
-      this.flashPoolMesh.scale.setScalar(radius * 3.0);
-      (this.flashPoolMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.42, flashLevel * 0.26);
+      const haloPos = this.computeCircleCentre(settings, 0.012 + 0.018 * grow);
+      this.flashHaloSprite.position.set(haloPos.x, haloPos.y, haloPos.z);
+      this.flashHaloSprite.scale.setScalar(radius * (1.1 + 0.9 * grow) * (0.9 + 0.1 * flashLevel));
+      (this.flashHaloSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.85, flashLevel * 0.55 * flicker);
+      const corePos = this.computeCircleCentre(settings, 0.014 + 0.02 * grow);
+      this.flashCoreSprite.position.set(corePos.x, corePos.y, corePos.z);
+      const core = radius * (0.32 + 0.22 * grow) * flicker;
+      this.flashCoreSprite.scale.set(core, core * 1.25, 1);
+      (this.flashCoreSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.9, flashLevel * 0.6);
     }
 
     this.updateCandleShadows(settings);
@@ -1540,8 +1569,8 @@ export class RitualPaperRig {
     this.circleMap?.dispose();
     this.emissiveMaskMap?.dispose();
     this.circleLight.dispose();
-    this.flashPoolMesh.geometry.dispose();
-    (this.flashPoolMesh.material as THREE.Material).dispose();
+    (this.flashHaloSprite.material as THREE.Material).dispose();
+    (this.flashCoreSprite.material as THREE.Material).dispose();
     this.emberGeometry.dispose();
     this.emberMaterial.dispose();
     this.candleShadowMesh.geometry.dispose();
@@ -1551,23 +1580,22 @@ export class RitualPaperRig {
 }
 
 /**
- * Embers: each instance is a quad stretched along its motion (or, once it drifts slowly,
- * its own axis) and kept at least ~1 px wide (thinner ones get dimmer instead of flickering).
+ * Embers: each instance is a soft round glow, stretched a little along its motion while it
+ * moves fast. Kept at least ~2.5 px across (smaller ones get dimmer instead of flickering);
+ * large on screen (close to the camera) it gets softer, like an out-of-focus grain.
  */
 const EMBER_VERTEX_SHADER = /* glsl */ `
 uniform float uViewportH;
 attribute vec3 iPos;
 attribute vec3 iVel;
-attribute vec3 iAxis;
 attribute vec4 iShape;
 attribute vec3 iColor;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vBright;
-varying float vSeed;
+varying float vSoft;
 void main() {
   vBright = iShape.z;
-  vSeed = iShape.w;
   vColor = iColor;
   vUv = position.xy;
   if (vBright <= 0.0001) {
@@ -1575,48 +1603,38 @@ void main() {
     return;
   }
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  float sp = length(iVel);
-  vec3 d = normalize(mix(iAxis, iVel / max(sp, 1e-5), smoothstep(0.03, 0.15, sp)));
-  vec3 dv = mat3(modelViewMatrix) * d;
-  float l2 = length(dv.xy);
-  vec2 dir = l2 > 1e-4 ? dv.xy / l2 : vec2(1.0, 0.0);
-  float len = iShape.x * (1.0 + 1.6 * min(sp, 0.8)) * max(l2, 0.45);
+  vec3 vv = mat3(modelViewMatrix) * iVel;
+  float sp = length(vv.xy);
+  vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
   float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
-  float wid = iShape.y;
-  float minW = px * 1.4;
-  if (wid < minW) {
-    vBright *= wid / minW;
-    wid = minW;
+  float size = iShape.x;
+  float minS = px * 2.5;
+  if (size < minS) {
+    vBright *= (size * size) / (minS * minS);
+    size = minS;
   }
-  len = max(len, px * 3.0);
-  mv.xy += dir * (position.x * 0.5 * len) + vec2(-dir.y, dir.x) * (position.y * 0.5 * wid);
+  vSoft = clamp((size / px - 10.0) / 30.0, 0.0, 1.0);
+  float stretch = 1.0 + 2.2 * min(sp, 0.25);
+  mv.xy += dir * (position.x * size * stretch) + vec2(-dir.y, dir.x) * (position.y * size);
   gl_Position = projectionMatrix * mv;
 }
 `;
 
-/**
- * A tapered, slightly bent, uneven streak: thin tail, fuller head. Hot centre in a brighter
- * orange of the ember's own colour, deep red edges; never white.
- */
+/** Soft round grain: gentle glow with a brighter core in the ember's own colour; never white. */
 const EMBER_FRAGMENT_SHADER = /* glsl */ `
 uniform float uIntensity;
 varying vec2 vUv;
 varying vec3 vColor;
 varying float vBright;
-varying float vSeed;
+varying float vSoft;
 void main() {
-  float t = vUv.x * 0.5 + 0.5;
-  float wob = 1.0 + 0.26 * sin(t * 8.0 + vSeed * 37.0) + 0.14 * sin(t * 19.0 + vSeed * 11.0);
-  float prof = 0.7 * (0.32 + 0.68 * smoothstep(0.0, 0.7, t)) * (1.0 - 0.5 * smoothstep(0.82, 1.0, t)) * wob;
-  float bend = 0.2 * sin(t * 4.5 + vSeed * 23.0) * (1.0 - t);
-  float ay = abs(vUv.y + bend) / max(prof, 0.06);
-  float core = exp(-ay * ay * 2.4);
-  float ends = smoothstep(0.0, 0.32, t) * (1.0 - smoothstep(0.9, 1.0, t));
-  float a = core * ends;
-  if (a < 0.004) discard;
-  float hot = core * core * smoothstep(0.35, 0.85, t);
-  vec3 col = mix(vColor * vec3(0.55, 0.3, 0.28), vColor * vec3(1.12, 1.25, 1.0), hot);
-  gl_FragColor = vec4(col * (a * vBright * uIntensity), a * min(1.0, vBright * 1.5));
+  float d2 = dot(vUv, vUv);
+  if (d2 >= 1.0) discard;
+  float k = mix(4.2, 2.6, vSoft);
+  float glow = exp(-d2 * k) * (1.0 - d2);
+  float core = exp(-d2 * k * 4.0);
+  vec3 col = vColor * glow + vColor * vec3(0.35, 0.55, 0.4) * core * (1.0 - 0.6 * vSoft);
+  gl_FragColor = vec4(col * (vBright * uIntensity), glow * min(1.0, vBright * 1.4) * 0.8);
 }
 `;
 
@@ -1644,9 +1662,10 @@ varying vec2 vLocal;
 void main() {
   if (abs(vLocal.x) > uDeskHalf.x || abs(vLocal.y) > uDeskHalf.y) discard;
   float along = vShade.y;
-  float soft = mix(0.12, 0.6, smoothstep(0.0, 0.35, along));
+  float soft = mix(0.4, 0.95, smoothstep(0.0, 0.3, along));
   float across = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, abs(vShade.x));
-  float fadeIn = smoothstep(0.0, 0.008, along);
+  across *= across * (3.0 - 2.0 * across);
+  float fadeIn = smoothstep(0.0, 0.02, along);
   float fadeOut = 1.0 - smoothstep(0.1, 0.55, along);
   float a = uDarkness * across * fadeIn * (0.25 + 0.75 * fadeOut);
   if (a < 0.003) discard;

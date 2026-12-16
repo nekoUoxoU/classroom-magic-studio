@@ -283,6 +283,9 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         <span>右ドラッグ: 平行移動</span>
       </div>
 
+      {/* Performance meter (frames per second); tap to hide / show */}
+      <PerfMeter engineRef={engineRef} />
+
       {/* Mobile Compact Camera Mode Strip */}
       <nav
         aria-label="モバイル撮影モード"
@@ -307,5 +310,31 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         })}
       </nav>
     </div>
+  );
+};
+
+/** Small frame-rate readout in the bottom-right corner (never part of any export). */
+const PerfMeter: React.FC<{ engineRef: React.RefObject<StudioEngine | null> }> = ({ engineRef }) => {
+  const [stats, setStats] = useState<{ fps: number; frameMs: number } | null>(null);
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const s = engineRef.current?.getPerfStats();
+      if (s && s.fps > 0) setStats(s);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [engineRef]);
+  return (
+    <button
+      type="button"
+      id="perf-meter"
+      title="描画速度（クリックで表示切替）"
+      onClick={() => setShown((v) => !v)}
+      className={`absolute bottom-3 right-4 z-10 hidden md:block rounded-md border border-white/8 bg-[#10131a]/88 px-2.5 py-1 font-mono text-[11px] text-zinc-300 cursor-pointer ${
+        shown ? '' : 'opacity-40'
+      }`}
+    >
+      {shown ? (stats ? `${stats.fps.toFixed(0)} FPS · ${stats.frameMs.toFixed(1)} ms` : '-- FPS') : 'FPS'}
+    </button>
   );
 };

@@ -161,6 +161,17 @@ export class StudioEngine {
   private lastTimeMs = performance.now();
   private elapsedSimSec = 0;
   private elapsedWallSec = 0;
+  /** Sun shadow map: redrawn only when something it sees changed (see updateSunShadowNeed). */
+  private sunShadowDirty = true;
+  private sunShadowSum = Number.NaN;
+  private sunShadowFrame = 0;
+  private sunShadowAcc = 0;
+  private sunShadowCount = 0;
+  /** Live frame rate for the on-screen meter (wall-clock, averaged over ~1 s). */
+  private perfWindowStartMs = performance.now();
+  private perfWindowFrames = 0;
+  private perfFps = 0;
+  private perfFrameMs = 0;
   private resizeObserver: ResizeObserver;
   private lastNotifiedMagicBurn: MagicBurnRuntimeState =
     createInitialMagicBurnRuntime();
@@ -490,6 +501,7 @@ export class StudioEngine {
   public applyState(nextState: StudioState): void {
     const prevQuality = this.state.lighting.qualityPreset;
     this.state = nextState;
+    this.sunShadowDirty = true;
 
     // 1. SCENE controls
     this.classroom.otherDesksGroup.visible = nextState.scene.showOtherDesks;
@@ -1508,16 +1520,71 @@ export class StudioEngine {
     );
     // The frame renders the scene more than once (beauty pass, GTAO normals, ...). With
     // shadowMap.autoUpdate every one of those renders redrew every shadow map (the sun's has
-    // ~1,200 casters). Draw the shadow maps once per frame, on the first scene render.
+    // ~1,200 casters). Draw the shadow maps at most once per frame, and only when something
+    // they see has changed; while only the wind sways curtains / trees, every 3rd frame.
     const shadowMap = this.renderer.shadowMap;
     const prevAutoUpdate = shadowMap.autoUpdate;
     shadowMap.autoUpdate = false;
-    shadowMap.needsUpdate = true;
+    shadowMap.needsUpdate = shadowsActive && this.updateSunShadowNeed();
     try {
       this.postProcess.render();
     } finally {
       shadowMap.autoUpdate = prevAutoUpdate;
     }
+  }
+
+  private readonly accumulateShadowCaster = (o: THREE.Object3D): void => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.castShadow) return;
+    const e = mesh.matrixWorld.elements;
+    const k = ++this.sunShadowCount;
+    let v = e[12] * 1.3 + e[13] * 1.7 + e[14] * 1.1 + e[0] + e[5] * 0.7 + e[10] * 0.9 + e[2] * 0.3 + e[8] * 0.5;
+    v += mesh.geometry.id * 0.001;
+    const inst = mesh as THREE.Mesh & { isInstancedMesh?: boolean; count?: number; instanceMatrix?: THREE.BufferAttribute };
+    if (inst.isInstancedMesh) v += (inst.count ?? 0) * 0.01 + (inst.instanceMatrix?.version ?? 0) * 0.1;
+    this.sunShadowAcc += v * (1 + (k % 97) * 0.013);
+  };
+
+  /**
+   * Whether the sun shadow map must be redrawn this frame: after any state change, when a
+   * shadow caster moved / appeared / disappeared, when the sun or its shadow settings changed
+   * (cheap checksum of their world matrices, no allocation), or every 3rd frame while wind
+   * sways the curtains or trees (vertex animation the checksum cannot see).
+   */
+  private updateSunShadowNeed(): boolean {
+    this.scene.updateMatrixWorld();
+    this.sunShadowAcc = 0;
+    this.sunShadowCount = 0;
+    this.scene.traverseVisible(this.accumulateShadowCaster);
+    const sun = this.sunLight;
+    const se = sun.matrixWorld.elements;
+    const te = sun.target.matrixWorld.elements;
+    const sc = sun.shadow.camera;
+    const sum =
+      this.sunShadowAcc +
+      this.sunShadowCount * 7.1 +
+      se[12] * 3.1 + se[13] * 3.7 + se[14] * 4.3 +
+      te[12] * 5.3 + te[13] * 5.9 + te[14] * 6.1 +
+      sun.shadow.mapSize.x * 0.37 +
+      (sc.left - sc.right) * 2.3 + (sc.top - sc.bottom) * 2.9 + sc.near * 1.9 + sc.far * 0.7 +
+      (sun.castShadow ? 11 : 0);
+    let need = this.sunShadowDirty || sun.shadow.map === null || sum !== this.sunShadowSum;
+    this.sunShadowSum = sum;
+    this.sunShadowDirty = false;
+    this.sunShadowFrame = (this.sunShadowFrame + 1) % 3;
+    const curtainWind =
+      this.classroom.curtainWindUniforms.uWindActive.value > 0 && this.state.scene.showCurtains;
+    const treeWind =
+      this.state.exterior.wind.enabled &&
+      this.state.exterior.wind.strength > 0 &&
+      this.state.exterior.trees.count > 0;
+    if ((curtainWind || treeWind) && this.sunShadowFrame === 0) need = true;
+    return need;
+  }
+
+  /** On-screen performance meter: frames per second and average frame time (ms). */
+  public getPerfStats(): { fps: number; frameMs: number } {
+    return { fps: this.perfFps, frameMs: this.perfFrameMs };
   }
 
   private afterDraw(cb: () => void): void {
@@ -1552,6 +1619,14 @@ export class StudioEngine {
     const dt = Math.min(maxDt, Math.max(0.001, (now - this.lastTimeMs) / 1000));
     this.lastTimeMs = now;
     this.elapsedWallSec += dt;
+    this.perfWindowFrames++;
+    const perfSpan = now - this.perfWindowStartMs;
+    if (perfSpan >= 1000) {
+      this.perfFps = (this.perfWindowFrames * 1000) / perfSpan;
+      this.perfFrameMs = perfSpan / this.perfWindowFrames;
+      this.perfWindowFrames = 0;
+      this.perfWindowStartMs = now;
+    }
 
     if (this.transitionActive) {
       const k = 7.5;
