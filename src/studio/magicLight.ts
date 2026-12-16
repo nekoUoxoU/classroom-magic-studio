@@ -30,7 +30,7 @@ export const CIRCLE_LIGHT_DECAY = 1.0;
 /** Light (cd) while the circle appears, at intensity 1. */
 export const CIRCLE_LIGHT_APPEAR_CD = 0.32;
 /** Light (cd) per unit of flash. */
-export const CIRCLE_LIGHT_FLASH_CD = 0.55;
+export const CIRCLE_LIGHT_FLASH_CD = 0.25;
 /** Most light (cd) the drifting embers add. */
 export const CIRCLE_LIGHT_EMBER_CD = 0.2;
 /** Ember brightness sum that gives ~63 % of CIRCLE_LIGHT_EMBER_CD. */

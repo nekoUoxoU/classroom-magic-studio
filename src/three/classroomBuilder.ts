@@ -1229,6 +1229,8 @@ export function buildClassroomScene(
     ),
   );
   ritualPaperRig.attachTo(ritualPropsGroup);
+  // The circle light's candle shadows also fall on the (ritual) desk top.
+  ritualPaperRig.addCandleShadowReceiver(deskWoodMat, 'desk-wood');
   const { paperMesh, paperMaterial, magicCircleMesh, magicCircleMaterial } = ritualPaperRig;
 
   // 4 Corner Candles seated on 14:9 parchment corners

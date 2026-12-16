@@ -102,12 +102,12 @@ export const EMBER_LIFE_MIN_SEC = 3.0;
 export const EMBER_LIFE_MAX_SEC = 6.0;
 
 /**
- * Fixed colours over an ember's life (linear RGB): bright gold-orange at birth (like a candle
- * flame, never white), then vivid vermilion, then deep red as it fades.
+ * Fixed colours over an ember's life (linear RGB): bright orange at birth (like a candle
+ * flame, never white or yellow), then vivid vermilion, then deep red as it fades.
  */
-export const EMBER_COLOR_BIRTH: readonly [number, number, number] = [1.0, 0.5, 0.13];
-export const EMBER_COLOR_MID: readonly [number, number, number] = [1.0, 0.2, 0.035];
-export const EMBER_COLOR_END: readonly [number, number, number] = [0.42, 0.035, 0.01];
+export const EMBER_COLOR_BIRTH: readonly [number, number, number] = [1.0, 0.34, 0.07];
+export const EMBER_COLOR_MID: readonly [number, number, number] = [1.0, 0.24, 0.045];
+export const EMBER_COLOR_END: readonly [number, number, number] = [0.45, 0.05, 0.012];
 
 /** Where the embers live: circle centre (x, z), its radius and the paper top (m). */
 export interface EmberField {

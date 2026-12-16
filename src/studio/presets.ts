@@ -301,7 +301,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   candles: {
     lit: true,
     individualLit: [true, true, true, true],
-    intensity: 1.0,
+    intensity: 0.25,
     flickerSpeed: 1.0,
     warmth: 0.72,
     waxColor: '#f3ead8',
