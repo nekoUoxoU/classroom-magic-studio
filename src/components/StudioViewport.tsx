@@ -315,7 +315,12 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
 /** Small frame-rate readout in the bottom-right corner (never part of any export). */
 const PerfMeter: React.FC<{ engineRef: React.RefObject<StudioEngine | null> }> = ({ engineRef }) => {
-  const [stats, setStats] = useState<{ fps: number; frameMs: number } | null>(null);
+  const [stats, setStats] = useState<{
+    fps: number;
+    frameMs: number;
+    renderScale: number;
+    lightweight: boolean;
+  } | null>(null);
   const [shown, setShown] = useState(true);
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -328,13 +333,19 @@ const PerfMeter: React.FC<{ engineRef: React.RefObject<StudioEngine | null> }> =
     <button
       type="button"
       id="perf-meter"
-      title="描画速度（クリックで表示切替）"
+      title="描画速度と描画解像度（クリックで表示切替）。解像度はカメラ操作中や負荷が高いときだけ下がります（軽量化オン時）"
       onClick={() => setShown((v) => !v)}
       className={`absolute bottom-3 right-4 z-10 hidden md:block rounded-md border border-white/8 bg-[#10131a]/88 px-2.5 py-1 font-mono text-[11px] text-zinc-300 cursor-pointer ${
         shown ? '' : 'opacity-40'
       }`}
     >
-      {shown ? (stats ? `${stats.fps.toFixed(0)} FPS · ${stats.frameMs.toFixed(1)} ms` : '-- FPS') : 'FPS'}
+      {shown
+        ? stats
+          ? `${stats.fps.toFixed(0)} FPS · ${stats.frameMs.toFixed(1)} ms · ${
+              stats.lightweight ? `解像度 ${Math.round(stats.renderScale * 100)}%` : '軽量化オフ'
+            }`
+          : '-- FPS'
+        : 'FPS'}
     </button>
   );
 };

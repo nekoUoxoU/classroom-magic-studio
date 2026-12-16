@@ -94,6 +94,31 @@ class SceneBeautyPass extends Pass {
  * and additive candle flames do not pollute the depth/normal buffer.
  */
 class SafeGTAOPass extends GTAOPass {
+  /** AO is computed at this fraction of the frame size (0.5 = half resolution). */
+  private resolutionScale = 1;
+  private fullWidth = 1;
+  private fullHeight = 1;
+
+  public override setSize(width: number, height: number): void {
+    this.fullWidth = width;
+    this.fullHeight = height;
+    super.setSize(
+      Math.max(1, Math.round(width * this.resolutionScale)),
+      Math.max(1, Math.round(height * this.resolutionScale)),
+    );
+  }
+
+  /**
+   * Half / full resolution AO. The denoise radius is in AO pixels, so it is halved too, to
+   * keep the same blur on screen (no extra softening).
+   */
+  public setResolutionScale(scale: number): void {
+    if (scale === this.resolutionScale) return;
+    this.resolutionScale = scale;
+    this.pdMaterial.uniforms.radius.value = 8 * scale;
+    this.setSize(this.fullWidth, this.fullHeight);
+  }
+
   public _overrideVisibility(): void {
     const cache = (this as unknown as { _visibilityCache: THREE.Object3D[] })
       ._visibilityCache;
@@ -138,6 +163,13 @@ class VolumetricScatteringPass extends Pass {
   public elapsedSec = 0;
   public sunDir = new THREE.Vector3(-1, 0.25, 0).normalize();
   public shadowsActive = true;
+  /** Light shafts are computed at this fraction of the frame size, then added on top. */
+  private resolutionScale = 1;
+  private fullWidth = 1;
+  private fullHeight = 1;
+  private readonly scatterRT: THREE.WebGLRenderTarget;
+  private readonly compositeMaterial: THREE.ShaderMaterial;
+  private readonly compositeQuad: FullScreenQuad;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -166,6 +198,7 @@ class VolumetricScatteringPass extends Pass {
         uVolDensity: { value: 1.0 },
         uSteps: { value: 20.0 },
         uTime: { value: 0.0 },
+        uScatterOnly: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -191,6 +224,8 @@ class VolumetricScatteringPass extends Pass {
         uniform float uVolDensity;
         uniform float uSteps;
         uniform float uTime;
+        // 1: write only the shafts (low-resolution target); 0: base + shafts in one go.
+        uniform float uScatterOnly;
 
         float interleavedGradientNoise(vec2 pos) {
           return fract(52.9829189 * fract(dot(pos, vec2(0.06711056, 0.00583715))));
@@ -214,7 +249,7 @@ class VolumetricScatteringPass extends Pass {
         }
 
         void main() {
-          vec4 base = texture2D(tDiffuse, vUv);
+          vec4 base = uScatterOnly > 0.5 ? vec4(0.0) : texture2D(tDiffuse, vUv);
           if (uVolIntensity <= 0.001) {
             gl_FragColor = base;
             return;
@@ -248,6 +283,7 @@ class VolumetricScatteringPass extends Pass {
             gl_FragColor = base;
             return;
           }
+
 
           float cosTheta = dot(rayDir, normalize(uSunDir));
           float phase = 0.11 + henyeyGreenstein(cosTheta, 0.62) * 1.85;
@@ -284,7 +320,7 @@ class VolumetricScatteringPass extends Pass {
           float scatter = (accum / uSteps) * pathWeight * phase * uVolIntensity * (0.5 + 0.45 * uVolDensity);
           scatter = scatter / (1.0 + scatter * 0.85);
 
-          gl_FragColor = vec4(base.rgb + uVolColor * scatter, base.a);
+          gl_FragColor = vec4(base.rgb + uVolColor * scatter, uScatterOnly > 0.5 ? 1.0 : base.a);
         }
       `,
       depthTest: false,
@@ -292,6 +328,57 @@ class VolumetricScatteringPass extends Pass {
     });
 
     this.fsQuad = new FullScreenQuad(this.material);
+
+    this.scatterRT = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      depthBuffer: false,
+    });
+    // Adds the (bilinearly upscaled) shafts to the full-resolution image.
+    this.compositeMaterial = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, tScatter: { value: null } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tScatter;
+        void main() {
+          vec4 base = texture2D(tDiffuse, vUv);
+          gl_FragColor = vec4(base.rgb + texture2D(tScatter, vUv).rgb, base.a);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.compositeQuad = new FullScreenQuad(this.compositeMaterial);
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.fullWidth = width;
+    this.fullHeight = height;
+    this.scatterRT.setSize(
+      Math.max(1, Math.round(width * this.resolutionScale)),
+      Math.max(1, Math.round(height * this.resolutionScale)),
+    );
+  }
+
+  public setResolutionScale(scale: number): void {
+    if (scale === this.resolutionScale) return;
+    this.resolutionScale = scale;
+    this.setSize(this.fullWidth, this.fullHeight);
+  }
+
+  public override dispose(): void {
+    this.material.dispose();
+    this.fsQuad.dispose();
+    this.scatterRT.dispose();
+    this.compositeMaterial.dispose();
+    this.compositeQuad.dispose();
   }
 
   public override render(
@@ -335,6 +422,24 @@ class VolumetricScatteringPass extends Pass {
     u.uSteps.value = this.steps;
     u.uTime.value = this.elapsedSec;
 
+    if (this.resolutionScale < 1) {
+      // Shafts alone at low resolution, then added to the full-resolution image.
+      u.uScatterOnly.value = 1;
+      renderer.setRenderTarget(this.scatterRT);
+      this.fsQuad.render(renderer);
+      u.uScatterOnly.value = 0;
+      this.compositeMaterial.uniforms.tDiffuse.value = readBuffer.texture;
+      this.compositeMaterial.uniforms.tScatter.value = this.scatterRT.texture;
+      if (this.renderToScreen) {
+        renderer.setRenderTarget(null);
+      } else {
+        renderer.setRenderTarget(writeBuffer);
+        if (this.clear) renderer.clear();
+      }
+      this.compositeQuad.render(renderer);
+      return;
+    }
+
     if (this.renderToScreen) {
       renderer.setRenderTarget(null);
       this.fsQuad.render(renderer);
@@ -343,11 +448,6 @@ class VolumetricScatteringPass extends Pass {
       if (this.clear) renderer.clear();
       this.fsQuad.render(renderer);
     }
-  }
-
-  public override dispose(): void {
-    this.material.dispose();
-    this.fsQuad.dispose();
   }
 }
 
@@ -509,6 +609,16 @@ export class PostProcessPipeline {
 
     this.gradingPass = new ShaderPass(ColorGradingShader);
     this.composer.addPass(this.gradingPass);
+  }
+
+  /**
+   * Light-weight mode: AO and light shafts at half resolution (both are soft, low-frequency
+   * effects; bloom and everything else stay at full resolution).
+   */
+  public setHalfResolutionEffects(on: boolean): void {
+    const scale = on ? 0.5 : 1;
+    this.gtaoPass.setResolutionScale(scale);
+    this.volumetricPass.setResolutionScale(scale);
   }
 
   /** Camera filter ① (edge vignette); applied with the next syncSettings. */

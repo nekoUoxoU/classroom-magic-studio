@@ -1217,6 +1217,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   );
                 })}
               </div>
+              <ToggleRow
+                id="toggle-performance-boost"
+                label="描画の軽量化"
+                description="カメラ操作中や重いときだけ解像度を下げ（止まると元に戻ります）、陰影（AO）と光の筋を半分の解像度で計算し、明るさ0の照明を計算から外します。スクリーンショットと書き出しは従来の画質のままです"
+                checked={state.lighting.performanceBoost !== false}
+                onChange={(v) => onUpdateLighting({ performanceBoost: v })}
+              />
             </div>
 
             {/* Sunlight */}

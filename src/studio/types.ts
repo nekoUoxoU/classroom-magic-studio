@@ -164,6 +164,12 @@ export interface CameraSettings {
 
 export interface LightingSettings {
   qualityPreset: QualityPreset;
+  /**
+   * Light-weight rendering (default on; missing = on): dynamic resolution while the camera
+   * moves / the frame rate drops, half-resolution AO and light shafts, unlit lights skipped.
+   * Snapshots and exports always render at full quality.
+   */
+  performanceBoost?: boolean;
   // Classroom ceiling lights
   ceilingLightsOn: boolean;
   ceilingIntensity: number; // 0 - 2.4

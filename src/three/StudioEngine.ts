@@ -68,6 +68,12 @@ import type {
   SlotReplacementMap,
   StudioState,
 } from '../studio/types';
+import {
+  createDynResState,
+  dynResScale,
+  resetDynRes,
+  stepDynRes,
+} from '../studio/dynamicResolution';
 import { AssetLibrary } from './AssetLibrary';
 import { ExteriorSystem } from './ExteriorSystem';
 import { PostProcessPipeline } from './PostProcessPipeline';
@@ -142,7 +148,17 @@ export class StudioEngine {
   private ambientLight: THREE.AmbientLight;
   private fog: THREE.FogExp2;
   private currentShadowMapSize = 2048;
+  /** Normal pixel ratio for the quality preset (before the dynamic resolution scale). */
   private currentPixelRatio = 1;
+  /** Light-weight mode (dynamic resolution, half-res AO / shafts, unlit lights skipped). */
+  private lightweight = true;
+  private readonly dynRes = createDynResState();
+  /** Pixel ratio the renderer currently uses (= currentPixelRatio x dynamic scale). */
+  private appliedPixelRatio = 1;
+  private controlsActive = false;
+  private readonly lastCamPos = new THREE.Vector3();
+  private readonly lastCamQuat = new THREE.Quaternion();
+  private lastCamFov = 0;
 
   // Camera transition state
   private transitionActive = false;
@@ -212,6 +228,7 @@ export class StudioEngine {
       ? 1
       : Math.min(window.devicePixelRatio, qCfg.pixelRatioCap);
     this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.appliedPixelRatio = this.currentPixelRatio;
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = initialState.lighting.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -268,7 +285,11 @@ export class StudioEngine {
       if (this.transitionActive) {
         this.transitionActive = false;
       }
+      this.controlsActive = true;
       this.callbacks.onCameraUserMove?.();
+    });
+    this.controls.addEventListener('end', () => {
+      this.controlsActive = false;
     });
 
     // Procedural PBR Textures & Classroom Geometry
@@ -397,13 +418,15 @@ export class StudioEngine {
       ? 1
       : Math.min(window.devicePixelRatio, qCfg.pixelRatioCap);
 
+    const effectiveRatio = nextPixelRatio * this.currentRenderScale();
     const canvas = this.renderer.domElement;
-    const targetW = Math.floor(width * nextPixelRatio);
-    const targetH = Math.floor(height * nextPixelRatio);
+    const targetW = Math.floor(width * effectiveRatio);
+    const targetH = Math.floor(height * effectiveRatio);
     if (
       canvas.width === targetW &&
       canvas.height === targetH &&
-      this.currentPixelRatio === nextPixelRatio
+      this.currentPixelRatio === nextPixelRatio &&
+      this.appliedPixelRatio === effectiveRatio
     ) {
       return;
     }
@@ -411,10 +434,70 @@ export class StudioEngine {
     this.currentPixelRatio = nextPixelRatio;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this.currentPixelRatio);
-    this.renderer.setSize(width, height);
-    this.postProcess.setSize(width, height, this.currentPixelRatio);
+    this.applyPixelRatio(width, height, effectiveRatio);
     this.renderCurrentFrame(0);
+  }
+
+  /** Dynamic resolution scale in effect (1 when the light-weight mode is off). */
+  private currentRenderScale(): number {
+    return this.lightweight ? dynResScale(this.dynRes) : 1;
+  }
+
+  /**
+   * Resizes the drawing buffer and the post-processing targets. The canvas keeps its CSS
+   * size (the browser scales the image), so nothing on the page moves or flickers.
+   */
+  private applyPixelRatio(width: number, height: number, ratio: number): void {
+    this.appliedPixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(width, height, false);
+    this.postProcess.setSize(width, height, ratio);
+  }
+
+  /** Applies the dynamic resolution level after it changed (no extra frame is drawn). */
+  private applyRenderScale(): void {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    const ratio = this.currentPixelRatio * this.currentRenderScale();
+    if (ratio === this.appliedPixelRatio) return;
+    this.applyPixelRatio(width, height, ratio);
+  }
+
+  /** True while the camera moved since the last frame (drag, zoom, damping, transitions). */
+  private cameraMovedThisFrame(): boolean {
+    const cam = this.camera;
+    const moved =
+      cam.position.distanceToSquared(this.lastCamPos) > 1e-10 ||
+      1 - Math.abs(cam.quaternion.dot(this.lastCamQuat)) > 1e-10 ||
+      cam.fov !== this.lastCamFov;
+    this.lastCamPos.copy(cam.position);
+    this.lastCamQuat.copy(cam.quaternion);
+    this.lastCamFov = cam.fov;
+    return moved;
+  }
+
+  /** Embers, the flash or an appear / disappear animation are running. */
+  private magicEffectsActive(): boolean {
+    const rig = this.classroom.ritualPaperRig;
+    return rig.countLiveSparks() > 0 || rig.getFlashValue() > 0 || rig.getBurnState().status === 'playing';
+  }
+
+  /**
+   * Light-weight mode: lights whose intensity is 0 are taken out of the shaders' light loop
+   * (a one-off shader update when a light turns on / off, e.g. on a preset change). The
+   * magic circle light is not touched: it stays in, so a flash never causes a recompile.
+   * Candle lights already do this themselves.
+   */
+  private syncUnlitLights(): void {
+    const managed: THREE.Light[] = [
+      ...this.classroom.ceilingFillLights,
+      this.windowFillLight,
+      this.hemiLight,
+      this.ambientLight,
+    ];
+    for (const l of managed) {
+      l.visible = this.lightweight ? l.intensity > 1e-6 : true;
+    }
   }
 
   public triggerMagicAppearAnimation(): void {
@@ -605,7 +688,14 @@ export class StudioEngine {
       this.sunLight.shadow.needsUpdate = true;
     }
 
-    if (prevQuality !== nextState.lighting.qualityPreset) {
+    const nextLightweight = nextState.lighting.performanceBoost !== false;
+    const lightweightChanged = nextLightweight !== this.lightweight;
+    if (lightweightChanged) {
+      this.lightweight = nextLightweight;
+      resetDynRes(this.dynRes);
+    }
+    this.postProcess.setHalfResolutionEffects(this.lightweight);
+    if (prevQuality !== nextState.lighting.qualityPreset || lightweightChanged) {
       this.handleResize();
     }
 
@@ -678,6 +768,7 @@ export class StudioEngine {
       cl.color.copy(_tmpColorA);
       cl.intensity = ceilInt * 3.8;
     }
+    this.syncUnlitLights();
 
     // 6. CANDLES (per-candle ignition/extinguish transitions, wax & light sync)
     _tmpColorA.setHex(0xffb56b);
@@ -804,8 +895,17 @@ export class StudioEngine {
   }
 
   public captureSnapshot(): string {
+    // Snapshots always use the full resolution (never the dynamic one) and full-resolution
+    // AO / light shafts, i.e. the same quality as without the light-weight mode.
+    if (this.currentRenderScale() !== 1) {
+      resetDynRes(this.dynRes);
+      this.applyRenderScale();
+    }
+    if (this.lightweight) this.postProcess.setHalfResolutionEffects(false);
     this.renderCurrentFrame();
-    return this.renderer.domElement.toDataURL('image/png');
+    const url = this.renderer.domElement.toDataURL('image/png');
+    if (this.lightweight) this.postProcess.setHalfResolutionEffects(true);
+    return url;
   }
 
   public getCanvasElement(): HTMLCanvasElement {
@@ -1593,8 +1693,13 @@ export class StudioEngine {
   }
 
   /** On-screen performance meter: frames per second and average frame time (ms). */
-  public getPerfStats(): { fps: number; frameMs: number } {
-    return { fps: this.perfFps, frameMs: this.perfFrameMs };
+  public getPerfStats(): { fps: number; frameMs: number; renderScale: number; lightweight: boolean } {
+    return {
+      fps: this.perfFps,
+      frameMs: this.perfFrameMs,
+      renderScale: this.currentRenderScale(),
+      lightweight: this.lightweight,
+    };
   }
 
   private afterDraw(cb: () => void): void {
@@ -1626,7 +1731,8 @@ export class StudioEngine {
 
     const now = performance.now();
     const maxDt = this.isSoftwareGl ? 0.10 : 0.05;
-    const dt = Math.min(maxDt, Math.max(0.001, (now - this.lastTimeMs) / 1000));
+    const wallDt = Math.max(0.001, (now - this.lastTimeMs) / 1000);
+    const dt = Math.min(maxDt, wallDt);
     this.lastTimeMs = now;
     this.elapsedWallSec += dt;
     this.perfWindowFrames++;
@@ -1672,6 +1778,18 @@ export class StudioEngine {
     this.clampCameraInsideRoom();
     this.updateCandleFlicker(dt);
     this.updateWindowsAndCurtainWind(dt);
+    // Dynamic resolution (light-weight mode): lower while the camera moves or the frame
+    // rate drops during the effects, full again once things are still.
+    const camMoved = this.cameraMovedThisFrame();
+    if (this.lightweight) {
+      // Wall-clock time (the animation dt is capped), so its timers are real seconds.
+      const changed = stepDynRes(this.dynRes, {
+        dt: wallDt,
+        interacting: this.controlsActive || this.transitionActive || camMoved,
+        effectsActive: this.magicEffectsActive(),
+      });
+      if (changed) this.applyRenderScale();
+    }
     this.renderCurrentFrame(dt);
 
     if (this.isSoftwareGl) {
