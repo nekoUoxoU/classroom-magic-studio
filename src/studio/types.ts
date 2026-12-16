@@ -145,6 +145,19 @@ export interface CameraSettings {
   fov: number; // 20 - 85
   damping: number; // 0.02 - 0.2
   activeBookmarkId: string | null;
+  /**
+   * Camera filter ①: the frame is multiplied with black towards its edges, clear towards
+   * the centre (live preview / snapshots only, never the magic-circle PNG export).
+   */
+  filterVignetteEnabled?: boolean;
+  /** Darkness at the edges, 0 (none) - 1 (black). */
+  filterVignetteOpacity?: number;
+  /** Size of the clear centre (0 = none, 1 = reaches the frame's edge midpoints). */
+  filterVignetteRadius?: number;
+  /** Width of the soft transition. */
+  filterVignetteSoftness?: number;
+  /** 'ellipse' follows the frame's aspect; 'circle' is round. */
+  filterVignetteShape?: 'ellipse' | 'circle';
 }
 
 export interface LightingSettings {

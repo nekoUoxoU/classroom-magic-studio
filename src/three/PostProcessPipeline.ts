@@ -357,6 +357,12 @@ const ColorGradingShader = {
     uContrast: { value: 1.06 },
     uColorTone: { value: 0.08 },
     uVignette: { value: 0.09 },
+    // Camera filter ①: multiply with black towards the edges (0 opacity = off)
+    uFilterOpacity: { value: 0.0 },
+    uFilterRadius: { value: 0.45 },
+    uFilterSoft: { value: 0.7 },
+    uFilterRound: { value: 0.0 },
+    uViewAspect: { value: 1.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -371,6 +377,11 @@ const ColorGradingShader = {
     uniform float uContrast;
     uniform float uColorTone;
     uniform float uVignette;
+    uniform float uFilterOpacity;
+    uniform float uFilterRadius;
+    uniform float uFilterSoft;
+    uniform float uFilterRound;
+    uniform float uViewAspect;
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
@@ -389,6 +400,13 @@ const ColorGradingShader = {
       float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
       col *= vig;
 
+      if (uFilterOpacity > 0.0) {
+        vec2 fp = (vUv - 0.5) * 2.0;
+        fp.x *= mix(1.0, uViewAspect, uFilterRound);
+        float fm = smoothstep(uFilterRadius, uFilterRadius + uFilterSoft, length(fp));
+        col *= 1.0 - uFilterOpacity * fm;
+      }
+
       gl_FragColor = vec4(col, tex.a);
     }
   `,
@@ -403,6 +421,8 @@ export class PostProcessPipeline {
   private readonly outputPass: OutputPass;
   private readonly gradingPass: ShaderPass;
 
+  private readonly viewCamera: THREE.PerspectiveCamera;
+  private cameraFilter = { opacity: 0, radius: 0.45, softness: 0.7, circle: false };
   private lastAoRadius = -1;
   private lastAoSamples = -1;
 
@@ -418,6 +438,7 @@ export class PostProcessPipeline {
     const rtW = Math.max(1, Math.floor(width * pixelRatio));
     const rtH = Math.max(1, Math.floor(height * pixelRatio));
 
+    this.viewCamera = camera;
     const composerRT = new THREE.WebGLRenderTarget(rtW, rtH, {
       type: THREE.HalfFloatType,
       depthBuffer: false,
@@ -454,6 +475,11 @@ export class PostProcessPipeline {
 
     this.gradingPass = new ShaderPass(ColorGradingShader);
     this.composer.addPass(this.gradingPass);
+  }
+
+  /** Camera filter ① (edge vignette); applied with the next syncSettings. */
+  public setCameraFilter(filter: { opacity: number; radius: number; softness: number; circle: boolean }): void {
+    this.cameraFilter = filter;
   }
 
   public syncSettings(
@@ -503,6 +529,12 @@ export class PostProcessPipeline {
     this.gradingPass.enabled = true;
     this.gradingPass.uniforms.uContrast.value = lighting.contrast;
     this.gradingPass.uniforms.uColorTone.value = lighting.colorTone;
+    const filter = this.cameraFilter;
+    this.gradingPass.uniforms.uFilterOpacity.value = filter.opacity;
+    this.gradingPass.uniforms.uFilterRadius.value = filter.radius;
+    this.gradingPass.uniforms.uFilterSoft.value = filter.softness;
+    this.gradingPass.uniforms.uFilterRound.value = filter.circle ? 1 : 0;
+    this.gradingPass.uniforms.uViewAspect.value = this.viewCamera.aspect;
   }
 
   public setSize(width: number, height: number, pixelRatio: number): void {

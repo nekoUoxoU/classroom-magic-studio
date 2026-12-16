@@ -103,3 +103,22 @@ test('computeClassroomDeskGrid generates exactly 35 desks and chairs inside clas
   }
 });
 
+
+test('camera filter ①: off by default (no change to the frame); values clamped; older settings work', async () => {
+  const { resolveCameraVignette } = await import('./presets');
+  const def = resolveCameraVignette(DEFAULT_STUDIO_STATE.camera);
+  assert.equal(def.opacity, 0);
+  const on = resolveCameraVignette({ ...DEFAULT_STUDIO_STATE.camera, filterVignetteEnabled: true });
+  assert.equal(on.opacity, 0.75);
+  assert.equal(on.circle, false);
+  const old = resolveCameraVignette({ filterVignetteEnabled: true });
+  assert.deepEqual(old, { opacity: 0.75, radius: 0.45, softness: 0.7, circle: false });
+  const wild = resolveCameraVignette({
+    filterVignetteEnabled: true,
+    filterVignetteOpacity: 5,
+    filterVignetteRadius: -1,
+    filterVignetteSoftness: Number.NaN,
+    filterVignetteShape: 'circle',
+  });
+  assert.deepEqual(wild, { opacity: 1, radius: 0, softness: 0.7, circle: true });
+});

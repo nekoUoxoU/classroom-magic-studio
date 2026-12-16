@@ -80,8 +80,8 @@ import {
  * (soft outer glow + small core). Fixed colours (linear RGB): orange core, red-orange halo;
  * kept dim so tone mapping never pushes it towards white.
  */
-const FLASH_CORE_COLOR = new THREE.Color(1.0, 0.38, 0.08);
-const FLASH_HALO_COLOR = new THREE.Color(1.0, 0.26, 0.05);
+const FLASH_CORE_COLOR = new THREE.Color(1.0, 0.26, 0.05);
+const FLASH_HALO_COLOR = new THREE.Color(1.0, 0.15, 0.03);
 /** Candle shadow decals: segments along each strip, max length (m) from the light. */
 const CANDLE_SHADOW_SLOTS = 4;
 /** Saucer of the default candle: radius and rim height (m) (classroomBuilder). */
@@ -912,7 +912,6 @@ export class RitualPaperRig {
     const pool = this.sparkPool;
     const shape = this.emberShape;
     let count = 0;
-    let glowSum = 0;
     for (let i = 0; i < pool.capacity; i++) {
       if (!isSparkAlive(pool, i)) {
         shape[i * 4 + 2] = 0;
@@ -927,7 +926,6 @@ export class RitualPaperRig {
       shape[i * 4 + 1] = 1 + 0.16 * Math.sin(ag * (3.1 + pool.seed[i] * 2.3) + s) + 0.08 * Math.sin(ag * 7.3 + s * 0.7);
       shape[i * 4 + 2] = b;
       shape[i * 4 + 3] = pool.seed[i];
-      glowSum += b;
       count = i + 1;
     }
     this.emberGeometry.instanceCount = count;
@@ -947,7 +945,8 @@ export class RitualPaperRig {
       burn: this.burnRuntime,
       sinceAppearDoneSec: this.sinceAppearDoneSec,
       flash,
-      emberGlowSum: settings.visible ? glowSum : 0,
+      // The embers' own glow does not light the surroundings (by request).
+      emberGlowSum: 0,
     });
     this.circleLightLevel = smoothCircleLight(this.circleLightLevel, target, dt);
     if (!settings.visible) this.circleLightLevel = 0;
@@ -1491,8 +1490,10 @@ varying vec3 vColor;
 varying float vBright;
 varying float vSoft;
 varying float vWaver;
+varying float vSeed;
 void main() {
   vBright = iShape.z;
+  vSeed = iShape.w;
   vWaver = iShape.y;
   vColor = iColor;
   vUv = position.xy;
@@ -1521,8 +1522,9 @@ void main() {
 `;
 
 /**
- * Small orange core + soft, wavering orange-red glow, like a tiny flame. All colours stay
- * in red-orange (green <= ~0.45 of red) and dim enough that tone mapping keeps them orange.
+ * Crisp red-to-orange core (its own shade per ember) + soft, wavering orange-red glow, like a
+ * tiny flame. All colours stay in red-orange (green <= ~0.45 of red) and dim enough that tone
+ * mapping keeps them so.
  */
 const EMBER_FRAGMENT_SHADER = /* glsl */ `
 uniform float uIntensity;
@@ -1531,13 +1533,17 @@ varying vec3 vColor;
 varying float vBright;
 varying float vSoft;
 varying float vWaver;
+varying float vSeed;
 void main() {
   float d2 = dot(vUv, vUv);
   if (d2 >= 1.0) discard;
   float gk = mix(3.0, 2.2, vSoft) / max(vWaver, 0.5);
   float glow = exp(-d2 * gk) * (1.0 - d2);
-  float core = exp(-d2 * mix(26.0, 14.0, vSoft));
-  vec3 coreCol = mix(vColor, vec3(1.0, 0.34, 0.07), 0.6);
+  // Core: a disc with a short, crisp edge (radius ~0.3 of the quad, ~0.5 of the ember size).
+  float cr = mix(0.3, 0.24, vSoft);
+  float d = sqrt(d2);
+  float core = 1.0 - smoothstep(cr * 0.78, cr, d);
+  vec3 coreCol = mix(vec3(1.0, 0.13, 0.03), vec3(1.0, 0.4, 0.07), vSeed);
   vec3 col = vColor * 0.42 * glow + coreCol * core;
   float cover = core * 0.85 + glow * 0.18;
   gl_FragColor = vec4(col * (vBright * uIntensity), cover * min(1.0, vBright * 1.4));

@@ -1054,6 +1054,59 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               />
             </div>
 
+            {/* Camera filter ①: darken the frame towards its edges (preview / snapshots only) */}
+            <div className="pt-3 border-t border-white/10 space-y-1">
+              <h3 className="text-xs font-semibold text-zinc-200">カメラフィルター①（周辺を暗く）</h3>
+              <ToggleRow
+                id="toggle-camera-filter-vignette"
+                label="フィルター①を使う"
+                description="画面の外側ほど黒く、中心ほど透明になります。魔法陣のPNG書き出しには入りません"
+                checked={state.camera.filterVignetteEnabled === true}
+                onChange={(v) => onUpdateCamera({ filterVignetteEnabled: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-opacity"
+                label="濃さ"
+                valueText={`${Math.round((state.camera.filterVignetteOpacity ?? 0.75) * 100)}%`}
+                value={state.camera.filterVignetteOpacity ?? 0.75}
+                min={0}
+                max={1}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteOpacity: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-radius"
+                label="中心の透明な範囲"
+                valueText={(state.camera.filterVignetteRadius ?? 0.45).toFixed(2)}
+                value={state.camera.filterVignetteRadius ?? 0.45}
+                min={0}
+                max={1.2}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteRadius: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-softness"
+                label="境目のぼかし"
+                valueText={(state.camera.filterVignetteSoftness ?? 0.7).toFixed(2)}
+                value={state.camera.filterVignetteSoftness ?? 0.7}
+                min={0.02}
+                max={1.5}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteSoftness: v })}
+              />
+              <ToggleRow
+                id="toggle-camera-filter-round"
+                label="真円にする"
+                description="オフのときは画面の縦横比に合わせた楕円になります"
+                checked={state.camera.filterVignetteShape === 'circle'}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteShape: v ? 'circle' : 'ellipse' })}
+              />
+            </div>
+
             <div className="pt-3 border-t border-white/10 space-y-3">
               <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
                 <Bookmark className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />

@@ -183,7 +183,7 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     fogColor: '#111b2e',
     fogDensity: 0.018,
     sunColor: '#7ea6e0',
-    sunIntensity: 1.25,
+    sunIntensity: 0.95,
     sunElevationDeg: 28,
     sunAzimuthDeg: -6,
     sunPosition: [-15.7, 10.4, -1.6],
@@ -191,11 +191,11 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     volumetricIntensity: 0.42,
     hemiSkyColor: '#2a4270',
     hemiGroundColor: '#16151d',
-    hemiIntensity: 0.18,
+    hemiIntensity: 0.13,
     windowFillColor: '#4c71ab',
-    windowFillIntensity: 0.16,
+    windowFillIntensity: 0.12,
     ambientColor: '#243452',
-    ambientIntensity: 0.07,
+    ambientIntensity: 0.05,
     shadowDarknessNote: '青白い月明かりと深い闇の輪郭',
     defaultCeilingLightsOn: false,
   },
@@ -270,6 +270,11 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     fov: 40,
     damping: 0.08,
     activeBookmarkId: null,
+    filterVignetteEnabled: false,
+    filterVignetteOpacity: 0.75,
+    filterVignetteRadius: 0.45,
+    filterVignetteSoftness: 0.7,
+    filterVignetteShape: 'ellipse',
   },
   lighting: {
     qualityPreset: 'HIGH',
@@ -316,7 +321,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   magic: {
     paperTextureUrl: null,
     paperTextureName: null,
-    paperTint: '#e6d3ad',
+    paperTint: '#c9b08a',
     paperAging: 0.62,
     paperRoughness: 0.86,
     paperThickness: 0.0024,
@@ -518,3 +523,21 @@ export const DEFAULT_BOOKMARKS: CameraBookmark[] = [
     createdAt: 4,
   },
 ];
+
+/** Camera filter ① (edge vignette) values for the shader, from (possibly older) settings. */
+export function resolveCameraVignette(camera: {
+  filterVignetteEnabled?: boolean;
+  filterVignetteOpacity?: number;
+  filterVignetteRadius?: number;
+  filterVignetteSoftness?: number;
+  filterVignetteShape?: 'ellipse' | 'circle';
+}): { opacity: number; radius: number; softness: number; circle: boolean } {
+  const num = (v: number | undefined, def: number, lo: number, hi: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : def;
+  return {
+    opacity: camera.filterVignetteEnabled ? num(camera.filterVignetteOpacity, 0.75, 0, 1) : 0,
+    radius: num(camera.filterVignetteRadius, 0.45, 0, 1.2),
+    softness: num(camera.filterVignetteSoftness, 0.7, 0.02, 1.5),
+    circle: camera.filterVignetteShape === 'circle',
+  };
+}

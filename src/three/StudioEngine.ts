@@ -16,6 +16,7 @@ import {
   computeCameraPoseForMode,
   getEnvironmentPreset,
   normalizeFov,
+  resolveCameraVignette,
 } from '../studio/presets';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import {
@@ -1512,6 +1513,7 @@ export class StudioEngine {
       shadowsActive,
     });
 
+    this.postProcess.setCameraFilter(resolveCameraVignette(this.state.camera));
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,

@@ -8,8 +8,8 @@ import type { MagicBurnRuntimeState } from './magicBurn';
  * It is not always on. It comes only with events:
  *  - the circle's appear ("出現時に周囲を照らす", on by default): rises with the appear,
  *    holds briefly after it completes, then fades slowly;
- *  - the "発動" button: a quick warm flash, then a faint glow that lingers while the embers
- *    drift (follows their total brightness), whatever the appear setting.
+ *  - the "発動" button: a quick warm flash, whatever the appear setting. (The embers' own
+ *    glow does not light the surroundings: the rig passes emberGlowSum 0.)
  * The parts are combined with a saturating curve (overlapping events never spike) and the
  * result is smoothed (quick rise, slow release).
  *
@@ -20,7 +20,7 @@ import type { MagicBurnRuntimeState } from './magicBurn';
 export const CIRCLE_LIGHT_INTENSITY_MAX = 3;
 export const CIRCLE_LIGHT_DEFAULT_INTENSITY = 1;
 /** Fixed light colour (sRGB hex): warm red-orange. */
-export const CIRCLE_LIGHT_COLOR_HEX = '#ff5a22';
+export const CIRCLE_LIGHT_COLOR_HEX = '#ff4418';
 /** Height of the light above the paper top (m). Below the candle tops, so their shadows run long. */
 export const CIRCLE_LIGHT_HEIGHT_M = 0.06;
 /** Range of the light (m). */
