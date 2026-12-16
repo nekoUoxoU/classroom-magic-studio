@@ -203,8 +203,8 @@ export function emitSparkBurst(
     pool.age[i] = 0;
     pool.life[i] = EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC);
     pool.seed[i] = random();
-    // Size: most embers small, ~1 in 5 large, round and full.
-    const big = random() < 0.2;
+    // Size: mostly small, ~1 in 10 large.
+    const big = random() < 0.1;
     pool.shape[i * 4] = big ? 0.007 + random() * 0.006 : 0.0025 + random() * 0.003;
     pool.shape[i * 4 + 1] = 0;
     pool.shape[i * 4 + 2] = (big ? 0.9 : 0.6) + random() * 0.45;

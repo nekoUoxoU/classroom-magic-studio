@@ -769,6 +769,13 @@ export class RitualPaperRig {
       sprite.visible = false;
       sprite.renderOrder = order;
       sprite.userData.excludeFromAO = true;
+      // The glow sits on the paper: its anchor is the paper surface (base position / scale
+      // set each frame), and just before drawing it slides towards the camera along the
+      // view ray by about its half size (and shrinks to match), so the paper never cuts the
+      // lower half off while it still looks centred on the paper.
+      sprite.userData.basePos = new THREE.Vector3();
+      sprite.userData.baseScale = new THREE.Vector2(1, 1);
+      sprite.onBeforeRender = (_r, _s, camera) => placeOnPaperTowardsCamera(sprite, camera);
       return sprite;
     };
     this.flashHaloSprite = makeFlashSprite('MagicFlashHalo', FLASH_HALO_COLOR, 3);
@@ -1021,14 +1028,16 @@ export class RitualPaperRig {
       const flicker =
         1 + 0.06 * Math.sin(this.animClock * 23.0) + 0.04 * Math.sin(this.animClock * 37.0 + 1.3);
       const radius = computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
-      const haloPos = this.computeCircleCentre(settings, 0.012 + 0.018 * grow);
-      this.flashHaloSprite.position.set(haloPos.x, haloPos.y, haloPos.z);
-      this.flashHaloSprite.scale.setScalar(radius * (1.1 + 0.9 * grow) * (0.9 + 0.1 * flashLevel));
+      // Centred on the paper surface (see placeOnPaperTowardsCamera).
+      const haloPos = this.computeCircleCentre(settings, 0.0015);
+      this.flashHaloSprite.userData.basePos.set(haloPos.x, haloPos.y, haloPos.z);
+      const halo = radius * (1.1 + 0.9 * grow) * (0.9 + 0.1 * flashLevel);
+      this.flashHaloSprite.userData.baseScale.set(halo, halo);
       (this.flashHaloSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.32, flashLevel * 0.2 * flicker);
-      const corePos = this.computeCircleCentre(settings, 0.014 + 0.02 * grow);
-      this.flashCoreSprite.position.set(corePos.x, corePos.y, corePos.z);
+      const corePos = this.computeCircleCentre(settings, 0.0015);
+      this.flashCoreSprite.userData.basePos.set(corePos.x, corePos.y, corePos.z);
       const core = radius * (0.32 + 0.22 * grow) * flicker;
-      this.flashCoreSprite.scale.set(core, core * 1.25, 1);
+      this.flashCoreSprite.userData.baseScale.set(core, core * 1.25);
       (this.flashCoreSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.36, flashLevel * 0.22);
     }
 
@@ -1744,7 +1753,36 @@ function attachCandleShadowReceiver(
   material.needsUpdate = true;
 }
 
-/** Soft round glow (white centre/** Soft round glow (white centre fading to clear), tinted by the flash pool's colour. */
+const _pcWorld = new THREE.Vector3();
+const _pcCam = new THREE.Vector3();
+
+/**
+ * Puts a flash sprite at its paper-surface anchor (userData.basePos, parent frame), pulled
+ * towards `camera` along the view ray by ~its half height, scaled down by the same distance
+ * ratio: same place and size on screen, but in front of the paper in depth.
+ */
+function placeOnPaperTowardsCamera(sprite: THREE.Sprite, camera: THREE.Camera): void {
+  const base = sprite.userData.basePos as THREE.Vector3;
+  const bs = sprite.userData.baseScale as THREE.Vector2;
+  const parent = sprite.parent;
+  _pcWorld.copy(base);
+  if (parent) parent.localToWorld(_pcWorld);
+  camera.getWorldPosition(_pcCam);
+  const toCam = _pcCam.sub(_pcWorld);
+  const d = toCam.length();
+  let k = 1;
+  if (d > 1e-4) {
+    const pull = Math.min(Math.max(bs.x, bs.y) * 0.55, d * 0.6);
+    _pcWorld.addScaledVector(toCam, pull / d);
+    k = (d - pull) / d;
+  }
+  if (parent) parent.worldToLocal(_pcWorld);
+  sprite.position.copy(_pcWorld);
+  sprite.scale.set(bs.x * k, bs.y * k, 1);
+  sprite.updateMatrixWorld();
+}
+
+/** Soft round glow (white centre fading to clear), tinted by the flash pool's colour. */
 function createRadialGlowTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');

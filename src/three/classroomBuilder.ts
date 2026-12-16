@@ -1272,12 +1272,16 @@ export function buildClassroomScene(
     saucer.receiveShadow = true;
     defaultBodyGroup.add(saucer);
 
-    // 2. Wax pillar (slightly translucent warm wax feel)
+    // 2. Wax pillar (slightly translucent warm wax feel, with a glossy sheen on top)
     const waxMat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0xf3ead8,
-        roughness: 0.56,
+        roughness: 0.28,
         metalness: 0.02,
+        ior: 1.7,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.5,
         emissive: new THREE.Color(0xff9b3d),
         emissiveIntensity: 0.08,
       }),
