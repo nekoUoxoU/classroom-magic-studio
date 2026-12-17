@@ -10,10 +10,11 @@ export const WALL_PILLAR_WIDTH = 0.34;
  */
 export const WALL_PILLAR_CENTER_WIDTH = WINDOW_CENTER_PIER_WIDTH;
 /**
- * How far a pillar stands out from the wall surface into the room. Limited on the window side
- * by the curtain track (x = -4.78) running in front of the wall.
+ * How far a pillar stands out from the wall surface into the room: clear of the window sill
+ * (which reaches 0.12 m into the room) so the pillars no longer sink into it. The curtain track
+ * and curtains hang in front of the pillars (CURTAIN_WALL_OFFSET).
  */
-export const WALL_PILLAR_PROTRUSION = 0.11;
+export const WALL_PILLAR_PROTRUSION = 0.17;
 /** Depth the pillar is let into the wall so it reads as connected (no visible seam). */
 export const WALL_PILLAR_EMBED = 0.01;
 /**

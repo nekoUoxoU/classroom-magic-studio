@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CLASSROOM_DIMENSIONS } from './presets';
+import { CURTAIN_TRACK_OFFSET_X, CURTAIN_WALL_OFFSET_X } from './curtainLayout';
 import { REAR_EQUIPMENT_RECTS, SCHOOL_EQUIPMENT_LOCATIONS } from './schoolProps';
 import {
   WALL_PILLAR_PROTRUSION,
@@ -65,11 +66,17 @@ test('pillars run from floor to ceiling without gaps and touch their wall', () =
 });
 
 test('window-side pillars stay clear of window frames and curtains', () => {
-  // Window bay frame rails reach x = -4.924; curtain folds never come closer than x = -4.771.
+  // Window bay frame rails reach x = -4.924. Curtain folds reach 0.021 m behind the cloth
+  // plane (wall + CURTAIN_WALL_OFFSET_X); the track hangs at wall + CURTAIN_TRACK_OFFSET_X.
+  // The window sill's front edge is at x = -4.78: pillars stand proud of it.
+  const wallX = CLASSROOM_DIMENSIONS.windowWallX;
+  const curtainBack = wallX + CURTAIN_WALL_OFFSET_X - 0.021;
+  const trackBack = wallX + CURTAIN_TRACK_OFFSET_X - 0.02;
   for (const spec of specs.filter((s) => s.side === 'window')) {
     for (const seg of spec.segments) {
       assert.ok(seg.xMin > -4.924, `${spec.id} behind face clears the window frame`);
-      assert.ok(seg.xMax < -4.78, `${spec.id} front face clears the curtain track`);
+      assert.ok(seg.xMax > -4.78 + 0.03, `${spec.id} front face stands proud of the sill`);
+      assert.ok(seg.xMax < Math.min(curtainBack, trackBack) - 0.01, `${spec.id} front face clears curtains and track`);
       assert.ok(
         Math.abs(seg.xMax - seg.xMin) >= WALL_PILLAR_PROTRUSION,
         `${spec.id} keeps full depth`,
