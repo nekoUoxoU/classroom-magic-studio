@@ -77,6 +77,7 @@ import type {
   CurtainWindSettings,
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorBuildingSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
@@ -518,6 +519,7 @@ export default function App() {
       trees?: Partial<ExteriorTreeSettings>;
       wind?: Partial<ExteriorWindSettings>;
       atmosphere?: Partial<ExteriorAtmosphereSettings>;
+      building?: Partial<ExteriorBuildingSettings>;
     }) => {
       setState((prev) => {
         const nextExterior = clampExteriorSettings(prev.exterior, patch);

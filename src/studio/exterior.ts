@@ -6,6 +6,7 @@ import {
 } from './presets';
 import type {
   ExteriorAtmosphereSettings,
+  ExteriorBuildingSettings,
   ExteriorSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
@@ -146,6 +147,7 @@ export function clampExteriorSettings(
     trees?: Partial<ExteriorTreeSettings>;
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
+    building?: Partial<ExteriorBuildingSettings>;
   },
 ): ExteriorSettings {
   const nextSky: ExteriorSkySettings = {
@@ -199,6 +201,32 @@ export function clampExteriorSettings(
     trees: nextTrees,
     wind: nextWind,
     atmosphere: nextAtmosphere,
+    building: clampExteriorBuilding({ ...resolveExteriorBuilding(prev.building), ...patch.building }),
+  };
+}
+
+export const EXTERIOR_BUILDING_DEFAULTS: ExteriorBuildingSettings = {
+  rotationDeg: 0,
+  scale: 1,
+  offsetX: 0,
+  offsetZ: 0,
+  offsetY: 0,
+};
+
+export function resolveExteriorBuilding(
+  b: Partial<ExteriorBuildingSettings> | undefined,
+): ExteriorBuildingSettings {
+  return clampExteriorBuilding({ ...EXTERIOR_BUILDING_DEFAULTS, ...b });
+}
+
+export function clampExteriorBuilding(b: ExteriorBuildingSettings): ExteriorBuildingSettings {
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  return {
+    rotationDeg: ((Math.round(num(b.rotationDeg, 0)) % 360) + 360) % 360,
+    scale: clamp(num(b.scale, 1), 0.25, 4),
+    offsetX: clamp(num(b.offsetX, 0), -25, 20),
+    offsetZ: clamp(num(b.offsetZ, 0), -30, 30),
+    offsetY: clamp(num(b.offsetY, 0), -5, 10),
   };
 }
 

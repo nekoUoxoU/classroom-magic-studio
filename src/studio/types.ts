@@ -24,7 +24,8 @@ export type ReplacementSlot =
   | 'candle'
   | 'chalkboard'
   | 'window'
-  | 'curtain';
+  | 'curtain'
+  | 'exteriorBuilding';
 
 export interface AssetStats {
   triangles: number;
@@ -419,11 +420,22 @@ export interface SkyboxSettings {
   envRotationDeg: number; // 0 - 360
 }
 
+/** Placement tweaks for an imported model that replaces the building outside the windows. */
+export interface ExteriorBuildingSettings {
+  rotationDeg: number; // 0-359, around Y
+  scale: number; // multiplier on the automatic fit (0.25-4)
+  offsetX: number; // m, + = towards the classroom (kept clear of the wall)
+  offsetZ: number; // m, along the window wall
+  offsetY: number; // m
+}
+
 export interface ExteriorSettings {
   sky: ExteriorSkySettings;
   trees: ExteriorTreeSettings;
   wind: ExteriorWindSettings;
   atmosphere: ExteriorAtmosphereSettings;
+  /** Optional: older settings use the defaults. */
+  building?: ExteriorBuildingSettings;
 }
 
 export interface StudioState {

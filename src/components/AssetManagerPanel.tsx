@@ -47,6 +47,7 @@ import type {
   PlacedAssetInstance,
   ReplacementSlot,
   SlotReplacementMap,
+  ExteriorBuildingSettings,
 } from '../studio/types';
 
 interface AssetManagerPanelProps {
@@ -80,6 +81,8 @@ interface AssetManagerPanelProps {
   onFocusInstance: (instanceId: string) => void;
   onRemoveInstance: (instanceId: string) => void;
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  exteriorBuilding?: ExteriorBuildingSettings;
+  onUpdateExteriorBuilding?: (patch: Partial<ExteriorBuildingSettings>) => void;
 }
 
 const SLOT_ORDER: ReplacementSlot[] = [
@@ -89,6 +92,7 @@ const SLOT_ORDER: ReplacementSlot[] = [
   'chalkboard',
   'window',
   'curtain',
+  'exteriorBuilding',
 ];
 
 interface MiniSliderProps {
@@ -156,6 +160,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onFocusInstance,
   onRemoveInstance,
   onReplaceSlot,
+  exteriorBuilding,
+  onUpdateExteriorBuilding,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -663,6 +669,83 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   ))}
                 </select>
                 <p className="text-[10px] text-zinc-400">{info.hint}</p>
+                {slot === 'exteriorBuilding' && currentId && exteriorBuilding && onUpdateExteriorBuilding && (
+                  <div className="pt-1.5 border-t border-white/8 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] text-zinc-300">向き</span>
+                      <div className="flex gap-1">
+                        {[0, 90, 180, 270].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            aria-pressed={exteriorBuilding.rotationDeg === deg}
+                            onClick={() => onUpdateExteriorBuilding({ rotationDeg: deg })}
+                            className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${
+                              exteriorBuilding.rotationDeg === deg
+                                ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                                : 'border-white/10 text-zinc-300 bg-[#12151c]'
+                            }`}
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <MiniSlider
+                      id="ext-building-rot"
+                      label="回転（細かく）"
+                      valueText={`${exteriorBuilding.rotationDeg}°`}
+                      value={exteriorBuilding.rotationDeg}
+                      min={0}
+                      max={359}
+                      step={1}
+                      onChange={(v) => onUpdateExteriorBuilding({ rotationDeg: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-scale"
+                      label="大きさ"
+                      valueText={`${exteriorBuilding.scale.toFixed(2)}x`}
+                      value={exteriorBuilding.scale}
+                      min={0.25}
+                      max={4}
+                      step={0.05}
+                      onChange={(v) => onUpdateExteriorBuilding({ scale: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-x"
+                      label="窓からの距離（+で近く）"
+                      valueText={`${exteriorBuilding.offsetX.toFixed(1)} m`}
+                      value={exteriorBuilding.offsetX}
+                      min={-25}
+                      max={20}
+                      step={0.1}
+                      onChange={(v) => onUpdateExteriorBuilding({ offsetX: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-z"
+                      label="左右の位置"
+                      valueText={`${exteriorBuilding.offsetZ.toFixed(1)} m`}
+                      value={exteriorBuilding.offsetZ}
+                      min={-30}
+                      max={30}
+                      step={0.1}
+                      onChange={(v) => onUpdateExteriorBuilding({ offsetZ: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-y"
+                      label="高さ"
+                      valueText={`${exteriorBuilding.offsetY.toFixed(1)} m`}
+                      value={exteriorBuilding.offsetY}
+                      min={-5}
+                      max={10}
+                      step={0.1}
+                      onChange={(v) => onUpdateExteriorBuilding({ offsetY: v })}
+                    />
+                    <p className="text-[10px] text-zinc-500">
+                      近づけても窓側の壁から0.3m以上外に留まります。
+                    </p>
+                  </div>
+                )}
               </div>
             );
           })}

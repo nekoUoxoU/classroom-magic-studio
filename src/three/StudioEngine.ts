@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
+import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
+import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -728,6 +729,12 @@ export class StudioEngine {
     );
     this.fog.density = computeEffectiveFogDensity(nextState.exterior.atmosphere);
     this.scene.fog = nextState.exterior.atmosphere.fogEnabled ? this.fog : null;
+    if (
+      JSON.stringify(resolveExteriorBuilding(nextState.exterior.building)) !==
+      this.appliedExteriorBuildingKey
+    ) {
+      this.applyExteriorBuildingTransform(nextState.exterior.building);
+    }
 
     this.sunLight.color.set(nextState.lighting.sunColor);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult;
@@ -1140,6 +1147,13 @@ export class StudioEngine {
     if (exteriorChanged) this.sunShadowDirty = true;
   }
 
+  private appliedExteriorBuildingKey = '';
+  private applyExteriorBuildingTransform(source = this.state.exterior.building): void {
+    const b = resolveExteriorBuilding(source);
+    this.appliedExteriorBuildingKey = JSON.stringify(b);
+    this.exteriorSystem.setCampusBuildingTransform(b, EXTERIOR_MAX_NEAR_X);
+  }
+
   public syncSlotReplacements(slots: SlotReplacementMap): void {
     const slotKeys: ReplacementSlot[] = [
       'studentDesk',
@@ -1148,6 +1162,7 @@ export class StudioEngine {
       'chalkboard',
       'window',
       'curtain',
+      'exteriorBuilding',
     ];
 
     for (const slot of slotKeys) {
@@ -1268,6 +1283,27 @@ export class StudioEngine {
         rotateWidthToZ: true,
         disableTransparentShadows: true,
       });
+      return;
+    }
+
+    if (slot === 'exteriorBuilding') {
+      const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
+      const clone = record ? this.assetLibrary.cloneTemplate(record.meta.id) : null;
+      if (!record || !clone) {
+        this.exteriorSystem.setCampusBuildingModel(null);
+      } else {
+        const dims = record.meta.stats.dimensions;
+        const scale = computeSlotFitScale(dims, 'exteriorBuilding');
+        const holder = new THREE.Group();
+        holder.name = `CampusBuilding_${record.meta.id}`;
+        // Long side along the window wall (Z), like the built-in wing.
+        clone.rotation.y = dims[0] > dims[2] ? Math.PI / 2 : 0;
+        clone.scale.set(scale[0], scale[1], scale[2]);
+        holder.add(clone);
+        this.exteriorSystem.setCampusBuildingModel(holder);
+      }
+      this.applyExteriorBuildingTransform();
+      this.sunShadowDirty = true;
       return;
     }
 

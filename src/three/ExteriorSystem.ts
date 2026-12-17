@@ -676,6 +676,11 @@ export class ExteriorSystem {
   // Campus ground, opposite wing & mountain ridges
   private readonly groundMat: THREE.MeshStandardMaterial;
   private readonly exteriorBuildingWindowMat: THREE.MeshStandardMaterial;
+  /** The built-in opposite school wing seen through the windows. */
+  private campusWing!: THREE.Group;
+  /** Holds an imported model that replaces the wing (same base pose as the wing). */
+  private campusWingCustom!: THREE.Group;
+  private campusWingModel: THREE.Object3D | null = null;
   private readonly ridgeMatNear: THREE.MeshStandardMaterial;
   private readonly ridgeMatFar: THREE.MeshStandardMaterial;
 
@@ -951,6 +956,12 @@ export class ExteriorSystem {
       }
     }
     this.foregroundGroup.add(oppWing);
+    this.campusWing = oppWing;
+    this.campusWingCustom = new THREE.Group();
+    this.campusWingCustom.name = 'CampusWingReplacement';
+    this.campusWingCustom.position.copy(oppWing.position);
+    this.campusWingCustom.rotation.copy(oppWing.rotation);
+    this.foregroundGroup.add(this.campusWingCustom);
 
     // =======================================================================
     // 3. LAYERED DISTANT MOUNTAIN RIDGES (AERIAL PERSPECTIVE)
@@ -1317,6 +1328,48 @@ export class ExteriorSystem {
         URL.revokeObjectURL(u);
       }
     }
+  }
+
+  /**
+   * Replaces the built-in opposite wing with an imported model (already fitted and
+   * centred bottom-centre), or restores the wing when `model` is null.
+   */
+  public setCampusBuildingModel(model: THREE.Object3D | null): void {
+    if (this.campusWingModel) {
+      this.campusWingCustom.remove(this.campusWingModel);
+      this.campusWingModel = null;
+    }
+    if (model) {
+      model.traverse((obj) => {
+        obj.userData.excludeFromAO = true;
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          // Like the built-in wing: no shadow casting (keeps the sun shadow map small and
+          // stops a big model from darkening the classroom).
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+        }
+      });
+      this.campusWingCustom.add(model);
+      this.campusWingModel = model;
+    }
+    this.campusWing.visible = !model;
+  }
+
+  /** Applies rotation / size / offset tweaks; keeps the model clear of the window wall. */
+  public setCampusBuildingTransform(
+    b: { rotationDeg: number; scale: number; offsetX: number; offsetZ: number; offsetY: number },
+    maxNearX: number,
+  ): void {
+    const base = this.campusWing.position;
+    const g = this.campusWingCustom;
+    g.position.set(base.x + b.offsetX, base.y + b.offsetY, base.z + b.offsetZ);
+    g.rotation.set(0, this.campusWing.rotation.y + THREE.MathUtils.degToRad(b.rotationDeg), 0);
+    g.scale.setScalar(b.scale);
+    if (!this.campusWingModel) return;
+    g.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(g);
+    if (!box.isEmpty() && box.max.x > maxNearX) g.position.x -= box.max.x - maxNearX;
   }
 
   public removeCustomTree(treeId: string): void {

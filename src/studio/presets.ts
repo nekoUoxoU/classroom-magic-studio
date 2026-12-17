@@ -409,6 +409,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       hazeColorOverride: null,
       farVisibility: 0.95,
     },
+    building: { rotationDeg: 0, scale: 1, offsetX: 0, offsetZ: 0, offsetY: 0 },
   },
   skybox: DEFAULT_SKYBOX_SETTINGS,
 };

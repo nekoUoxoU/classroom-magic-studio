@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { ModelUnitMode } from '../studio/modelFiles';
+import { resolveExteriorBuilding } from '../studio/exterior';
 import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
 import {
   Bookmark,
@@ -66,6 +67,7 @@ import type {
   CurtainWindSettings,
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorBuildingSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
@@ -139,6 +141,7 @@ interface StudioInspectorProps {
     trees?: Partial<ExteriorTreeSettings>;
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
+    building?: Partial<ExteriorBuildingSettings>;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
   onRemoveCustomTree: (treeId: string) => void;
@@ -2086,6 +2089,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             importError={assetImportError}
             importProgress={assetImportProgress}
             onImportFiles={onImportModelFiles}
+            exteriorBuilding={resolveExteriorBuilding(state.exterior.building)}
+            onUpdateExteriorBuilding={(patch) => onUpdateExterior({ building: patch })}
             onSelectAsset={onSelectAsset}
             onUpdateAssetMeta={onUpdateAssetMeta}
             onUpdateAssetMaterial={onUpdateAssetMaterial}

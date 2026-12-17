@@ -99,3 +99,20 @@ test('exterior default positions spread along the wall starting at the centre', 
   const zs = [0, 1, 2, 3, 4, 5].map((i) => computeExteriorDefaultPosition([10, 10, 10], 1, i)[2]);
   assert.deepEqual(zs, [0, 6, -6, 12, -12, 0]);
 });
+
+test('exterior building slot: long side along the wall, fitted to the built-in wing', async () => {
+  const { computeSlotFitScale, DEFAULT_SLOT_REPLACEMENTS } = await import('./assets');
+  const { clampExteriorSettings, resolveExteriorBuilding } = await import('./exterior');
+  const { DEFAULT_STUDIO_STATE } = await import('./presets');
+  assert.equal(DEFAULT_SLOT_REPLACEMENTS.exteriorBuilding, null);
+  const [s] = computeSlotFitScale([36, 10, 12], 'exteriorBuilding');
+  assert.ok(Math.abs(36 * s - 18) < 1e-6, 'long side fits the 18 m wing');
+  const [t] = computeSlotFitScale([4, 40, 4], 'exteriorBuilding');
+  assert.ok(40 * t <= 7.2 * 1.6 + 1e-6, 'tall towers are capped');
+  // older settings have no building block
+  assert.deepEqual(resolveExteriorBuilding(undefined), { rotationDeg: 0, scale: 1, offsetX: 0, offsetZ: 0, offsetY: 0 });
+  const next = clampExteriorSettings(DEFAULT_STUDIO_STATE.exterior, { building: { rotationDeg: -90, scale: 9 } });
+  assert.equal(next.building?.rotationDeg, 270);
+  assert.equal(next.building?.scale, 4);
+  assert.equal(next.building?.offsetX, 0);
+});

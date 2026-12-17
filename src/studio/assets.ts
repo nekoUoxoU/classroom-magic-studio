@@ -33,6 +33,7 @@ export const DEFAULT_SLOT_REPLACEMENTS: SlotReplacementMap = {
   chalkboard: null,
   window: null,
   curtain: null,
+  exteriorBuilding: null,
 };
 
 export const REPLACEMENT_SLOT_INFO: Record<
@@ -68,6 +69,11 @@ export const REPLACEMENT_SLOT_INFO: Record<
     labelJa: 'カーテン',
     targetDims: [1.18, 1.85, 0.08],
     hint: '開閉設定を維持したままカーテンを置き換え',
+  },
+  exteriorBuilding: {
+    labelJa: '窓の外の建物（向かいの校舎）',
+    targetDims: [6.2, 7.2, 18],
+    hint: '窓の外に見えている校舎を置き換え。長い辺を窓と平行にして、同じ場所・同じくらいの大きさに合わせます（向き・大きさ・位置は下で調整）',
   },
 };
 
@@ -117,6 +123,14 @@ export function computeSlotFitScale(
     // Window bay opening is 2.14m wide x 1.72m tall; model may be authored with width along X or Z
     const span = Math.max(sx, sz);
     const s = clamp(Math.min(2.14 / span, target[1] / sy), 0.01, 50);
+    return [s, s, s];
+  }
+
+  if (slot === 'exteriorBuilding') {
+    // Long horizontal side runs along the window wall (Z) like the built-in wing; fit the
+    // footprint and height of the wing, without stretching.
+    const span = Math.max(sx, sz);
+    const s = clamp(Math.min(target[2] / span, (target[1] * 1.6) / sy), 0.0005, 1000);
     return [s, s, s];
   }
 
