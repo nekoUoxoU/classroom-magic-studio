@@ -44,6 +44,7 @@ import {
 } from '../studio/flameNoise';
 import { resolveActiveSkyboxAssetId } from '../studio/skybox';
 import { resolveWeather, thunderFlashColorFor, type WeatherSettings } from '../studio/weather';
+import { resolveMakaiSky } from '../studio/makaiSky';
 import {
   THUNDER_LIGHT_GAIN,
   createThunderRuntime,
@@ -1104,7 +1105,7 @@ export class StudioEngine {
       evening: 0.24,
       night: 0.14,
       midnight: 0.08,
-      makai: 0.14,
+      makai: 0.11,
     };
     const baseTodEnv = envByTod[this.state.environment.timeOfDay] ?? 0.24;
     const ceilingBoost = this.state.lighting.ceilingLightsOn ? 0.24 : 0;
@@ -1946,6 +1947,9 @@ export class StudioEngine {
     });
 
     this.postProcess.setCameraFilter(resolveCameraVignette(this.state.camera));
+    this.postProcess.setRedTint(
+      this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
+    );
     this.postProcess.volumetricBoost = this.curtainShaftBoost;
     this.postProcess.syncSettings(
       this.state.lighting,

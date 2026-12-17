@@ -696,6 +696,7 @@ export class ExteriorSystem {
     uCloudOpacity: { value: number };
     uCloudCover: { value: number };
     uGradEnd: { value: number };
+    uCloudHorizonBlend: { value: number };
     // Lightning flash (0 = none)
     uFlash: { value: number };
     uFlashColor: { value: THREE.Color };
@@ -771,6 +772,7 @@ export class ExteriorSystem {
       uCloudOpacity: { value: 1.0 },
       uCloudCover: { value: 0.0 },
       uGradEnd: { value: 0.52 },
+      uCloudHorizonBlend: { value: 1.0 },
       uFlash: { value: 0.0 },
       uFlashColor: { value: new THREE.Color('#dfe6ff') },
       uFlashDir: { value: new THREE.Vector3(-1, 0.3, 0).normalize() },
@@ -824,6 +826,7 @@ export class ExteriorSystem {
           uniform float uCloudOpacity;
           uniform float uCloudCover;
           uniform float uGradEnd;
+          uniform float uCloudHorizonBlend;
           uniform float uFlash;
           uniform vec3 uFlashColor;
           uniform vec3 uFlashDir;
@@ -951,7 +954,8 @@ export class ExteriorSystem {
               float sunRim = smoothstep(0.18, 0.92, pow(sunDot, 2.8) * 0.75 + (1.0 - n2) * 0.45);
               vec3 cloudCol = mix(uCloudBaseColor, uCloudLitColor, sunRim);
               // Gentle horizon blend while preserving cloud silhouette
-              cloudCol = mix(horCol, cloudCol, smoothstep(0.01, 0.15, h));
+              // (魔界 lowers uCloudHorizonBlend so low clouds stay dark instead of taking the bright horizon colour)
+              cloudCol = mix(horCol, cloudCol, mix(1.0, smoothstep(0.01, 0.15, h), uCloudHorizonBlend));
               // Lightning lights the clouds from inside
               if (uFlash > 0.0001) {
                 cloudCol = mix(cloudCol, uFlashColor * 1.15, clamp(uFlash * (0.35 + 0.9 * flashLocal), 0.0, 0.85));
@@ -1805,6 +1809,7 @@ export class ExteriorSystem {
       u.uCloudOpacity.value = 1;
       u.uCloudCover.value = 0;
       u.uGradEnd.value = 0.52;
+      u.uCloudHorizonBlend.value = 1;
       return;
     }
     u.uMakai.value = 1;
@@ -1825,6 +1830,7 @@ export class ExteriorSystem {
     u.uCloudOpacity.value = makai.clouds.opacity;
     u.uCloudCover.value = makai.clouds.cover;
     u.uGradEnd.value = makai.gradientHeight;
+    u.uCloudHorizonBlend.value = makai.clouds.horizonBlend;
     u.uCloudBaseColor.value.set(makai.clouds.shadeColor);
     u.uCloudLitColor.value.set(makai.clouds.color);
   }

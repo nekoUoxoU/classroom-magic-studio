@@ -457,6 +457,7 @@ const ColorGradingShader = {
     uContrast: { value: 1.06 },
     uColorTone: { value: 0.08 },
     uVignette: { value: 0.09 },
+    uRedTint: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -471,6 +472,7 @@ const ColorGradingShader = {
     uniform float uContrast;
     uniform float uColorTone;
     uniform float uVignette;
+    uniform float uRedTint;
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
@@ -484,6 +486,13 @@ const ColorGradingShader = {
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
       float midWeight = 0.35 + 0.65 * (1.0 - abs(lum * 2.0 - 1.0));
       col = clamp(col + toneShift * midWeight, 0.0, 1.0);
+
+      // 魔界: pull the whole frame towards a dark, blood-red monochrome (0 = off, exactly as before)
+      if (uRedTint > 0.0) {
+        float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        vec3 red = clamp(vec3(l2 * 1.55 + col.r * 0.2, l2 * 0.52, l2 * 0.42), 0.0, 1.0);
+        col = mix(col, red, clamp(uRedTint, 0.0, 1.0));
+      }
 
       float d = distance(vUv, vec2(0.5));
       float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
@@ -624,6 +633,11 @@ export class PostProcessPipeline {
   }
 
   /** Camera filter ① (edge vignette); applied with the next syncSettings. */
+  /** 魔界 room tint (0 = none). Applied in the final grading pass, i.e. the live view and snapshots. */
+  public setRedTint(amount: number): void {
+    this.gradingPass.uniforms.uRedTint.value = Math.max(0, Math.min(1, amount));
+  }
+
   public setCameraFilter(filter: {
     opacity: number;
     radius: number;

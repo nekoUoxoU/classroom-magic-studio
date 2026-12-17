@@ -43,6 +43,8 @@ export interface MakaiCloudSettings {
   opacity: number;
   /** Extra cloud cover on top of the shared 「雲の量」 slider (0 = same as the other times). */
   cover: number;
+  /** How much low clouds take on the horizon colour (1 = like the other times, 0 = stay dark). */
+  horizonBlend: number;
   /** Drift speed multiplier (1 = like the other times). */
   speed: number;
 }
@@ -56,6 +58,8 @@ export interface MakaiSkySettings {
   gradientHeight: number;
   /** Slow, uneasy churning of the sky's brightness (0 = flat gradient). */
   veil: number;
+  /** 教室の赤み: tints the whole classroom picture red (0 = none, 1 = deep red monochrome). */
+  roomTint: number;
   moon: MakaiMoonSettings;
   clouds: MakaiCloudSettings;
 }
@@ -65,6 +69,7 @@ export const DEFAULT_MAKAI_SKY: MakaiSkySettings = {
   horizonColor: '#d0532c',
   gradientHeight: 0.3,
   veil: 0.6,
+  roomTint: 0.35,
   moon: {
     azimuthDeg: 14,
     elevationDeg: 14,
@@ -77,19 +82,21 @@ export const DEFAULT_MAKAI_SKY: MakaiSkySettings = {
     inFrontOfClouds: true,
   },
   clouds: {
-    color: '#5e5a5c',
-    shadeColor: '#363234',
+    color: '#3a3638',
+    shadeColor: '#1e1b1c',
     stretch: 4.5,
     bandLow: 0.03,
     bandHigh: 0.5,
     opacity: 0.85,
     cover: 0.3,
+    horizonBlend: 0.15,
     speed: 0.6,
   },
 };
 
 export const MAKAI_SKY_RANGES = {
   veil: [0, 1],
+  roomTint: [0, 1],
   gradientHeight: [0.1, 1],
   moon: {
     azimuthDeg: [-60, 60],
@@ -105,6 +112,7 @@ export const MAKAI_SKY_RANGES = {
     bandHigh: [0.1, 1],
     opacity: [0, 1],
     cover: [0, 0.6],
+    horizonBlend: [0, 1],
     speed: [0, 3],
   },
 } as const;
@@ -139,6 +147,7 @@ export function resolveMakaiSky(s: MakaiSkyPatch | undefined | null): MakaiSkySe
     horizonColor: colorOr(s?.horizonColor, d.horizonColor),
     gradientHeight: clampNum(s?.gradientHeight, d.gradientHeight, r.gradientHeight),
     veil: clampNum(s?.veil, d.veil, r.veil),
+    roomTint: clampNum(s?.roomTint, d.roomTint, r.roomTint),
     moon: {
       azimuthDeg: clampNum(m.azimuthDeg, d.moon.azimuthDeg, r.moon.azimuthDeg),
       elevationDeg: clampNum(m.elevationDeg, d.moon.elevationDeg, r.moon.elevationDeg),
@@ -159,6 +168,7 @@ export function resolveMakaiSky(s: MakaiSkyPatch | undefined | null): MakaiSkySe
       bandHigh: Math.min(r.clouds.bandHigh[1], bandHigh),
       opacity: clampNum(c.opacity, d.clouds.opacity, r.clouds.opacity),
       cover: clampNum(c.cover, d.clouds.cover, r.clouds.cover),
+      horizonBlend: clampNum(c.horizonBlend, d.clouds.horizonBlend, r.clouds.horizonBlend),
       speed: clampNum(c.speed, d.clouds.speed, r.clouds.speed),
     },
   };

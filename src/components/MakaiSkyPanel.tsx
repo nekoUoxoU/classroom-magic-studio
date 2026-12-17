@@ -99,6 +99,10 @@ export const MakaiSkyPanel: React.FC<MakaiSkyPanelProps> = ({ makai, onChange })
         <Row id="makai-veil" label="不穏なゆらぎ" valueText={pct(m.veil)} value={m.veil} range={R.veil} step={0.05} onChange={(v) => onChange({ veil: v })} />
       </Sub>
 
+      <Sub title="教室">
+        <Row id="makai-room-tint" label="教室の赤み" valueText={pct(m.roomTint)} value={m.roomTint} range={R.roomTint} step={0.05} onChange={(v) => onChange({ roomTint: v })} />
+      </Sub>
+
       <Sub title="黒い月">
         <Row id="makai-moon-az" label="方位（左右）" valueText={`${Math.round(m.moon.azimuthDeg)}°`} value={m.moon.azimuthDeg} range={R.moon.azimuthDeg} step={1} onChange={(v) => moon({ azimuthDeg: v })} />
         <Row id="makai-moon-el" label="高さ" valueText={`${Math.round(m.moon.elevationDeg)}°`} value={m.moon.elevationDeg} range={R.moon.elevationDeg} step={1} onChange={(v) => moon({ elevationDeg: v })} />
@@ -139,6 +143,7 @@ export const MakaiSkyPanel: React.FC<MakaiSkyPanelProps> = ({ makai, onChange })
         <Row id="makai-cloud-low" label="高さの帯（下端）" valueText={pct(m.clouds.bandLow)} value={m.clouds.bandLow} range={R.clouds.bandLow} step={0.01} onChange={(v) => clouds({ bandLow: v })} />
         <Row id="makai-cloud-high" label="高さの帯（上端）" valueText={pct(m.clouds.bandHigh)} value={m.clouds.bandHigh} range={R.clouds.bandHigh} step={0.01} onChange={(v) => clouds({ bandHigh: v })} />
         <Row id="makai-cloud-cover" label="雲の多さ（上乗せ）" valueText={`+${pct(m.clouds.cover)}`} value={m.clouds.cover} range={R.clouds.cover} step={0.05} onChange={(v) => clouds({ cover: v })} />
+        <Row id="makai-cloud-horizon" label="地平線の色の混ざり" valueText={pct(m.clouds.horizonBlend)} value={m.clouds.horizonBlend} range={R.clouds.horizonBlend} step={0.05} onChange={(v) => clouds({ horizonBlend: v })} />
         <Row id="makai-cloud-opacity" label="不透明度" valueText={pct(m.clouds.opacity)} value={m.clouds.opacity} range={R.clouds.opacity} step={0.05} onChange={(v) => clouds({ opacity: v })} />
         <Row id="makai-cloud-speed" label="流れる速さ" valueText={`×${m.clouds.speed.toFixed(2)}`} value={m.clouds.speed} range={R.clouds.speed} step={0.05} onChange={(v) => clouds({ speed: v })} />
       </Sub>
