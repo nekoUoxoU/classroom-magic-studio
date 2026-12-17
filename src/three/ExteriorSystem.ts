@@ -857,7 +857,8 @@ export class ExteriorSystem {
             return v;
           }
 
-          // 魔界 black moon: dark grey-black body, glowing red outline, soft red glow outside.
+          // 魔界 black moon: the glowing red outline sits BEHIND the dark grey-black body
+          // (like an eclipse corona): only the part outside the disc shows.
           vec3 applyMoon(vec3 col, vec3 dir) {
             vec3 md = normalize(uMoonDir);
             float ang = acos(clamp(dot(dir, md), -1.0, 1.0));
@@ -865,22 +866,22 @@ export class ExteriorSystem {
             if (x > 6.0) return col;
             float edge = clamp(0.006 / max(uMoonRadius, 1e-3), 0.004, 0.05);
             float body = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, x);
-            // Faint surface mottling and limb darkening, so it is not a flat black disc.
             vec3 up = abs(md.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
             vec3 tx = normalize(cross(up, md));
             vec3 ty = cross(md, tx);
             vec2 local = vec2(dot(dir, tx), dot(dir, ty)) / max(uMoonRadius, 1e-3);
+            // 1. Outline + glow behind the moon: a band just outside the edge, slightly ragged.
+            float rimW = max(uMoonRimWidth, 0.005);
+            float outsideD = max(x - 1.0, 0.0);
+            float ring = exp(-pow(outsideD / rimW, 2.0));
+            float around = atan(local.y, local.x);
+            float corona = 0.7 + 0.6 * noise2D(vec2(around * 4.0, uTime * 0.25));
+            float glow = exp(-outsideD * 2.6 / max(uMoonGlow, 0.02)) * uMoonGlow * 0.55;
+            col += uMoonRim * uMoonRimIntensity * (ring * 1.8 + glow) * corona;
+            // 2. The body on top hides everything behind it (faint mottling, limb darkening).
             float mott = noise2D(local * 3.2 + 7.0) * 0.6 + noise2D(local * 7.5) * 0.4;
             vec3 bodyCol = uMoonBody * (1.0 - 0.38 * x * x) * (0.85 + 0.3 * mott);
             col = mix(col, bodyCol, body);
-            // Outline with a slightly ragged, corona-like brightness along the rim.
-            float rimW = max(uMoonRimWidth, 0.005);
-            float ring = exp(-pow((x - 1.0) / rimW, 2.0));
-            float around = atan(local.y, local.x);
-            float corona = 0.7 + 0.6 * noise2D(vec2(around * 4.0, uTime * 0.25));
-            float outside = step(1.0, x);
-            float glow = outside * exp(-(x - 1.0) * 2.6 / max(uMoonGlow, 0.02)) * uMoonGlow * 0.55;
-            col += uMoonRim * uMoonRimIntensity * (ring * 1.8 * corona + glow * corona);
             return col;
           }
 

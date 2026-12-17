@@ -30,7 +30,7 @@ export interface MakaiMoonSettings {
 }
 
 export interface MakaiCloudSettings {
-  /** Lit side of the clouds (whitish grey). */
+  /** Lit side of the clouds (dark grey). */
   color: string;
   /** Shaded side of the clouds. */
   shadeColor: string;
@@ -77,8 +77,8 @@ export const DEFAULT_MAKAI_SKY: MakaiSkySettings = {
     inFrontOfClouds: true,
   },
   clouds: {
-    color: '#d6d0d2',
-    shadeColor: '#7d777a',
+    color: '#5e5a5c',
+    shadeColor: '#363234',
     stretch: 4.5,
     bandLow: 0.03,
     bandHigh: 0.5,

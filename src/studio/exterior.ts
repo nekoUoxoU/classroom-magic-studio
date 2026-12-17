@@ -119,8 +119,8 @@ export const EXTERIOR_TIME_MOODS: Record<TimeOfDay, ExteriorTimeMood> = {
   },
   makai: {
     // Cloud colours here are the fallback; the drawn 魔界 clouds use exterior.makai.clouds.
-    cloudBaseColor: '#7d777a',
-    cloudLitColor: '#d6d0d2',
+    cloudBaseColor: '#363234',
+    cloudLitColor: '#5e5a5c',
     starAmount: 0.0,
     sunDiscSize: 1.0,
     hazeColor: TIME_OF_DAY_PRESETS.makai.fogColor,
