@@ -944,10 +944,10 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             </div>
           </div>
 
-          {/* Appear burn colour (burn front / afterglow only; ink, glow, light, sparks unchanged) */}
+          {/* Burn colour, appear and disappear (burn front / afterglow only; ink, glow, light, sparks unchanged) */}
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-zinc-200">出現時の燃焼色</span>
-            <div className="grid grid-cols-5 gap-1" role="group" aria-label="出現時の燃焼色">
+            <span className="block text-xs font-medium text-zinc-200">燃焼色（出現・消失）</span>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label="燃焼色（出現・消失）">
               {MAGIC_BURN_COLOR_IDS.map((id) => {
                 const active = (magic.burnColor ?? MAGIC_BURN_COLOR_DEFAULT) === id;
                 return (
@@ -975,7 +975,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               })}
             </div>
             <p className="text-[10px] text-zinc-500 leading-relaxed">
-              出現時の燃焼（境界・残光・焦げ）の色だけが変わります。魔法陣の線・発光色・周囲の光・火の粉の色は変わりません。
+              出現と消失の燃焼（境界・残光・焦げ）の色だけが変わります。魔法陣の線・発光色・周囲の光・火の粉の色は変わりません。
             </p>
           </div>
 
