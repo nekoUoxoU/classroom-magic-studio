@@ -148,8 +148,9 @@ test('4 windows: only end and centre piers; frames meet piers and each other wit
   for (let i = 1; i < parts.length; i++) {
     assert.ok(Math.abs(parts[i][0] - parts[i - 1][1]) < 1e-9, `no gap / overlap at z=${parts[i][0]}`);
   }
-  assert.ok(Math.abs(parts[parts.length - 1][1] - 5.92) < 1e-9);
-  assert.ok(Math.abs(parts[0][0] + 5.92) < 1e-9);
+  // The end walls reach the room corners: no opening beyond the last windows
+  assert.ok(Math.abs(parts[parts.length - 1][1] - CLASSROOM_DIMENSIONS.depth / 2) < 1e-9);
+  assert.ok(Math.abs(parts[0][0] + CLASSROOM_DIMENSIONS.depth / 2) < 1e-9);
   // Symmetric, centre pier = centre wall pillar
   assert.deepEqual(WINDOW_BAY_CENTERS_Z.map((z) => Math.round(z * 1000) / 1000), [-4.26, -1.62, 1.62, 4.26]);
   const centrePier = WINDOW_PIER_SPECS.find((p) => Math.abs(p.z) < EPS)!;
