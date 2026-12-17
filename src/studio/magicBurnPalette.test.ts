@@ -33,10 +33,11 @@ test('default burn colour is red-orange = the original hard-coded colours, exact
   assert.deepEqual(u.uBurnCharColor.value.toArray(), [0.09, 0.04, 0.02]);
 });
 
-test('five colours, every palette about as bright as the original (no blown-out / dull colour)', () => {
-  assert.deepEqual([...MAGIC_BURN_COLOR_IDS], ['redOrange', 'orange', 'blue', 'green', 'purple']);
+test('six colours, every palette about as bright as the original (no blown-out / dull colour)', () => {
+  assert.deepEqual([...MAGIC_BURN_COLOR_IDS], ['redOrange', 'crimson', 'orange', 'blue', 'green', 'purple']);
   const ref = MAGIC_BURN_PALETTES.redOrange;
   for (const id of MAGIC_BURN_COLOR_IDS) {
+    if (id === 'crimson') continue; // intentionally darker, checked below
     const p = MAGIC_BURN_PALETTES[id];
     const midRatio = rgbLuminance(p.mid) / rgbLuminance(ref.mid);
     const coreRatio = rgbLuminance(p.core) / rgbLuminance(ref.core);
@@ -49,9 +50,24 @@ test('five colours, every palette about as bright as the original (no blown-out 
   }
 });
 
-test('colour applies to the appear burn only; disappear and unknown values use the original', () => {
+test('crimson is redder and darker than red-orange, with a core that cannot blow out', () => {
+  const c = MAGIC_BURN_PALETTES.crimson;
+  const r = MAGIC_BURN_PALETTES.redOrange;
+  for (const k of ['crest', 'deep', 'mid', 'core'] as const) {
+    assert.ok(rgbLuminance(c[k]) < rgbLuminance(r[k]) * 0.8, `${k} darker`);
+    // redder: green share of the red channel is lower
+    assert.ok(c[k][1] / c[k][0] < r[k][1] / r[k][0], `${k} redder`);
+  }
+  assert.ok(rgbLuminance(c.core) < 0.7, 'core stays well below white');
+  assert.ok(rgbLuminance(c.core) > rgbLuminance(c.mid));
+  assert.ok(rgbLuminance(c.mid) > rgbLuminance(c.deep));
+  assert.ok(rgbLuminance(c.char) < 0.08);
+});
+
+test('colour applies to both appear and disappear; unknown values use the original', () => {
   assert.equal(resolveMagicBurnPalette('blue', 'appear'), MAGIC_BURN_PALETTES.blue);
-  assert.equal(resolveMagicBurnPalette('blue', 'disappear'), MAGIC_BURN_PALETTES.redOrange);
+  assert.equal(resolveMagicBurnPalette('blue', 'disappear'), MAGIC_BURN_PALETTES.blue);
+  assert.equal(resolveMagicBurnPalette('crimson', 'disappear'), MAGIC_BURN_PALETTES.crimson);
   assert.equal(resolveMagicBurnColorId(undefined), 'redOrange');
   assert.equal(resolveMagicBurnColorId('pink'), 'redOrange');
   const s = clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { burnColor: 'green' });

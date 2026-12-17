@@ -312,7 +312,7 @@ export interface MagicSettings {
   burnIrregularity: number; // 0.0 - 1.0
   burnGlowEnabled: boolean;
   circleGlowEnabled: boolean;
-  /** Colour of the appear burn (front, afterglow, char). Optional: older settings use the original red-orange. */
+  /** Colour of the appear and disappear burn (front, afterglow, char). Optional: older settings use the original red-orange. */
   burnColor?: MagicBurnColorId;
   /** Spin while the appear animation plays (default on). Off: no spin until the appear completes. */
   spinOnAppear?: boolean;
