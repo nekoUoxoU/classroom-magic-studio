@@ -876,11 +876,15 @@ export class ExteriorSystem {
             // 1. Outline + glow behind the moon: a band just outside the edge, slightly ragged.
             float rimW = max(uMoonRimWidth, 0.005);
             float outsideD = max(x - 1.0, 0.0);
-            float ring = exp(-pow(outsideD / rimW, 2.0));
+            // Inner edge stays crisp (the body cuts it) and brightest; only the outer edge fades softly.
+            float core = exp(-pow(outsideD / (rimW * 0.5), 2.0));
+            float ring = core * 1.3 + exp(-outsideD / (rimW * 1.5)) * 0.7;
             float around = atan(local.y, local.x);
             float corona = 0.7 + 0.6 * noise2D(vec2(around * 4.0, uTime * 0.25));
             float glow = exp(-outsideD * 2.6 / max(uMoonGlow, 0.02)) * uMoonGlow * 0.55;
             col += uMoonRim * uMoonRimIntensity * (ring * 1.8 + glow) * corona;
+            // Hot inner band: a warm lift so the inner edge reads brighter instead of clipping to flat red.
+            col += vec3(1.0, 0.5, 0.28) * core * uMoonRimIntensity * 0.55 * corona;
             // 2. The body on top hides everything behind it (faint mottling, limb darkening).
             float mott = noise2D(local * 3.2 + 7.0) * 0.6 + noise2D(local * 7.5) * 0.4;
             vec3 bodyCol = uMoonBody * (1.0 - 0.38 * x * x) * (0.85 + 0.3 * mott);
