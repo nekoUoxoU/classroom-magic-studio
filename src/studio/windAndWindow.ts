@@ -8,14 +8,17 @@ import type {
  * Window wall layout (z along the wall, metres). Exactly 4 window bays, two on each side of the
  * centre pier, between the two end piers. The two windows on each side sit frame to frame (no
  * pier between them). Along the wall, from the front (blackboard) end:
- *   end pier 0.34 | bay 2.64 | bay 2.64 | centre pier 0.60 | bay 2.64 | bay 2.64 | end pier 0.34
- * The run of windows keeps its former outer ends (z = ±5.58).
+ *   end wall 0.82 | bay 2.64 | bay 2.64 | centre pier 0.60 | bay 2.64 | bay 2.64 | end wall 0.82
+ * The run of windows keeps its former outer ends (z = ±5.58); the end walls reach the room
+ * corners (z = ±6.4), so there is no opening beyond the last windows.
  */
 export const WINDOW_BAY_COUNT = 4;
 /** Width of the pier (and of the floor-to-ceiling wall pillar) in the middle of the wall. */
 export const WINDOW_CENTER_PIER_WIDTH = 0.6;
-/** Width of the piers at both ends of the window run. */
-export const WINDOW_END_PIER_WIDTH = 0.34;
+/** Half length of the window wall (room depth 12.8 m / 2): the end piers fill up to here. */
+export const WINDOW_WALL_HALF_LENGTH = 6.4;
+/** Width of the solid wall at both ends of the window run (from the run's end to the room corner). */
+export const WINDOW_END_PIER_WIDTH = WINDOW_WALL_HALF_LENGTH - 5.58;
 /** Outer end of the window run (unchanged from the former 5-bay layout). */
 export const WINDOW_RUN_HALF_SPAN = 5.58;
 /** Two bays fill each half of the run between the centre pier and the end pier: 2.64 m. */

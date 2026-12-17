@@ -476,7 +476,10 @@ export function buildCurtainPanelMesh(
   // fold self-shadowing is handled smoothly via normals + aCurtainCavity.
   panelMesh.receiveShadow = false;
   panelMesh.frustumCulled = false; // Keep animated wind vertex displacements visible even at grazing angles
-  panelMesh.renderOrder = 6;
+  // Drawn before every glow in front of it (candle flames 4-5, magic flash 3-4, sparks 5,
+  // smoke 6). The cloth writes depth, so drawing it after them painted over their light, and
+  // with a high blackout the curtain hid them completely.
+  panelMesh.renderOrder = 2;
   panelMesh.name = `ClassroomCurtainPanel_${slotIndex}`;
 
   return {
