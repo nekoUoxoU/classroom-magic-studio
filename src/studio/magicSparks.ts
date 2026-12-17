@@ -52,12 +52,12 @@ export function computeSparkBurstCount(amount: number | undefined): number {
 }
 
 /**
- * Share of the tiniest embers that burn hot enough for a touch of bloom: 15 % at the default
- * amount and above, rising to 30 % as the amount goes down to 0 (few embers stay visible).
+ * Share of the tiniest embers that burn hot enough for a touch of bloom: 20 % at the default
+ * amount and above, rising to 40 % as the amount goes down to 0 (few embers stay visible).
  */
 export function computeHotEmberShare(amount: number | undefined): number {
   const a = clamp(sanitizeSparkAmount(amount), 0, 1);
-  return 0.3 - 0.15 * a;
+  return 0.4 - 0.2 * a;
 }
 
 // ---------------------------------------------------------------- flash
