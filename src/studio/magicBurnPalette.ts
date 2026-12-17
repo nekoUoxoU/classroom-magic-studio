@@ -1,7 +1,7 @@
 import type { MagicBurnAction } from './types';
 
 /**
- * Colour palettes of the magic circle's Burn Away appear effect.
+ * Colour palettes of the magic circle's Burn Away effect (appear and disappear).
  *
  * Each palette keeps the same five-step gradation as the original hard-coded burn colours
  * (shader-space RGB, the values are fed to the shader unchanged):
@@ -26,7 +26,7 @@ export interface MagicBurnPalette {
   core: Rgb;
 }
 
-export const MAGIC_BURN_COLOR_IDS = ['redOrange', 'orange', 'blue', 'green', 'purple'] as const;
+export const MAGIC_BURN_COLOR_IDS = ['redOrange', 'crimson', 'orange', 'blue', 'green', 'purple'] as const;
 export type MagicBurnColorId = (typeof MAGIC_BURN_COLOR_IDS)[number];
 
 /** Default = the original burn colours, exactly. */
@@ -41,6 +41,16 @@ export const MAGIC_BURN_PALETTES: Record<MagicBurnColorId, MagicBurnPalette> = {
     deep: [0.95, 0.18, 0.02],
     mid: [1.0, 0.54, 0.1],
     core: [1.0, 0.88, 0.52],
+  },
+  // Vivid scarlet: redder and a little darker than red-orange. The hottest core only
+  // leans to amber (never white) so it does not blow out under bloom/tone mapping.
+  crimson: {
+    char: [0.07, 0.015, 0.012],
+    trail: [0.16, 0.03, 0.025],
+    crest: [0.72, 0.1, 0.06],
+    deep: [0.42, 0.02, 0.015],
+    mid: [0.72, 0.07, 0.04],
+    core: [0.88, 0.24, 0.07],
   },
   orange: {
     char: [0.1, 0.05, 0.02],
@@ -78,6 +88,7 @@ export const MAGIC_BURN_PALETTES: Record<MagicBurnColorId, MagicBurnPalette> = {
 
 export const MAGIC_BURN_COLOR_LABELS: Record<MagicBurnColorId, string> = {
   redOrange: '赤（赤橙）',
+  crimson: '真紅',
   orange: 'オレンジ',
   blue: '青',
   green: '緑',
@@ -94,14 +105,13 @@ export function resolveMagicBurnColorId(v: unknown): MagicBurnColorId {
 }
 
 /**
- * Palette used for a burn. The colour setting is for the appear effect only: the disappear
- * burn keeps the original colours.
+ * Palette used for a burn. The same colour is used for both the appear and the disappear
+ * burn (the action is kept in the signature so callers stay explicit).
  */
 export function resolveMagicBurnPalette(
   colorId: unknown,
-  action: MagicBurnAction,
+  _action: MagicBurnAction,
 ): MagicBurnPalette {
-  if (action === 'disappear') return MAGIC_BURN_PALETTES[MAGIC_BURN_COLOR_DEFAULT];
   return MAGIC_BURN_PALETTES[resolveMagicBurnColorId(colorId)];
 }
 
