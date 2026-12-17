@@ -1,5 +1,7 @@
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
+import { DEFAULT_WEATHER_SETTINGS } from './weather';
+import { DEFAULT_MAKAI_SKY } from './makaiSky';
 import type {
   CameraBookmark,
   CameraMode,
@@ -80,6 +82,7 @@ export const TIME_OF_DAY_ORDER: TimeOfDay[] = [
   'evening',
   'night',
   'midnight',
+  'makai',
 ];
 
 export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
@@ -226,6 +229,38 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     ambientColor: '#121929',
     ambientIntensity: 0.08,
     shadowDarknessNote: '蝋燭の炎が際立つ極限の暗闇',
+    defaultCeilingLightsOn: false,
+  },
+  makai: {
+    id: 'makai',
+    labelJa: '魔界',
+    labelEn: 'Makai',
+    timeHint: '—',
+    // Sky colours are the UI swatch / defaults; the drawn sky uses exterior.makai (makaiSky.ts).
+    skyTopColor: '#3a0608',
+    skyHorizonColor: '#d0532c',
+    skyBottomColor: '#4a140c',
+    // The ordinary sun / moon disc is hidden in 魔界: the black moon replaces it.
+    sunDiscColor: '#ff5a3a',
+    sunDiscIntensity: 0,
+    fogColor: '#2a0b09',
+    fogDensity: 0.016,
+    // Room light: night-level brightness, only the colours lean to a dull red.
+    sunColor: '#b0574a',
+    sunIntensity: 0.9,
+    sunElevationDeg: 14,
+    sunAzimuthDeg: 14,
+    sunPosition: [-17.5, 5.2, 4.2],
+    volumetricColor: '#a0382a',
+    volumetricIntensity: 0.3,
+    hemiSkyColor: '#5a1e1e',
+    hemiGroundColor: '#140a0a',
+    hemiIntensity: 0.13,
+    windowFillColor: '#8a3a30',
+    windowFillIntensity: 0.12,
+    ambientColor: '#2e1414',
+    ambientIntensity: 0.05,
+    shadowDarknessNote: '赤黒い空と黒い月、夜と同じ暗さの教室',
     defaultCeilingLightsOn: false,
   },
 };
@@ -410,8 +445,10 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       farVisibility: 0.95,
     },
     building: { rotationDeg: 0, scale: 1, offsetX: 0, offsetZ: 0, offsetY: 0 },
+    makai: DEFAULT_MAKAI_SKY,
   },
   skybox: DEFAULT_SKYBOX_SETTINGS,
+  weather: DEFAULT_WEATHER_SETTINGS,
 };
 
 export function clamp(value: number, min: number, max: number): number {

@@ -31,6 +31,7 @@ export interface StudioEngineApi {
   triggerMagicAppear: () => void;
   triggerMagicBurnAction: (action: MagicBurnAction) => void;
   triggerMagicFlash: () => void;
+  triggerThunder: () => void;
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;
   replayMagicBurn: () => void;
@@ -136,6 +137,9 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       triggerMagicAppear: () => engine.triggerMagicAppearAnimation(),
       triggerMagicBurnAction: (action) => engine.triggerMagicBurnAction(action),
       triggerMagicFlash: () => engine.triggerMagicFlash(),
+      triggerThunder: () => {
+        engine.triggerThunderNow();
+      },
       playMagicBurn: () => engine.playMagicBurn(),
       pauseMagicBurn: () => engine.pauseMagicBurn(),
       replayMagicBurn: () => engine.replayMagicBurn(),

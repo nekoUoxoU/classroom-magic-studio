@@ -26,8 +26,8 @@ test('default studio state starts in overhead mode facing the ritual desk', () =
   assert.ok(Math.abs(pose.position[2] - RITUAL_DESK_POS.z) < 0.1);
 });
 
-test('all five time-of-day presets exist with distinct lighting and sky colors', () => {
-  assert.deepEqual(TIME_OF_DAY_ORDER, ['morning', 'day', 'evening', 'night', 'midnight']);
+test('all six time-of-day presets (魔界 last) exist with distinct lighting and sky colors', () => {
+  assert.deepEqual(TIME_OF_DAY_ORDER, ['morning', 'day', 'evening', 'night', 'midnight', 'makai']);
   const skyColors = new Set<string>();
   for (const tod of TIME_OF_DAY_ORDER) {
     const preset = getEnvironmentPreset(tod);
@@ -36,8 +36,31 @@ test('all five time-of-day presets exist with distinct lighting and sky colors',
     assert.ok(preset.skyTopColor.startsWith('#'));
     skyColors.add(preset.skyTopColor);
   }
-  assert.equal(skyColors.size, 5);
+  assert.equal(skyColors.size, 6);
   assert.ok(TIME_OF_DAY_PRESETS.day.sunIntensity > TIME_OF_DAY_PRESETS.midnight.sunIntensity);
+});
+
+test('魔界 lights the room like night (red sky does not brighten the classroom)', () => {
+  const night = TIME_OF_DAY_PRESETS.night;
+  const makai = TIME_OF_DAY_PRESETS.makai;
+  assert.equal(makai.labelJa, '魔界');
+  for (const key of ['sunIntensity', 'hemiIntensity', 'windowFillIntensity', 'ambientIntensity', 'volumetricIntensity'] as const) {
+    assert.ok(makai[key] <= night[key] * 1.1, `${key}: ${makai[key]} vs night ${night[key]}`);
+  }
+  assert.equal(makai.sunDiscIntensity, 0); // the ordinary sun / moon disc is replaced by the black moon
+  assert.equal(makai.defaultCeilingLightsOn, false);
+});
+
+test('the existing five presets keep their values', () => {
+  const p = TIME_OF_DAY_PRESETS;
+  assert.deepEqual(
+    [p.morning.skyTopColor, p.day.skyTopColor, p.evening.skyTopColor, p.night.skyTopColor, p.midnight.skyTopColor],
+    ['#5c89c4', '#3176c9', '#2d3561', '#091124', '#02040a'],
+  );
+  assert.deepEqual(
+    [p.night.sunIntensity, p.night.hemiIntensity, p.night.windowFillIntensity, p.night.ambientIntensity],
+    [0.95, 0.13, 0.12, 0.05],
+  );
 });
 
 test('camera mode poses cover all 4 shooting modes cleanly', () => {

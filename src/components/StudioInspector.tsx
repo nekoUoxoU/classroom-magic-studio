@@ -90,6 +90,9 @@ import type {
 } from '../studio/types';
 import { AssetManagerPanel } from './AssetManagerPanel';
 import { ExteriorPanel } from './ExteriorPanel';
+import { WeatherPanel } from './WeatherPanel';
+import type { ThunderSettings, WeatherType } from '../studio/weather';
+import type { MakaiSkyPatch } from '../studio/makaiSky';
 import { MagicPaperPanel } from './MagicPaperPanel';
 import { SkyboxPanel } from './SkyboxPanel';
 
@@ -134,6 +137,8 @@ interface StudioInspectorProps {
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
+  onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
+  onTriggerThunder: () => void;
   // Exterior props
   customTrees: CustomTreeAssetMeta[];
   isImportingTree: boolean;
@@ -144,6 +149,7 @@ interface StudioInspectorProps {
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
     building?: Partial<ExteriorBuildingSettings>;
+    makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
   onRemoveCustomTree: (treeId: string) => void;
@@ -381,6 +387,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onErrorNotice,
   onUpdateEnvironment,
   onSelectTimeOfDay,
+  onUpdateWeather,
+  onTriggerThunder,
   customTrees,
   isImportingTree,
   treeImportError,
@@ -2010,6 +2018,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 );
               })}
             </div>
+
+            <WeatherPanel
+              timeOfDay={state.environment.timeOfDay}
+              weather={state.weather}
+              onUpdateWeather={onUpdateWeather}
+              onTriggerThunder={onTriggerThunder}
+            />
 
             <p className="text-[11px] text-zinc-400 px-1">
               演出トーン: {currentTodPreset.shadowDarknessNote}

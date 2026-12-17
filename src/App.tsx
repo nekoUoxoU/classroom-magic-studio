@@ -20,6 +20,8 @@ import {
   computeCameraPoseForMode,
   createCameraBookmark,
 } from './studio/presets';
+import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
+import type { MakaiSkyPatch } from './studio/makaiSky';
 import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
@@ -524,6 +526,7 @@ export default function App() {
       wind?: Partial<ExteriorWindSettings>;
       atmosphere?: Partial<ExteriorAtmosphereSettings>;
       building?: Partial<ExteriorBuildingSettings>;
+      makai?: MakaiSkyPatch;
     }) => {
       setState((prev) => {
         const nextExterior = clampExteriorSettings(prev.exterior, patch);
@@ -873,6 +876,17 @@ export default function App() {
     engineApiRef.current?.triggerMagicFlash();
   }, []);
 
+  const handleTriggerThunder = useCallback(() => {
+    engineApiRef.current?.triggerThunder();
+  }, []);
+
+  const handleUpdateWeather = useCallback(
+    (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => {
+      setState((prev) => ({ ...prev, weather: patchWeather(prev.weather, patch) }));
+    },
+    [],
+  );
+
   const handlePlayMagicBurn = useCallback(() => {
     engineApiRef.current?.playMagicBurn();
   }, []);
@@ -1112,6 +1126,8 @@ export default function App() {
           }))
         }
         onSelectTimeOfDay={handleSelectTimeOfDay}
+        onUpdateWeather={handleUpdateWeather}
+        onTriggerThunder={handleTriggerThunder}
         customTrees={customTrees}
         isImportingTree={isImportingTree}
         treeImportError={treeImportError}

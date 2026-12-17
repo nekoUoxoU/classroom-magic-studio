@@ -12,6 +12,8 @@ import {
   Wind,
 } from 'lucide-react';
 import { BUILTIN_TREE_SPECIES, EXTERIOR_TIME_MOODS } from '../studio/exterior';
+import type { MakaiSkyPatch } from '../studio/makaiSky';
+import { MakaiSkyPanel } from './MakaiSkyPanel';
 import { TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
   CustomTreeAssetMeta,
@@ -35,6 +37,7 @@ interface ExteriorPanelProps {
     trees?: Partial<ExteriorTreeSettings>;
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
+    makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
   onRemoveCustomTree: (treeId: string) => void;
@@ -178,7 +181,7 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
         </div>
 
         {/* Time of Day synchronized switcher */}
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           {TIME_OF_DAY_ORDER.map((tod) => {
             const p = TIME_OF_DAY_PRESETS[tod];
             const active = timeOfDay === tod;
@@ -198,6 +201,13 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
             );
           })}
         </div>
+
+        {timeOfDay === 'makai' && (
+          <MakaiSkyPanel
+            makai={exterior.makai}
+            onChange={(patch) => onUpdateExterior({ makai: patch })}
+          />
+        )}
 
         {/* Sky Color Override */}
         <div className="space-y-1.5 pt-1">

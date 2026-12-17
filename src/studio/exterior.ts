@@ -4,6 +4,7 @@ import {
   TIME_OF_DAY_PRESETS,
   clamp,
 } from './presets';
+import { patchMakaiSky, type MakaiSkyPatch } from './makaiSky';
 import type {
   ExteriorAtmosphereSettings,
   ExteriorBuildingSettings,
@@ -116,6 +117,17 @@ export const EXTERIOR_TIME_MOODS: Record<TimeOfDay, ExteriorTimeMood> = {
     ridgeColor: '#0e1422',
     groundTint: '#1b211e',
   },
+  makai: {
+    // Cloud colours here are the fallback; the drawn 魔界 clouds use exterior.makai.clouds.
+    cloudBaseColor: '#7d777a',
+    cloudLitColor: '#d6d0d2',
+    starAmount: 0.0,
+    sunDiscSize: 1.0,
+    hazeColor: TIME_OF_DAY_PRESETS.makai.fogColor,
+    hazeStrength: TIME_OF_DAY_PRESETS.makai.fogDensity,
+    ridgeColor: '#1c0a0a',
+    groundTint: '#1e1310',
+  },
 };
 
 export const DEFAULT_EXTERIOR_SETTINGS: ExteriorSettings =
@@ -148,6 +160,7 @@ export function clampExteriorSettings(
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
     building?: Partial<ExteriorBuildingSettings>;
+    makai?: MakaiSkyPatch;
   },
 ): ExteriorSettings {
   const nextSky: ExteriorSkySettings = {
@@ -202,6 +215,7 @@ export function clampExteriorSettings(
     wind: nextWind,
     atmosphere: nextAtmosphere,
     building: clampExteriorBuilding({ ...resolveExteriorBuilding(prev.building), ...patch.building }),
+    makai: patchMakaiSky(prev.makai, patch.makai),
   };
 }
 

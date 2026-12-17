@@ -1,7 +1,10 @@
 import type { MagicBurnColorId } from './magicBurnPalette';
 import type { CurtainColorId } from './curtainLight';
 import type { AssetZone, ModelFormat } from './modelFiles';
-export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight';
+import type { MakaiSkySettings } from './makaiSky';
+import type { WeatherSettings } from './weather';
+/** 'makai' (魔界) is a sixth, otherworldly "time": red sky, black moon, night-level light. */
+export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight' | 'makai';
 
 export type CameraMode = 'overhead' | 'angle' | 'closeup' | 'free';
 
@@ -445,6 +448,8 @@ export interface ExteriorSettings {
   atmosphere: ExteriorAtmosphereSettings;
   /** Optional: older settings use the defaults. */
   building?: ExteriorBuildingSettings;
+  /** 魔界 sky, moon and clouds (used only while 魔界 is selected). Optional: missing = defaults. */
+  makai?: MakaiSkySettings;
 }
 
 export interface StudioState {
@@ -459,6 +464,8 @@ export interface StudioState {
   environment: EnvironmentSettings;
   exterior: ExteriorSettings;
   skybox: SkyboxSettings;
+  /** Weather (independent of the time of day). Optional: missing = no weather. */
+  weather?: WeatherSettings;
 }
 
 export interface TimeOfDayPreset {

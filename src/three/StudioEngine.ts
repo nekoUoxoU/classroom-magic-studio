@@ -43,6 +43,15 @@ import {
   flameSpineOffset,
 } from '../studio/flameNoise';
 import { resolveActiveSkyboxAssetId } from '../studio/skybox';
+import { resolveWeather, thunderFlashColorFor, type WeatherSettings } from '../studio/weather';
+import {
+  THUNDER_LIGHT_GAIN,
+  createThunderRuntime,
+  stepThunder,
+  thunderFlashDirection,
+  triggerThunderNow,
+  type ThunderRuntime,
+} from '../studio/thunder';
 import {
   clampCurtainCount,
   computeCurtainGatherDepthScale,
@@ -143,6 +152,9 @@ export interface StudioEngineCallbacks {
   onContextLost?: (lost: boolean) => void;
 }
 
+const _flashColor = new THREE.Color();
+const _flashTmp = new THREE.Color();
+
 export class StudioEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -207,6 +219,27 @@ export class StudioEngine {
   private sunShadowDirty = true;
   /** How much closed blackout curtains dim the room's daylight (0..1). */
   private curtainDimming = 0;
+  // Weather / lightning. The flash lives only here (never in React state); every frame the
+  // lights are written as "base from applyState + flash", so nothing can build up or linger.
+  private weather: WeatherSettings = resolveWeather(undefined);
+  private thunderRt: ThunderRuntime | null = null;
+  private thunderLevel = 0;
+  private lightBaseReady = false;
+  private readonly lightBase = {
+    sunIntensity: 0,
+    sunColor: new THREE.Color(),
+    hemiIntensity: 0,
+    hemiColor: new THREE.Color(),
+    fillIntensity: 0,
+    fillColor: new THREE.Color(),
+    ambientIntensity: 0,
+    ambientColor: new THREE.Color(),
+    envIntensity: 0,
+    daylightHemi: 1,
+    daylightFill: 1,
+    daylightAmbient: 1,
+    daylightEnv: 1,
+  };
   /** Light-shaft multiplier while the room is dimmed by curtains. */
   private curtainShaftBoost = 1;
   private sunShadowSum = Number.NaN;
@@ -521,6 +554,10 @@ export class StudioEngine {
    * Candle lights already do this themselves.
    */
   private syncUnlitLights(): void {
+    // While thunder is on, the lights the flash raises stay in the shaders even at 0, so a
+    // flash never causes a shader recompile (only switching thunder on / off can).
+    const thunderOn = this.weather.type === 'thunder';
+    const flashLit = new Set<THREE.Light>([this.windowFillLight, this.hemiLight, this.ambientLight]);
     const managed: THREE.Light[] = [
       ...this.classroom.ceilingFillLights,
       this.windowFillLight,
@@ -528,8 +565,72 @@ export class StudioEngine {
       this.ambientLight,
     ];
     for (const l of managed) {
-      l.visible = this.lightweight ? l.intensity > 1e-6 : true;
+      l.visible = this.lightweight ? l.intensity > 1e-6 || (thunderOn && flashLit.has(l)) : true;
     }
+  }
+
+  private applyWeather(w: WeatherSettings | undefined): void {
+    this.weather = resolveWeather(w);
+    if (this.weather.type !== 'thunder') {
+      // Off: drop everything at once; the next frame writes the plain base values.
+      this.thunderRt = null;
+      this.thunderLevel = 0;
+    } else if (!this.thunderRt) {
+      this.thunderRt = createThunderRuntime(this.weather.thunder, (Math.random() * 0xffffffff) >>> 0);
+    }
+  }
+
+  /** "今すぐ光らせる" (only while thunder is on). Returns false if not possible right now. */
+  public triggerThunderNow(): boolean {
+    if (this.weather.type !== 'thunder' || !this.thunderRt) return false;
+    const ok = triggerThunderNow(this.thunderRt, this.weather.thunder);
+    this.thunderLevel = this.thunderRt.level;
+    return ok;
+  }
+
+  /** Current flash level 0..1 (for checks). */
+  public getThunderLevel(): number {
+    return this.thunderLevel;
+  }
+
+  /**
+   * Writes the room lights as base + flash. Called every frame; with no flash this writes
+   * exactly the base values, so turning thunder off or changing the time of day can never
+   * leave light behind. Colours are mixed by light amount (base colour → flash colour).
+   */
+  private applyThunderLight(flashHex: string): void {
+    if (!this.lightBaseReady) return;
+    const lb = this.lightBase;
+    const t = this.weather.thunder;
+    const f = this.thunderLevel * t.intensity * t.roomAmount;
+    if (f <= 0) {
+      this.sunLight.intensity = lb.sunIntensity;
+      this.sunLight.color.copy(lb.sunColor);
+      this.hemiLight.intensity = lb.hemiIntensity;
+      this.hemiLight.color.copy(lb.hemiColor);
+      this.windowFillLight.intensity = lb.fillIntensity;
+      this.windowFillLight.color.copy(lb.fillColor);
+      this.ambientLight.intensity = lb.ambientIntensity;
+      this.ambientLight.color.copy(lb.ambientColor);
+      this.scene.environmentIntensity = lb.envIntensity;
+      return;
+    }
+    _flashColor.set(flashHex);
+    const mixInto = (light: THREE.Light, base: number, baseColor: THREE.Color, add: number) => {
+      const total = base + add;
+      light.intensity = total;
+      if (total > 1e-6) {
+        light.color.copy(baseColor).multiplyScalar(base / total).add(_flashTmp.copy(_flashColor).multiplyScalar(add / total));
+      }
+    };
+    const G = THUNDER_LIGHT_GAIN;
+    // The sun's light already passes the curtains through their shadow; the indirect lights
+    // are dimmed by closed blackout curtains like their base values.
+    mixInto(this.sunLight, lb.sunIntensity, lb.sunColor, G.sun * f);
+    mixInto(this.windowFillLight, lb.fillIntensity, lb.fillColor, G.windowFill * f * lb.daylightFill);
+    mixInto(this.hemiLight, lb.hemiIntensity, lb.hemiColor, G.hemi * f * lb.daylightHemi);
+    mixInto(this.ambientLight, lb.ambientIntensity, lb.ambientColor, G.ambient * f * lb.daylightAmbient);
+    this.scene.environmentIntensity = lb.envIntensity + G.environment * f * lb.daylightEnv;
   }
 
   public triggerMagicAppearAnimation(): void {
@@ -761,6 +862,23 @@ export class StudioEngine {
     this.ambientLight.color.set(preset.ambientColor);
     this.ambientLight.intensity = preset.ambientIntensity * daylight.ambient;
 
+    // Weather: keep the base values the lightning adds onto (see applyThunderLight)
+    this.applyWeather(nextState.weather);
+    const lb = this.lightBase;
+    lb.sunIntensity = this.sunLight.intensity;
+    lb.sunColor.copy(this.sunLight.color);
+    lb.hemiIntensity = this.hemiLight.intensity;
+    lb.hemiColor.copy(this.hemiLight.color);
+    lb.fillIntensity = this.windowFillLight.intensity;
+    lb.fillColor.copy(this.windowFillLight.color);
+    lb.ambientIntensity = this.ambientLight.intensity;
+    lb.ambientColor.copy(this.ambientLight.color);
+    lb.daylightHemi = daylight.hemi;
+    lb.daylightFill = daylight.windowFill;
+    lb.daylightAmbient = daylight.ambient;
+    lb.daylightEnv = daylight.environment;
+    this.lightBaseReady = true;
+
     this.syncSkyboxAndEnvironment();
 
     for (const gMat of this.classroom.windowGlassMaterials) {
@@ -986,6 +1104,7 @@ export class StudioEngine {
       evening: 0.24,
       night: 0.14,
       midnight: 0.08,
+      makai: 0.14,
     };
     const baseTodEnv = envByTod[this.state.environment.timeOfDay] ?? 0.24;
     const ceilingBoost = this.state.lighting.ceilingLightsOn ? 0.24 : 0;
@@ -1016,6 +1135,7 @@ export class StudioEngine {
         baseTodEnv * computeDaylightScales(this.curtainDimming).environment + ceilingBoost,
       );
     }
+    this.lightBase.envIntensity = this.scene.environmentIntensity;
   }
 
   public async loadSkyboxFile(file: File): Promise<{
@@ -1781,6 +1901,18 @@ export class StudioEngine {
       this.maybeNotifyMagicBurn(burnState);
     }
 
+    // Lightning: one flash level per frame raises the sky and the existing lights
+    // (no extra lights, meshes or particles). A snapshot renders with dt = 0, so it shows
+    // the flash exactly as it is at that moment.
+    if (this.thunderRt && this.weather.type === 'thunder') {
+      if (dt > 0) this.thunderLevel = stepThunder(this.thunderRt, dt, this.weather.thunder);
+    } else {
+      this.thunderLevel = 0;
+    }
+    const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
+    this.applyThunderLight(flashHex);
+    const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
+
     // Sync sun direction, color, and intensity for backlit curtain translucency
     this.classroom.curtainSunUniforms.uSunDir.value.copy(this.sunDirVec);
     this.classroom.curtainSunUniforms.uSunColor.value.copy(this.sunLight.color);
@@ -1796,6 +1928,9 @@ export class StudioEngine {
       this.sunDirVec,
       this.state.lighting.sunColor,
       sunDiscIntensity,
+      skyFlash > 0 && this.thunderRt
+        ? { level: skyFlash, colorHex: flashHex, dir: thunderFlashDirection(this.thunderRt) }
+        : null,
     );
 
     this.volumetricRig.update({

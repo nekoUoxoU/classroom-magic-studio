@@ -7,6 +7,7 @@ import {
   type TreeInstancePlacement,
   generateTreePlacements,
 } from '../studio/exterior';
+import { makaiMoonDirection, resolveMakaiSky, type MakaiSkySettings } from '../studio/makaiSky';
 import { TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
   CustomTreeAssetMeta,
@@ -646,6 +647,13 @@ function ensureWindAttributesOnImportedGeometry(
   return g;
 }
 
+/** Lightning as seen in the sky: level already includes strength × 空への影響. */
+export interface ExteriorFlashState {
+  level: number;
+  colorHex: string;
+  dir: [number, number, number];
+}
+
 export class ExteriorSystem {
   public readonly root: THREE.Group;
 
@@ -671,6 +679,27 @@ export class ExteriorSystem {
     uStarAmount: { value: number };
     uWindOffset: { value: THREE.Vector2 };
     uTime: { value: number };
+    // 魔界 (all neutral outside 魔界, so the other times draw exactly as before)
+    uCloudTime: { value: number };
+    uMakai: { value: number };
+    uVeil: { value: number };
+    uMoonDir: { value: THREE.Vector3 };
+    uMoonRadius: { value: number };
+    uMoonBody: { value: THREE.Color };
+    uMoonRim: { value: THREE.Color };
+    uMoonRimIntensity: { value: number };
+    uMoonRimWidth: { value: number };
+    uMoonGlow: { value: number };
+    uMoonFront: { value: number };
+    uCloudStretch: { value: number };
+    uCloudBand: { value: THREE.Vector2 };
+    uCloudOpacity: { value: number };
+    uCloudCover: { value: number };
+    uGradEnd: { value: number };
+    // Lightning flash (0 = none)
+    uFlash: { value: number };
+    uFlashColor: { value: THREE.Color };
+    uFlashDir: { value: THREE.Vector3 };
   };
 
   // Campus ground, opposite wing & mountain ridges
@@ -695,6 +724,7 @@ export class ExteriorSystem {
   // Animation state
   private windClockSec = 0;
   private skyClockSec = 0;
+  private cloudClockSec = 0;
   private cloudOffset = new THREE.Vector2(0, 0);
 
   constructor(maxAnisotropy: number, _isSoftwareGl: boolean) {
@@ -725,6 +755,25 @@ export class ExteriorSystem {
       uStarAmount: { value: 0.14 },
       uWindOffset: { value: new THREE.Vector2(0, 0) },
       uTime: { value: 0.0 },
+      uCloudTime: { value: 0.0 },
+      uMakai: { value: 0.0 },
+      uVeil: { value: 0.0 },
+      uMoonDir: { value: new THREE.Vector3(-1, 0.3, 0).normalize() },
+      uMoonRadius: { value: 0.1 },
+      uMoonBody: { value: new THREE.Color('#2b2426') },
+      uMoonRim: { value: new THREE.Color('#ff3a1a') },
+      uMoonRimIntensity: { value: 1.0 },
+      uMoonRimWidth: { value: 0.06 },
+      uMoonGlow: { value: 0.6 },
+      uMoonFront: { value: 1.0 },
+      uCloudStretch: { value: 1.0 },
+      uCloudBand: { value: new THREE.Vector2(-1.0, 2.0) },
+      uCloudOpacity: { value: 1.0 },
+      uCloudCover: { value: 0.0 },
+      uGradEnd: { value: 0.52 },
+      uFlash: { value: 0.0 },
+      uFlashColor: { value: new THREE.Color('#dfe6ff') },
+      uFlashDir: { value: new THREE.Vector3(-1, 0.3, 0).normalize() },
     };
 
     const skyMat = this.track(
@@ -759,6 +808,25 @@ export class ExteriorSystem {
           uniform float uStarAmount;
           uniform vec2 uWindOffset;
           uniform float uTime;
+          uniform float uCloudTime;
+          uniform float uMakai;
+          uniform float uVeil;
+          uniform vec3 uMoonDir;
+          uniform float uMoonRadius;
+          uniform vec3 uMoonBody;
+          uniform vec3 uMoonRim;
+          uniform float uMoonRimIntensity;
+          uniform float uMoonRimWidth;
+          uniform float uMoonGlow;
+          uniform float uMoonFront;
+          uniform float uCloudStretch;
+          uniform vec2 uCloudBand;
+          uniform float uCloudOpacity;
+          uniform float uCloudCover;
+          uniform float uGradEnd;
+          uniform float uFlash;
+          uniform vec3 uFlashColor;
+          uniform vec3 uFlashDir;
 
           float hash21(vec2 p) {
             p = fract(p * vec2(123.34, 456.21));
@@ -789,6 +857,33 @@ export class ExteriorSystem {
             return v;
           }
 
+          // 魔界 black moon: dark grey-black body, glowing red outline, soft red glow outside.
+          vec3 applyMoon(vec3 col, vec3 dir) {
+            vec3 md = normalize(uMoonDir);
+            float ang = acos(clamp(dot(dir, md), -1.0, 1.0));
+            float x = ang / max(uMoonRadius, 1e-3); // 0 = centre, 1 = edge
+            if (x > 6.0) return col;
+            float edge = clamp(0.006 / max(uMoonRadius, 1e-3), 0.004, 0.05);
+            float body = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, x);
+            // Faint surface mottling and limb darkening, so it is not a flat black disc.
+            vec3 up = abs(md.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            vec3 tx = normalize(cross(up, md));
+            vec3 ty = cross(md, tx);
+            vec2 local = vec2(dot(dir, tx), dot(dir, ty)) / max(uMoonRadius, 1e-3);
+            float mott = noise2D(local * 3.2 + 7.0) * 0.6 + noise2D(local * 7.5) * 0.4;
+            vec3 bodyCol = uMoonBody * (1.0 - 0.38 * x * x) * (0.85 + 0.3 * mott);
+            col = mix(col, bodyCol, body);
+            // Outline with a slightly ragged, corona-like brightness along the rim.
+            float rimW = max(uMoonRimWidth, 0.005);
+            float ring = exp(-pow((x - 1.0) / rimW, 2.0));
+            float around = atan(local.y, local.x);
+            float corona = 0.7 + 0.6 * noise2D(vec2(around * 4.0, uTime * 0.25));
+            float outside = step(1.0, x);
+            float glow = outside * exp(-(x - 1.0) * 2.6 / max(uMoonGlow, 0.02)) * uMoonGlow * 0.55;
+            col += uMoonRim * uMoonRimIntensity * (ring * 1.8 * corona + glow * corona);
+            return col;
+          }
+
           void main() {
             vec3 dir = normalize(vWorldDir);
             vec3 sunDir = normalize(uSunDir);
@@ -799,8 +894,21 @@ export class ExteriorSystem {
             vec3 horCol = mix(uHorizonColor, mix(uSkyOverrideColor, uHorizonColor, 0.35), uSkyOverrideMix);
             vec3 botCol = mix(uBottomColor, uSkyOverrideColor * 0.35, uSkyOverrideMix * 0.7);
 
-            vec3 col = mix(horCol, topCol, smoothstep(0.0, 0.52, max(h, 0.0)));
+            vec3 col = mix(horCol, topCol, smoothstep(0.0, uGradEnd, max(h, 0.0)));
             col = mix(col, botCol, smoothstep(0.0, 0.32, max(-h, 0.0)));
+
+            // 魔界: slow, uneasy churning bands of brighter / darker red
+            if (uVeil > 0.001 && h > -0.02) {
+              vec2 vUv = dir.xz / (h + 0.35) * 0.9 + vec2(uTime * 0.012, -uTime * 0.007);
+              float v = fbm(vUv) * 0.65 + fbm(vUv * 2.7 + vec2(-uTime * 0.02, 3.1)) * 0.35;
+              float swirl = mix(1.0, 0.55 + 0.95 * v, uVeil);
+              col *= swirl;
+            }
+            float flashLocal = 0.0;
+            if (uFlash > 0.0001) {
+              flashLocal = pow(max(dot(dir, normalize(uFlashDir)), 0.0), 5.0);
+            }
+            if (uMakai > 0.5 && uMoonFront < 0.5) col = applyMoon(col, dir);
 
             // Atmospheric horizon scattering band toward sun azimuth
             float sunDot = max(dot(dir, sunDir), 0.0);
@@ -824,24 +932,38 @@ export class ExteriorSystem {
             // Procedural multi-octave drifting clouds visible right above the horizon & ridges
             if (uCloudsEnabled > 0.5 && uCloudAmount > 0.01 && h > 0.004) {
               vec2 cloudPlane = dir.xz / (h + 0.16);
-              vec2 cloudUv = cloudPlane * 1.42 + uWindOffset * 0.18 + vec2(uTime * 0.008, uTime * 0.004);
+              // 魔界 stretches the clouds sideways (along the window wall); 1 = unchanged
+              cloudPlane.y /= uCloudStretch;
+              vec2 cloudUv = cloudPlane * 1.42 + uWindOffset * 0.18 + vec2(uCloudTime * 0.008, uCloudTime * 0.004);
               float n1 = fbm(cloudUv);
-              float n2 = fbm(cloudUv * 2.2 - vec2(uTime * 0.012, 0.0));
+              float n2 = fbm(cloudUv * 2.2 - vec2(uCloudTime * 0.012, 0.0));
               float raw = n1 * 0.72 + n2 * 0.28;
 
-              float coverThreshold = mix(0.73, 0.30, uCloudAmount);
+              float coverThreshold = mix(0.73, 0.30, clamp(uCloudAmount + uCloudCover, 0.0, 1.0));
               float density = smoothstep(coverThreshold, coverThreshold + 0.24, raw);
               float horizonFade = smoothstep(0.005, 0.10, h);
               density *= horizonFade * (0.62 + 0.38 * uCloudAmount);
+              // Height band (魔界 keeps its clouds low-to-mid sky; neutral band = whole sky)
+              density *= smoothstep(uCloudBand.x - 0.05, uCloudBand.x, h) * (1.0 - smoothstep(uCloudBand.y, uCloudBand.y + 0.1, h));
 
               // Sunlit cloud rim & shadow underside
               float sunRim = smoothstep(0.18, 0.92, pow(sunDot, 2.8) * 0.75 + (1.0 - n2) * 0.45);
               vec3 cloudCol = mix(uCloudBaseColor, uCloudLitColor, sunRim);
               // Gentle horizon blend while preserving cloud silhouette
               cloudCol = mix(horCol, cloudCol, smoothstep(0.01, 0.15, h));
+              // Lightning lights the clouds from inside
+              if (uFlash > 0.0001) {
+                cloudCol = mix(cloudCol, uFlashColor * 1.15, clamp(uFlash * (0.35 + 0.9 * flashLocal), 0.0, 0.85));
+              }
 
-              col = mix(col, cloudCol, clamp(density, 0.0, 0.94));
+              col = mix(col, cloudCol, clamp(density, 0.0, 0.94 * uCloudOpacity));
             }
+
+            // Lightning: the whole sky lifts a little, strongly around the strike
+            if (uFlash > 0.0001) {
+              col += uFlashColor * uFlash * (0.16 + 0.85 * flashLocal) * smoothstep(-0.05, 0.15, h);
+            }
+            if (uMakai > 0.5 && uMoonFront > 0.5) col = applyMoon(col, dir);
 
             gl_FragColor = vec4(col, 1.0);
           }
@@ -1583,15 +1705,18 @@ export class ExteriorSystem {
     sunDirVec: THREE.Vector3,
     sunColorHex: string,
     sunDiscIntensity: number,
+    flash: ExteriorFlashState | null = null,
   ): void {
     const preset = TIME_OF_DAY_PRESETS[timeOfDay];
     const mood = EXTERIOR_TIME_MOODS[timeOfDay];
+    const makai = timeOfDay === 'makai' ? resolveMakaiSky(settings.makai) : null;
 
     // 1. Ensure InstancedMesh trees match current count/species/spacing/color
     this.rebuildInstancedTrees(settings);
 
     // 2. Advance wind & sky clocks
     this.skyClockSec += dt;
+    this.cloudClockSec += makai ? dt * makai.clouds.speed : dt;
     const windRad = THREE.MathUtils.degToRad(settings.wind.directionDeg);
     const windDirX = Math.cos(windRad);
     const windDirZ = Math.sin(windRad);
@@ -1645,6 +1770,9 @@ export class ExteriorSystem {
     this.skyUniforms.uStarAmount.value = mood.starAmount;
     this.skyUniforms.uWindOffset.value.copy(this.cloudOffset);
     this.skyUniforms.uTime.value = this.skyClockSec;
+    this.skyUniforms.uCloudTime.value = this.cloudClockSec;
+    this.applyMakaiSky(makai);
+    this.applyFlash(flash);
 
     // 4. Courtyard ground, opposite wing lights & mountain ridges
     this.groundMat.color.set(mood.groundTint);
@@ -1659,8 +1787,57 @@ export class ExteriorSystem {
           ? 0.35
           : timeOfDay === 'evening'
             ? 0.28
-            : 0.0;
+            : timeOfDay === 'makai'
+              ? 0.15
+              : 0.0;
     this.exteriorBuildingWindowMat.emissiveIntensity = oppGlow;
+  }
+
+  /** 魔界 sky parts; neutral values (exactly the old drawing) for every other time of day. */
+  private applyMakaiSky(makai: MakaiSkySettings | null): void {
+    const u = this.skyUniforms;
+    if (!makai) {
+      u.uMakai.value = 0;
+      u.uVeil.value = 0;
+      u.uCloudStretch.value = 1;
+      u.uCloudBand.value.set(-1, 2);
+      u.uCloudOpacity.value = 1;
+      u.uCloudCover.value = 0;
+      u.uGradEnd.value = 0.52;
+      return;
+    }
+    u.uMakai.value = 1;
+    u.uTopColor.value.set(makai.topColor);
+    u.uHorizonColor.value.set(makai.horizonColor);
+    u.uVeil.value = makai.veil;
+    const [mx, my, mz] = makaiMoonDirection(makai.moon);
+    u.uMoonDir.value.set(mx, my, mz);
+    u.uMoonRadius.value = THREE.MathUtils.degToRad(makai.moon.radiusDeg);
+    u.uMoonBody.value.set(makai.moon.bodyColor);
+    u.uMoonRim.value.set(makai.moon.rimColor);
+    u.uMoonRimIntensity.value = makai.moon.rimIntensity;
+    u.uMoonRimWidth.value = makai.moon.rimWidth;
+    u.uMoonGlow.value = makai.moon.glow;
+    u.uMoonFront.value = makai.moon.inFrontOfClouds ? 1 : 0;
+    u.uCloudStretch.value = makai.clouds.stretch;
+    u.uCloudBand.value.set(makai.clouds.bandLow, makai.clouds.bandHigh);
+    u.uCloudOpacity.value = makai.clouds.opacity;
+    u.uCloudCover.value = makai.clouds.cover;
+    u.uGradEnd.value = makai.gradientHeight;
+    u.uCloudBaseColor.value.set(makai.clouds.shadeColor);
+    u.uCloudLitColor.value.set(makai.clouds.color);
+  }
+
+  /** Lightning in the sky (level 0 = none). */
+  private applyFlash(flash: ExteriorFlashState | null): void {
+    const u = this.skyUniforms;
+    if (!flash || flash.level <= 0) {
+      u.uFlash.value = 0;
+      return;
+    }
+    u.uFlash.value = flash.level;
+    u.uFlashColor.value.set(flash.colorHex);
+    u.uFlashDir.value.set(flash.dir[0], flash.dir[1], flash.dir[2]);
   }
 
   public dispose(): void {
