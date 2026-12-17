@@ -22,6 +22,8 @@ import {
   CURTAIN_COUNT_DEFAULT,
   CURTAIN_GAP_DEFAULTS_CM,
   CURTAIN_PANEL_CENTER_Y,
+  CURTAIN_TRACK_OFFSET_X,
+  CURTAIN_WALL_OFFSET_X,
   CURTAIN_PANEL_HEIGHT,
   computeCurtainLayoutKey,
   computeCurtainPanelSpecs,
@@ -698,7 +700,7 @@ export function buildClassroomScene(
     track(new THREE.BoxGeometry(0.04, 0.03, roomD - 0.6)),
     aluminumFrameMat,
   );
-  curtainTrack.position.set(winWallX + 0.14, 2.71, 0);
+  curtainTrack.position.set(winWallX + CURTAIN_TRACK_OFFSET_X, 2.71, 0);
   curtainsGroup.add(curtainTrack);
 
   const curtainMats = createCurtainMaterials(textures);
@@ -736,7 +738,7 @@ export function buildClassroomScene(
     for (const spec of specs) {
       const slotWrapper = new THREE.Group();
       slotWrapper.rotation.y = Math.PI / 2;
-      slotWrapper.position.set(winWallX + 0.15 + spec.depthOffset, CURTAIN_PANEL_CENTER_Y, spec.fixedEdgeZ);
+      slotWrapper.position.set(winWallX + CURTAIN_WALL_OFFSET_X + spec.depthOffset, CURTAIN_PANEL_CENTER_Y, spec.fixedEdgeZ);
       slotWrapper.userData.curtainSpec = spec;
 
       const defaultWrap = new THREE.Group();

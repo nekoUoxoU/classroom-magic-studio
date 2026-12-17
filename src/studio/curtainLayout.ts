@@ -47,6 +47,13 @@ export const CURTAIN_GAP_EDGE_MAX_CM = 5;
 export const CURTAIN_GAP_HEM_MAX_CM = 10;
 export const CURTAIN_GAP_DEFAULTS_CM = { center: 1.5, edge: 1.0, hem: 3.0 } as const;
 
+/**
+ * Distance of the curtain track / cloth from the window wall surface into the room. Kept in front
+ * of the wall pillars (WALL_PILLAR_PROTRUSION 0.17) so folds never cut into them.
+ */
+export const CURTAIN_TRACK_OFFSET_X = 0.21;
+export const CURTAIN_WALL_OFFSET_X = 0.22;
+
 /** Curtain panel hang: centre y, height, top / bottom (metres). */
 export const CURTAIN_PANEL_CENTER_Y = 1.77;
 export const CURTAIN_PANEL_HEIGHT = DEFAULT_CURTAIN_SPEC.height;
