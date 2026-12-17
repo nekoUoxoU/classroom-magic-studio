@@ -6,7 +6,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
+  ADJUSTABLE_SLOTS,
   computeSlotFitScale,
+  resolveSlotAdjustment,
 } from '../studio/assets';
 import {
   QUALITY_CONFIGS,
@@ -83,6 +85,8 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   ReplacementSlot,
+  SlotAdjustment,
+  SlotAdjustmentMap,
   SkyboxAssetMeta,
   SlotReplacementMap,
   StudioState,
@@ -1229,11 +1233,81 @@ export class StudioEngine {
       }
 
       clone.scale.set(scale[0], scale[1], scale[2]);
-      s.customAnchor.add(clone);
+      // User tweaks (rotation / size / height) live on a wrapper so they never fight the fit.
+      const adjust = new THREE.Group();
+      adjust.name = 'SlotAdjust';
+      adjust.add(clone);
+      this.applyAdjustmentTo(adjust, resolveSlotAdjustment(this.slotAdjustments[slotType]));
+      s.customAnchor.add(adjust);
       s.defaultGroup.visible = false;
     }
 
+    if (slotType === 'studentDesk') this.deskFit = { dims, scale };
     return { applied: true, scale, dims };
+  }
+
+  private slotAdjustments: SlotAdjustmentMap = {};
+  private deskFit: { dims: [number, number, number]; scale: [number, number, number] } | null = null;
+
+  private applyAdjustmentTo(group: THREE.Object3D, a: SlotAdjustment): void {
+    group.rotation.set(0, THREE.MathUtils.degToRad(a.rotationDeg), 0);
+    group.scale.setScalar(a.scale);
+    group.position.set(0, a.offsetY, 0);
+  }
+
+  private slotAnchorsFor(slot: ReplacementSlot): SlotAnchor[] {
+    switch (slot) {
+      case 'studentDesk':
+        return this.classroom.deskSlots;
+      case 'studentChair':
+        return this.classroom.chairSlots;
+      case 'chalkboard':
+        return [this.classroom.chalkboardSlot];
+      case 'window':
+        return this.classroom.windowSlots;
+      case 'curtain':
+        return this.classroom.curtainSlots;
+      default:
+        return [];
+    }
+  }
+
+  /** Keeps the ritual set on top of a resized / raised replacement desk. */
+  private updateCustomDeskTop(): void {
+    const rig = this.classroom.ritualPaperRig;
+    if (!this.appliedSlotAssets.studentDesk || !this.deskFit) return;
+    const a = resolveSlotAdjustment(this.slotAdjustments.studentDesk);
+    const { dims, scale } = this.deskFit;
+    const customTopY = Math.max(0.15, dims[1] * scale[1] * a.scale + a.offsetY);
+    this.classroom.ritualPropsGroup.position.y = customTopY - DESK_DIMENSIONS.height;
+    const quarterTurn = Math.round(a.rotationDeg / 90) % 2 === 1;
+    const w = dims[0] * scale[0] * a.scale;
+    const d = dims[2] * scale[2] * a.scale;
+    rig.setCandleShadowDeskSize(quarterTurn ? d : w, quarterTurn ? w : d);
+    rig.markCircleShadowDirty();
+  }
+
+  /** Applies rotation / size / height tweaks to every copy of a replaced object. */
+  public syncSlotAdjustments(map: SlotAdjustmentMap): void {
+    for (const slot of ADJUSTABLE_SLOTS) {
+      const next = resolveSlotAdjustment(map[slot]);
+      const prev = resolveSlotAdjustment(this.slotAdjustments[slot]);
+      if (
+        next.rotationDeg === prev.rotationDeg &&
+        next.scale === prev.scale &&
+        next.offsetY === prev.offsetY
+      ) {
+        continue;
+      }
+      this.slotAdjustments = { ...this.slotAdjustments, [slot]: next };
+      for (const s of this.slotAnchorsFor(slot)) {
+        for (const child of s.customAnchor.children) {
+          if (child.name === 'SlotAdjust') this.applyAdjustmentTo(child, next);
+        }
+      }
+      if (slot === 'studentDesk') this.updateCustomDeskTop();
+      this.sunShadowDirty = true;
+    }
   }
 
   private applySlotReplacement(
@@ -1248,15 +1322,14 @@ export class StudioEngine {
       );
       const rig = this.classroom.ritualPaperRig;
       if (res.applied && res.scale && res.dims) {
-        const customTopY = Math.max(0.15, res.dims[1] * res.scale[1]);
-        this.classroom.ritualPropsGroup.position.y =
-          customTopY - DESK_DIMENSIONS.height;
         // The custom desk receives the circle light's candle shadows too, clipped to its top.
         for (const s of this.classroom.deskSlots) {
           rig.addCandleShadowReceiversFrom(s.customAnchor, 'custom-desk');
         }
-        rig.setCandleShadowDeskSize(res.dims[0] * res.scale[0], res.dims[2] * res.scale[2]);
+        this.appliedSlotAssets.studentDesk = assetId;
+        this.updateCustomDeskTop();
       } else {
+        this.deskFit = null;
         this.classroom.ritualPropsGroup.position.y = 0;
         rig.setCandleShadowDeskSize(null, null);
       }

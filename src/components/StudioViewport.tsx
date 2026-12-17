@@ -17,6 +17,7 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   SkyboxAssetMeta,
+  SlotAdjustmentMap,
   SlotReplacementMap,
   StudioState,
 } from '../studio/types';
@@ -64,6 +65,7 @@ interface StudioViewportProps {
   state: StudioState;
   placedInstances: PlacedAssetInstance[];
   slotReplacements: SlotReplacementMap;
+  slotAdjustments?: SlotAdjustmentMap;
   isPanelOpen: boolean;
   onTogglePanel: () => void;
   onSelectCameraMode: (mode: CameraMode) => void;
@@ -80,6 +82,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   state,
   placedInstances,
   slotReplacements,
+  slotAdjustments,
   isPanelOpen,
   onTogglePanel,
   onSelectCameraMode,
@@ -170,7 +173,13 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
   useEffect(() => {
     engineRef.current?.syncSlotReplacements(slotReplacements);
+    // Re-apply tweaks after a replacement so new copies get them too.
+    if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);
   }, [slotReplacements]);
+
+  useEffect(() => {
+    if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);
+  }, [slotAdjustments]);
 
   // Trigger resize when panel collapses/expands
   useEffect(() => {

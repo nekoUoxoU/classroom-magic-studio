@@ -5,6 +5,8 @@ import { StudioInspector } from './components/StudioInspector';
 import { type StudioEngineApi, StudioViewport } from './components/StudioViewport';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
+  DEFAULT_SLOT_ADJUSTMENT,
+  resolveSlotAdjustment,
   DEFAULT_SLOT_REPLACEMENTS,
   clampMaterialOverride,
   clampTransform,
@@ -86,6 +88,8 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   ReplacementSlot,
+  SlotAdjustment,
+  SlotAdjustmentMap,
   SchoolPropsSettings,
   SkyboxAssetMeta,
   SkyboxSettings,
@@ -826,6 +830,17 @@ export default function App() {
     [],
   );
 
+  const [slotAdjustments, setSlotAdjustments] = useState<SlotAdjustmentMap>({});
+  const handleAdjustSlot = useCallback(
+    (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => {
+      setSlotAdjustments((prev) => ({
+        ...prev,
+        [slot]: patch === null ? { ...DEFAULT_SLOT_ADJUSTMENT } : resolveSlotAdjustment({ ...prev[slot], ...patch }),
+      }));
+    },
+    [],
+  );
+
   const handlePaperImageError = useCallback((msg: string) => {
     setState((prev) => ({
       ...prev,
@@ -994,6 +1009,7 @@ export default function App() {
         state={state}
         placedInstances={placedInstances}
         slotReplacements={slotReplacements}
+        slotAdjustments={slotAdjustments}
         isPanelOpen={isPanelOpen}
         onTogglePanel={() => setIsPanelOpen((o) => !o)}
         onSelectCameraMode={handleSelectCameraMode}
@@ -1123,6 +1139,8 @@ export default function App() {
         onFocusInstance={handleFocusInstance}
         onRemoveInstance={handleRemoveInstance}
         onReplaceSlot={handleReplaceSlot}
+        slotAdjustments={slotAdjustments}
+        onAdjustSlot={handleAdjustSlot}
         skyboxAssets={skyboxAssets}
         isSkyboxLoading={isSkyboxLoading}
         skyboxError={skyboxError}

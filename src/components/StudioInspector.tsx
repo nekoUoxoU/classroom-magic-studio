@@ -77,6 +77,8 @@ import type {
   PlacedAssetInstance,
   QualityPreset,
   ReplacementSlot,
+  SlotAdjustment,
+  SlotAdjustmentMap,
   SchoolPropsSettings,
   SkyboxAssetMeta,
   SkyboxSettings,
@@ -176,6 +178,8 @@ interface StudioInspectorProps {
   onFocusInstance: (instanceId: string) => void;
   onRemoveInstance: (instanceId: string) => void;
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  slotAdjustments?: SlotAdjustmentMap;
+  onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
   // Skybox & HDRI props
   skyboxAssets: SkyboxAssetMeta[];
   isSkyboxLoading: boolean;
@@ -404,6 +408,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onFocusInstance,
   onRemoveInstance,
   onReplaceSlot,
+  slotAdjustments,
+  onAdjustSlot,
   skyboxAssets,
   isSkyboxLoading,
   skyboxError,
@@ -2103,6 +2109,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onFocusInstance={onFocusInstance}
             onRemoveInstance={onRemoveInstance}
             onReplaceSlot={onReplaceSlot}
+            slotAdjustments={slotAdjustments}
+            onAdjustSlot={onAdjustSlot}
           />
         )}
       </div>

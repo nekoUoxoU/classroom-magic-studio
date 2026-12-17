@@ -15,6 +15,7 @@ import type {
   ImportedAssetMeta,
   PlacedAssetInstance,
   ReplacementSlot,
+  SlotAdjustment,
   SlotReplacementMap,
 } from './types';
 
@@ -76,6 +77,27 @@ export const REPLACEMENT_SLOT_INFO: Record<
     hint: '窓の外に見えている校舎を置き換え。長い辺を窓と平行にして、同じ場所・同じくらいの大きさに合わせます（向き・大きさ・位置は下で調整）',
   },
 };
+
+/** Slots whose replacement model can be rotated / resized / raised by the user. */
+export const ADJUSTABLE_SLOTS: readonly ReplacementSlot[] = [
+  'studentDesk',
+  'studentChair',
+  'chalkboard',
+  'window',
+  'curtain',
+];
+
+export const DEFAULT_SLOT_ADJUSTMENT: SlotAdjustment = { rotationDeg: 0, scale: 1, offsetY: 0 };
+
+export function resolveSlotAdjustment(a: Partial<SlotAdjustment> | undefined): SlotAdjustment {
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  const merged = { ...DEFAULT_SLOT_ADJUSTMENT, ...a };
+  return {
+    rotationDeg: ((Math.round(num(merged.rotationDeg, 0)) % 360) + 360) % 360,
+    scale: clamp(num(merged.scale, 1), 0.25, 3),
+    offsetY: clamp(num(merged.offsetY, 0), -0.5, 0.5),
+  };
+}
 
 export function detectModelFormat(fileName: string): ModelFormat | null {
   const lower = fileName.trim().toLowerCase();

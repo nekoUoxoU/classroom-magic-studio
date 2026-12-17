@@ -116,3 +116,14 @@ test('exterior building slot: long side along the wall, fitted to the built-in w
   assert.equal(next.building?.scale, 4);
   assert.equal(next.building?.offsetX, 0);
 });
+
+test('replacement tweaks: defaults keep the automatic fit, values are clamped', async () => {
+  const { resolveSlotAdjustment, ADJUSTABLE_SLOTS } = await import('./assets');
+  assert.deepEqual(resolveSlotAdjustment(undefined), { rotationDeg: 0, scale: 1, offsetY: 0 });
+  assert.deepEqual(resolveSlotAdjustment({ rotationDeg: -90, scale: 10, offsetY: -2 }), {
+    rotationDeg: 270,
+    scale: 3,
+    offsetY: -0.5,
+  });
+  assert.ok(ADJUSTABLE_SLOTS.includes('studentDesk') && ADJUSTABLE_SLOTS.includes('studentChair'));
+});

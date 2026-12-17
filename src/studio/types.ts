@@ -86,6 +86,15 @@ export interface PlacedAssetInstance {
 
 export type SlotReplacementMap = Record<ReplacementSlot, string | null>;
 
+/** User tweaks on top of the automatic fit of a replacement model (applied to every copy). */
+export interface SlotAdjustment {
+  rotationDeg: number; // around Y, 0-359
+  scale: number; // multiplier on the automatic fit, 0.25-3
+  offsetY: number; // m, -0.5..0.5
+}
+
+export type SlotAdjustmentMap = Partial<Record<ReplacementSlot, SlotAdjustment>>;
+
 export interface Vec3Tuple {
   0: number;
   1: number;

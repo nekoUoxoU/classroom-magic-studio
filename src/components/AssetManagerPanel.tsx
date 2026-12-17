@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
+  ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
+  resolveSlotAdjustment,
   evaluateAssetBudget,
   formatBytes,
 } from '../studio/assets';
@@ -48,6 +50,8 @@ import type {
   ReplacementSlot,
   SlotReplacementMap,
   ExteriorBuildingSettings,
+  SlotAdjustment,
+  SlotAdjustmentMap,
 } from '../studio/types';
 
 interface AssetManagerPanelProps {
@@ -83,6 +87,8 @@ interface AssetManagerPanelProps {
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
   exteriorBuilding?: ExteriorBuildingSettings;
   onUpdateExteriorBuilding?: (patch: Partial<ExteriorBuildingSettings>) => void;
+  slotAdjustments?: SlotAdjustmentMap;
+  onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
 }
 
 const SLOT_ORDER: ReplacementSlot[] = [
@@ -162,6 +168,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onReplaceSlot,
   exteriorBuilding,
   onUpdateExteriorBuilding,
+  slotAdjustments,
+  onAdjustSlot,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -669,6 +677,77 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   ))}
                 </select>
                 <p className="text-[10px] text-zinc-400">{info.hint}</p>
+                {currentId && onAdjustSlot && ADJUSTABLE_SLOTS.includes(slot) && (() => {
+                  const adj = resolveSlotAdjustment(slotAdjustments?.[slot]);
+                  return (
+                    <div className="pt-1.5 border-t border-white/8 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] text-zinc-300">向き</span>
+                        <div className="flex gap-1">
+                          {[0, 90, 180, 270].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              aria-pressed={adj.rotationDeg === deg}
+                              onClick={() => onAdjustSlot(slot, { rotationDeg: deg })}
+                              className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${
+                                adj.rotationDeg === deg
+                                  ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                                  : 'border-white/10 text-zinc-300 bg-[#12151c]'
+                              }`}
+                            >
+                              {deg}°
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <MiniSlider
+                        id={`slot-rot-${slot}`}
+                        label="回転（細かく）"
+                        valueText={`${adj.rotationDeg}°`}
+                        value={adj.rotationDeg}
+                        min={0}
+                        max={359}
+                        step={1}
+                        onChange={(v) => onAdjustSlot(slot, { rotationDeg: v })}
+                      />
+                      <MiniSlider
+                        id={`slot-scale-${slot}`}
+                        label="大きさ"
+                        valueText={`${adj.scale.toFixed(2)}x`}
+                        value={adj.scale}
+                        min={0.25}
+                        max={3}
+                        step={0.01}
+                        onChange={(v) => onAdjustSlot(slot, { scale: v })}
+                      />
+                      <MiniSlider
+                        id={`slot-y-${slot}`}
+                        label="高さ"
+                        valueText={`${adj.offsetY >= 0 ? '+' : ''}${(adj.offsetY * 100).toFixed(0)} cm`}
+                        value={adj.offsetY}
+                        min={-0.5}
+                        max={0.5}
+                        step={0.01}
+                        onChange={(v) => onAdjustSlot(slot, { offsetY: v })}
+                      />
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] text-zinc-500">
+                          {slot === 'studentDesk'
+                            ? '全部の机に同じ調整が入ります。儀式セットは机の天板に乗ったままです。'
+                            : '置き換えた全部のモデルに同じ調整が入ります。'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onAdjustSlot(slot, null)}
+                          className="text-[10px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          調整を戻す
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
                 {slot === 'exteriorBuilding' && currentId && exteriorBuilding && onUpdateExteriorBuilding && (
                   <div className="pt-1.5 border-t border-white/8 space-y-1">
                     <div className="flex items-center justify-between gap-1">
