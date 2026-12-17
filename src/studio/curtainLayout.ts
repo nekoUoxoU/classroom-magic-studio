@@ -3,6 +3,7 @@ import {
   WINDOW_BAY_CENTERS_Z,
   WINDOW_BAY_COUNT,
   WINDOW_GEOMETRY_SPEC,
+  windowSideHasPier,
 } from './windAndWindow';
 
 /**
@@ -26,6 +27,13 @@ export const CURTAIN_WINDOW_ORDER = [1, 2, 0, 3] as const;
 
 /** How far a closed panel's outer edge reaches over the pier next to the window (metres). */
 export const CURTAIN_PIER_OVERLAP = 0.28;
+/**
+ * Where two windows meet frame to frame (no pier), each closed panel reaches this far past its
+ * own bay so the neighbouring windows' curtains overlap slightly instead of leaving a slit.
+ */
+export const CURTAIN_SHARED_FRAME_OVERLAP = 0.03;
+/** Extra depth for the outer windows' curtains so they never z-fight with the inner windows'. */
+export const CURTAIN_OUTER_WINDOW_DEPTH_OFFSET = 0.006;
 /** With no centre gap, the two panels of a window overlap by this much on each side of the centre. */
 export const CURTAIN_MEETING_OVERLAP = 0.02;
 /** Panels of a pair hang this much apart in depth so the overlapping cloth never z-fights. */
@@ -118,9 +126,13 @@ export interface CurtainPanelSpec {
   depthOffset: number;
 }
 
-/** Outer (pier-side) edge of a window's curtain coverage: over the pier, or inside the frame by the edge gap. */
-function outerEdgeZ(cz: number, side: -1 | 1, edgeGap: number): number {
-  const reach = edgeGap > 1e-4 ? CLEAR_HALF - edgeGap : BAY_HALF + CURTAIN_PIER_OVERLAP;
+/**
+ * Outer edge of a window's curtain coverage on one side: over the pier (or, where two windows
+ * meet, just past the shared frame), or inside the frame by the edge gap.
+ */
+function outerEdgeZ(w: number, cz: number, side: -1 | 1, edgeGap: number): number {
+  const overlap = windowSideHasPier(w, side) ? CURTAIN_PIER_OVERLAP : CURTAIN_SHARED_FRAME_OVERLAP;
+  const reach = edgeGap > 1e-4 ? CLEAR_HALF - edgeGap : BAY_HALF + overlap;
   return cz + side * reach;
 }
 
@@ -132,10 +144,11 @@ export function computeCurtainPanelSpecs(count: unknown, gaps: CurtainGaps): Cur
   const meet = centerGap > 1e-4 ? -centerGap / 2 : CURTAIN_MEETING_OVERLAP;
   for (let w = 0; w < WINDOW_BAY_COUNT; w++) {
     const cz = WINDOW_BAY_CENTERS_Z[w];
+    const outerDepth = w === 0 || w === WINDOW_BAY_COUNT - 1 ? CURTAIN_OUTER_WINDOW_DEPTH_OFFSET : 0;
     if (per[w] === 1) {
       const stack = SINGLE_STACK_DIR[w] as -1 | 1;
-      const fixedEdgeZ = outerEdgeZ(cz, stack, gaps.edge);
-      const closedLeadZ = outerEdgeZ(cz, (-stack) as -1 | 1, gaps.edge);
+      const fixedEdgeZ = outerEdgeZ(w, cz, stack, gaps.edge);
+      const closedLeadZ = outerEdgeZ(w, cz, (-stack) as -1 | 1, gaps.edge);
       out.push({
         windowIndex: w,
         role: 'single',
@@ -143,12 +156,12 @@ export function computeCurtainPanelSpecs(count: unknown, gaps: CurtainGaps): Cur
         closedLeadZ,
         width: Math.abs(closedLeadZ - fixedEdgeZ),
         dir: closedLeadZ > fixedEdgeZ ? 1 : -1,
-        depthOffset: 0,
+        depthOffset: outerDepth,
       });
     } else if (per[w] === 2) {
-      const frontFixed = outerEdgeZ(cz, -1, gaps.edge);
+      const frontFixed = outerEdgeZ(w, cz, -1, gaps.edge);
       const frontLead = cz + meet;
-      const backFixed = outerEdgeZ(cz, 1, gaps.edge);
+      const backFixed = outerEdgeZ(w, cz, 1, gaps.edge);
       const backLead = cz - meet;
       out.push({
         windowIndex: w,
@@ -157,7 +170,7 @@ export function computeCurtainPanelSpecs(count: unknown, gaps: CurtainGaps): Cur
         closedLeadZ: frontLead,
         width: frontLead - frontFixed,
         dir: 1,
-        depthOffset: 0,
+        depthOffset: outerDepth,
       });
       out.push({
         windowIndex: w,
@@ -166,7 +179,7 @@ export function computeCurtainPanelSpecs(count: unknown, gaps: CurtainGaps): Cur
         closedLeadZ: backLead,
         width: backFixed - backLead,
         dir: -1,
-        depthOffset: CURTAIN_PAIR_DEPTH_OFFSET,
+        depthOffset: CURTAIN_PAIR_DEPTH_OFFSET + outerDepth,
       });
     }
   }

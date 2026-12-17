@@ -498,8 +498,8 @@ export function buildClassroomScene(
   upperWinWall.receiveShadow = true;
   windowWallGroup.add(upperWinWall);
 
-  // Structural piers around the 4 window bays (end piers, the pier between the two windows on
-  // each side, and the wide centre pier). Each pier meets the bay frames on both sides.
+  // Structural piers around the 4 window bays: the two end piers and the wide centre pier. The two
+  // windows on each side of the centre meet frame to frame; each pier meets the bay frames.
   for (const pierSpec of WINDOW_PIER_SPECS) {
     const pier = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 1.76, pierSpec.width)), wallPlasterMat);
     pier.position.set(winWallX - 0.09, 1.81, pierSpec.z);
