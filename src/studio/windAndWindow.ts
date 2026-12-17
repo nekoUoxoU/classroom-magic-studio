@@ -6,23 +6,23 @@ import type {
 
 /**
  * Window wall layout (z along the wall, metres). Exactly 4 window bays, two on each side of the
- * centre pier, between the two end piers. Along the wall, from the front (blackboard) end:
- *   end pier 0.34 | bay 2.30 | pier 0.68 | bay 2.30 | centre pier 0.60 | bay | pier | bay | end pier
+ * centre pier, between the two end piers. The two windows on each side sit frame to frame (no
+ * pier between them). Along the wall, from the front (blackboard) end:
+ *   end pier 0.34 | bay 2.64 | bay 2.64 | centre pier 0.60 | bay 2.64 | bay 2.64 | end pier 0.34
  * The run of windows keeps its former outer ends (z = ±5.58).
  */
 export const WINDOW_BAY_COUNT = 4;
-export const WINDOW_BAY_WIDTH = 2.3;
 /** Width of the pier (and of the floor-to-ceiling wall pillar) in the middle of the wall. */
 export const WINDOW_CENTER_PIER_WIDTH = 0.6;
-/** Width of the pier between the two windows on each side of the centre pier. */
-export const WINDOW_MID_PIER_WIDTH = 0.68;
 /** Width of the piers at both ends of the window run. */
 export const WINDOW_END_PIER_WIDTH = 0.34;
 /** Outer end of the window run (unchanged from the former 5-bay layout). */
 export const WINDOW_RUN_HALF_SPAN = 5.58;
+/** Two bays fill each half of the run between the centre pier and the end pier: 2.64 m. */
+export const WINDOW_BAY_WIDTH = (WINDOW_RUN_HALF_SPAN - WINDOW_CENTER_PIER_WIDTH / 2) / 2;
 
-const INNER_BAY_CENTER = WINDOW_CENTER_PIER_WIDTH / 2 + WINDOW_BAY_WIDTH / 2; // 1.45
-const OUTER_BAY_CENTER = INNER_BAY_CENTER + WINDOW_BAY_WIDTH + WINDOW_MID_PIER_WIDTH; // 4.43
+const INNER_BAY_CENTER = WINDOW_CENTER_PIER_WIDTH / 2 + WINDOW_BAY_WIDTH / 2; // 1.62
+const OUTER_BAY_CENTER = INNER_BAY_CENTER + WINDOW_BAY_WIDTH; // 4.26
 
 export const WINDOW_BAY_CENTERS_Z = [
   -OUTER_BAY_CENTER,
@@ -34,9 +34,7 @@ export const WINDOW_BAY_CENTERS_Z = [
 /** Structural piers between / around the bays (centre z and width). */
 export const WINDOW_PIER_SPECS: ReadonlyArray<{ z: number; width: number }> = [
   { z: -(WINDOW_RUN_HALF_SPAN + WINDOW_END_PIER_WIDTH / 2), width: WINDOW_END_PIER_WIDTH },
-  { z: -(INNER_BAY_CENTER + WINDOW_BAY_WIDTH / 2 + WINDOW_MID_PIER_WIDTH / 2), width: WINDOW_MID_PIER_WIDTH },
   { z: 0, width: WINDOW_CENTER_PIER_WIDTH },
-  { z: INNER_BAY_CENTER + WINDOW_BAY_WIDTH / 2 + WINDOW_MID_PIER_WIDTH / 2, width: WINDOW_MID_PIER_WIDTH },
   { z: WINDOW_RUN_HALF_SPAN + WINDOW_END_PIER_WIDTH / 2, width: WINDOW_END_PIER_WIDTH },
 ];
 
@@ -62,6 +60,19 @@ export const WINDOW_GEOMETRY_SPEC = {
 
 /** Vertical centre of the window bays and the opening's bottom / top (y, metres). */
 export const WINDOW_BAY_CENTER_Y = 1.8;
+
+/**
+ * Whether a bay's side (−1 = toward the blackboard, +1 = toward the back) borders a pier
+ * (true) or the neighbouring window's frame (false).
+ */
+export function windowSideHasPier(bayIndex: number, side: -1 | 1): boolean {
+  // Bays 0,1 | centre pier | bays 2,3: bays 0 and 3 border an end pier on their outer side,
+  // bays 1 and 2 border the centre pier on their inner side.
+  if (bayIndex === 0) return side === -1;
+  if (bayIndex === 1) return side === 1;
+  if (bayIndex === 2) return side === -1;
+  return side === 1;
+}
 
 export type WindowOpennessTuple = [number, number, number, number];
 

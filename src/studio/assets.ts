@@ -105,9 +105,9 @@ export function computeSlotFitScale(
   }
 
   if (slot === 'window') {
-    // Window bay opening is 2.14m wide x 1.72m tall; model may be authored with width along X or Z
+    // Fit the window bay (width x height); the model may be authored with width along X or Z
     const span = Math.max(sx, sz);
-    const s = clamp(Math.min(2.14 / span, target[1] / sy), 0.01, 50);
+    const s = clamp(Math.min(target[2] / span, target[1] / sy), 0.01, 50);
     return [s, s, s];
   }
 

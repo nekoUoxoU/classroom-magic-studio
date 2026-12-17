@@ -7,6 +7,7 @@ import {
   CURTAIN_FULL_BOTTOM_Y,
   CURTAIN_GAP_DEFAULTS_CM,
   CURTAIN_PIER_OVERLAP,
+  CURTAIN_SHARED_FRAME_OVERLAP,
   WINDOW_SILL_TOP_Y,
   clampCurtainCount,
   clampCurtainGapsCm,
@@ -20,7 +21,7 @@ import {
   windowClearSpan,
   type CurtainGaps,
 } from './curtainLayout';
-import { WINDOW_BAY_CENTERS_Z, WINDOW_GEOMETRY_SPEC } from './windAndWindow';
+import { WINDOW_BAY_CENTERS_Z, WINDOW_GEOMETRY_SPEC, windowSideHasPier } from './windAndWindow';
 import { DEFAULT_STUDIO_STATE } from './presets';
 
 const SEALED: CurtainGaps = { center: 0, edge: 0, hem: 0 };
@@ -71,9 +72,12 @@ test('closed with no gaps: every assigned window is covered beyond its frame (1-
       const hi = Math.max(...mine.map((s) => Math.max(s.fixedEdgeZ, s.closedLeadZ)));
       const cz = WINDOW_BAY_CENTERS_Z[w];
       const half = WINDOW_GEOMETRY_SPEC.bayWidth / 2;
-      // Reaches over the frame onto the piers on both sides
-      assert.ok(lo <= cz - half - CURTAIN_PIER_OVERLAP + 1e-9);
-      assert.ok(hi >= cz + half + CURTAIN_PIER_OVERLAP - 1e-9);
+      // Reaches over the pier where there is one, and just past the shared frame where two
+      // windows meet frame to frame
+      const reach = (side: -1 | 1) =>
+        windowSideHasPier(w, side) ? CURTAIN_PIER_OVERLAP : CURTAIN_SHARED_FRAME_OVERLAP;
+      assert.ok(lo <= cz - half - reach(-1) + 1e-9);
+      assert.ok(hi >= cz + half + reach(1) - 1e-9);
       if (mine.length === 2) {
         // The two panels overlap in the middle (no slit) and hang at different depths
         const [front, back] = mine;
@@ -84,7 +88,7 @@ test('closed with no gaps: every assigned window is covered beyond its frame (1-
   }
 });
 
-test('panels never run into the neighbouring window or past the track ends', () => {
+test('panels stay on the track; neighbouring windows only overlap across a shared frame, at different depths', () => {
   for (let n = 1; n <= 8; n++) {
     const specs = computeCurtainPanelSpecs(n, SEALED);
     const spans = specs
@@ -93,9 +97,19 @@ test('panels never run into the neighbouring window or past the track ends', () 
     for (const [lo, hi] of spans) {
       assert.ok(lo > -6.1 && hi < 6.1, 'stays on the track');
     }
-    for (let i = 1; i < spans.length; i++) {
-      if (spans[i][2] !== spans[i - 1][2]) {
-        assert.ok(spans[i][0] >= spans[i - 1][1], 'different windows do not overlap');
+    for (let i = 0; i < specs.length; i++) {
+      for (let j = 0; j < specs.length; j++) {
+        const a = specs[i];
+        const b = specs[j];
+        if (a.windowIndex === b.windowIndex) continue;
+        const aLo = Math.min(a.fixedEdgeZ, a.closedLeadZ);
+        const aHi = Math.max(a.fixedEdgeZ, a.closedLeadZ);
+        const bLo = Math.min(b.fixedEdgeZ, b.closedLeadZ);
+        const bHi = Math.max(b.fixedEdgeZ, b.closedLeadZ);
+        const overlap = Math.min(aHi, bHi) - Math.max(aLo, bLo);
+        if (overlap <= 0) continue;
+        assert.ok(overlap <= 2 * CURTAIN_SHARED_FRAME_OVERLAP + 1e-9, 'only a few cm across the shared frame');
+        assert.notEqual(a.depthOffset, b.depthOffset, 'overlapping cloth never z-fights');
       }
     }
   }

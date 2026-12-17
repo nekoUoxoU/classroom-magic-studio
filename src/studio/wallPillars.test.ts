@@ -135,7 +135,9 @@ test('middle pillars are 0.60 m wide on both walls; corner pillars keep 0.34 m',
   }
 });
 
-test('4 windows: piers and window frames meet without gaps, the centre pier matches the pillar', () => {
+test('4 windows: only end and centre piers; frames meet piers and each other without gaps', () => {
+  assert.equal(WINDOW_PIER_SPECS.length, 3);
+  assert.ok(Math.abs(WINDOW_GEOMETRY_SPEC.bayWidth - 2.64) < 1e-9);
   assert.equal(WINDOW_BAY_COUNT, 4);
   const half = WINDOW_GEOMETRY_SPEC.bayWidth / 2;
   // Walk the window run from the front: pier, bay, pier, bay, ... each starts where the last ended
@@ -149,7 +151,7 @@ test('4 windows: piers and window frames meet without gaps, the centre pier matc
   assert.ok(Math.abs(parts[parts.length - 1][1] - 5.92) < 1e-9);
   assert.ok(Math.abs(parts[0][0] + 5.92) < 1e-9);
   // Symmetric, centre pier = centre wall pillar
-  assert.deepEqual(WINDOW_BAY_CENTERS_Z.map((z) => Math.round(z * 1000) / 1000), [-4.43, -1.45, 1.45, 4.43]);
+  assert.deepEqual(WINDOW_BAY_CENTERS_Z.map((z) => Math.round(z * 1000) / 1000), [-4.26, -1.62, 1.62, 4.26]);
   const centrePier = WINDOW_PIER_SPECS.find((p) => Math.abs(p.z) < EPS)!;
   const centrePillar = specs.find((s) => s.side === 'window' && Math.abs(s.z) < EPS)!;
   assert.ok(Math.abs(centrePillar.segments[0].zMax - centrePillar.segments[0].zMin - centrePier.width) < EPS);
