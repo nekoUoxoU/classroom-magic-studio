@@ -67,6 +67,7 @@ import type {
   CurtainWindSettings,
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorMountainSettings,
   ExteriorBuildingSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
@@ -149,6 +150,7 @@ interface StudioInspectorProps {
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
     building?: Partial<ExteriorBuildingSettings>;
+    mountains?: Partial<ExteriorMountainSettings>;
     makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;

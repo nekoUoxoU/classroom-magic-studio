@@ -81,6 +81,7 @@ import type {
   CurtainWindSettings,
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorMountainSettings,
   ExteriorBuildingSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
@@ -526,6 +527,7 @@ export default function App() {
       wind?: Partial<ExteriorWindSettings>;
       atmosphere?: Partial<ExteriorAtmosphereSettings>;
       building?: Partial<ExteriorBuildingSettings>;
+      mountains?: Partial<ExteriorMountainSettings>;
       makai?: MakaiSkyPatch;
     }) => {
       setState((prev) => {

@@ -445,6 +445,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       farVisibility: 0.95,
     },
     building: { rotationDeg: 0, scale: 1, offsetX: 0, offsetZ: 0, offsetY: 0 },
+    mountains: { heightScale: 1 },
     makai: DEFAULT_MAKAI_SKY,
   },
   skybox: DEFAULT_SKYBOX_SETTINGS,

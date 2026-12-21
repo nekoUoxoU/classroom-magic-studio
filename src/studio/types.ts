@@ -432,6 +432,12 @@ export interface SkyboxSettings {
   envRotationDeg: number; // 0 - 360
 }
 
+/** Distant mountain ridges seen through the windows. */
+export interface ExteriorMountainSettings {
+  /** Height of both ridge layers, measured from the ground (0.5-2.0, 1 = the original height). */
+  heightScale: number;
+}
+
 /** Placement tweaks for an imported model that replaces the building outside the windows. */
 export interface ExteriorBuildingSettings {
   rotationDeg: number; // 0-359, around Y
@@ -448,6 +454,8 @@ export interface ExteriorSettings {
   atmosphere: ExteriorAtmosphereSettings;
   /** Optional: older settings use the defaults. */
   building?: ExteriorBuildingSettings;
+  /** Mountain ridges. Optional: missing = the original height (100%). */
+  mountains?: ExteriorMountainSettings;
   /** 魔界 sky, moon and clouds (used only while 魔界 is selected). Optional: missing = defaults. */
   makai?: MakaiSkySettings;
 }

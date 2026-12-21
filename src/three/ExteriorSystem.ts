@@ -6,6 +6,8 @@ import {
   EXTERIOR_TIME_MOODS,
   type TreeInstancePlacement,
   generateTreePlacements,
+  resolveExteriorMountains,
+  ridgeLayerPlacement,
 } from '../studio/exterior';
 import { makaiMoonDirection, resolveMakaiSky, type MakaiSkySettings } from '../studio/makaiSky';
 import { TIME_OF_DAY_PRESETS } from '../studio/presets';
@@ -54,6 +56,13 @@ interface CustomTreeTemplate {
 }
 
 const _dummyObj = new THREE.Object3D();
+/** Places a ridge layer for the given mountain height (see ridgeLayerPlacement). */
+function placeRidgeLayerMesh(mesh: THREE.Mesh, maxHeight: number, heightScale: number): void {
+  const { centerY, scaleY } = ridgeLayerPlacement(maxHeight, heightScale);
+  mesh.position.y = centerY;
+  mesh.scale.y = scaleY;
+}
+
 const _tmpColorA = new THREE.Color();
 const _tmpColorB = new THREE.Color();
 const _tmpColorC = new THREE.Color();
@@ -713,6 +722,9 @@ export class ExteriorSystem {
   private campusWingModel: THREE.Object3D | null = null;
   private readonly ridgeMatNear: THREE.MeshStandardMaterial;
   private readonly ridgeMatFar: THREE.MeshStandardMaterial;
+  /** Both ridge layers with their original plane height (for the mountain height setting). */
+  private readonly ridgeLayers: { mesh: THREE.Mesh; maxHeight: number }[] = [];
+  private appliedMountainScale = 1;
 
   // Trees & Foreground Scenery
   private readonly foregroundGroup: THREE.Group;
@@ -1139,9 +1151,11 @@ export class ExteriorSystem {
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.y = Math.PI / 2;
-      mesh.position.set(xPos, -3.8 + maxHeight * 0.34, 0);
+      mesh.position.set(xPos, 0, 0);
       mesh.userData.excludeFromAO = true;
       this.foregroundGroup.add(mesh);
+      this.ridgeLayers.push({ mesh, maxHeight });
+      placeRidgeLayerMesh(mesh, maxHeight, 1);
     };
 
     buildRidgeLayer(-56, 130, 10.5, 1.3, this.ridgeMatNear);
@@ -1788,6 +1802,7 @@ export class ExteriorSystem {
     this.ridgeMatNear.color.set(mood.ridgeColor);
     _tmpColorA.set(mood.ridgeColor).lerp(_tmpColorB.set(mood.hazeColor), 0.32);
     this.ridgeMatFar.color.copy(_tmpColorA);
+    this.applyMountainHeight(resolveExteriorMountains(settings.mountains).heightScale);
 
     const oppGlow =
       timeOfDay === 'night'
@@ -1800,6 +1815,13 @@ export class ExteriorSystem {
               ? 0.15
               : 0.0;
     this.exteriorBuildingWindowMat.emissiveIntensity = oppGlow;
+  }
+
+  /** Stretch both ridge layers upward from the ground; 1 = exactly the original ridges. */
+  private applyMountainHeight(scale: number): void {
+    if (scale === this.appliedMountainScale) return;
+    this.appliedMountainScale = scale;
+    for (const layer of this.ridgeLayers) placeRidgeLayerMesh(layer.mesh, layer.maxHeight, scale);
   }
 
   /** 魔界 sky parts; neutral values (exactly the old drawing) for every other time of day. */

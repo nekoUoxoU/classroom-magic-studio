@@ -8,6 +8,7 @@ import { patchMakaiSky, type MakaiSkyPatch } from './makaiSky';
 import type {
   ExteriorAtmosphereSettings,
   ExteriorBuildingSettings,
+  ExteriorMountainSettings,
   ExteriorSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
@@ -160,6 +161,7 @@ export function clampExteriorSettings(
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
     building?: Partial<ExteriorBuildingSettings>;
+    mountains?: Partial<ExteriorMountainSettings>;
     makai?: MakaiSkyPatch;
   },
 ): ExteriorSettings {
@@ -215,8 +217,44 @@ export function clampExteriorSettings(
     wind: nextWind,
     atmosphere: nextAtmosphere,
     building: clampExteriorBuilding({ ...resolveExteriorBuilding(prev.building), ...patch.building }),
+    mountains: resolveExteriorMountains({ ...resolveExteriorMountains(prev.mountains), ...patch.mountains }),
     makai: patchMakaiSky(prev.makai, patch.makai),
   };
+}
+
+/** Allowed range of the mountain height (1 = the original ridges). */
+export const MOUNTAIN_HEIGHT_RANGE = { min: 0.5, max: 2.0 } as const;
+
+/** Above this height the 魔界 moon's lower edge or the evening sun can drop behind the far ridge. */
+export const MOUNTAIN_HEIGHT_SKY_HINT = 1.5;
+
+export const EXTERIOR_MOUNTAIN_DEFAULTS: ExteriorMountainSettings = { heightScale: 1 };
+
+/** Mountain settings from (possibly older or broken) data; missing or invalid values = 100%. */
+export function resolveExteriorMountains(
+  m: Partial<ExteriorMountainSettings> | undefined,
+): ExteriorMountainSettings {
+  const v = m?.heightScale;
+  const heightScale =
+    typeof v === 'number' && Number.isFinite(v)
+      ? clamp(v, MOUNTAIN_HEIGHT_RANGE.min, MOUNTAIN_HEIGHT_RANGE.max)
+      : EXTERIOR_MOUNTAIN_DEFAULTS.heightScale;
+  return { heightScale };
+}
+
+/** Ground level outside the windows (the classroom is on the 2nd floor). */
+export const EXTERIOR_GROUND_Y = -3.8;
+
+/**
+ * Vertical placement of one ridge layer (a plane of height `maxHeight` whose upper half carries the
+ * ridge line). Scaling happens around the ground, so the foot stays buried and only the visible
+ * height above the ground grows or shrinks. scale 1 = the original position.
+ */
+export function ridgeLayerPlacement(
+  maxHeight: number,
+  heightScale: number,
+): { centerY: number; scaleY: number } {
+  return { centerY: EXTERIOR_GROUND_Y + maxHeight * 0.34 * heightScale, scaleY: heightScale };
 }
 
 export const EXTERIOR_BUILDING_DEFAULTS: ExteriorBuildingSettings = {
