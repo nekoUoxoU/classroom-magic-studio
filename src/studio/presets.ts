@@ -11,7 +11,11 @@ import type {
   TimeOfDayPreset,
 } from './types';
 
-export const DEFAULT_MAGIC_CIRCLE_URL = '/assets/aistudio/1796964289273_d0fbbbba.jpg';
+// Resolve against Vite's base so the app also works when served from a
+// sub-path (e.g. the GitHub Pages previews under /<repo>/pr-12/).
+const BASE_URL = ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/').replace(/\/?$/, '/');
+
+export const DEFAULT_MAGIC_CIRCLE_URL = `${BASE_URL}assets/aistudio/1796964289273_d0fbbbba.jpg`;
 
 // Single source of truth for classroom & ritual desk world coordinates (meters)
 export const CLASSROOM_DIMENSIONS = {
