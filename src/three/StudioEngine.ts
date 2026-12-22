@@ -12,6 +12,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
   ADJUSTABLE_SLOTS,
+  chairYawFromBackrest,
   computeSlotFitScale,
   DEFAULT_CANDLE_FLAME_OFFSET,
   resolveCandleFlameOffset,
@@ -1352,6 +1353,8 @@ export class StudioEngine {
     const dims = record.meta.stats.dimensions;
     const scale = computeSlotFitScale(dims, slotType);
 
+    const chairYaw = slotType === 'studentChair' ? this.detectChairYaw(record.templateScene, dims) : 0;
+
     for (const s of slotAnchors) {
       this.clearGroupChildren(s.customAnchor);
       const clone = this.assetLibrary.cloneTemplate(record.meta.id);
@@ -1363,6 +1366,7 @@ export class StudioEngine {
       if (options.rotateWidthToZ) {
         clone.rotation.y = dims[0] >= dims[2] ? Math.PI / 2 : 0;
       }
+      if (slotType === 'studentChair') clone.rotation.y = chairYaw;
       if (slotType === 'curtain') {
         clone.rotation.y = dims[2] > dims[0] ? Math.PI / 2 : 0;
       }
@@ -1395,6 +1399,29 @@ export class StudioEngine {
 
     if (slotType === 'studentDesk') this.deskFit = { dims, scale };
     return { applied: true, scale, dims };
+  }
+
+  /** Finds which way a chair model faces from where its upper quarter (the backrest) sits. */
+  private detectChairYaw(template: THREE.Object3D, dims: [number, number, number]): number {
+    template.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    let n = 0;
+    let sumX = 0;
+    let sumZ = 0;
+    template.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const pos = mesh.isMesh ? mesh.geometry.attributes.position : undefined;
+      if (!pos) return;
+      const step = Math.max(1, Math.floor(pos.count / 5000));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (v.y < dims[1] * 0.75) continue;
+        n += step;
+        sumX += v.x * step;
+        sumZ += v.z * step;
+      }
+    });
+    return n === 0 ? 0 : chairYawFromBackrest(sumX / n, sumZ / n, dims);
   }
 
   private slotAdjustments: SlotAdjustmentMap = {};

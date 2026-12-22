@@ -144,6 +144,11 @@ export function computeSlotFitScale(
   const sy = Math.max(sourceDims[1], 0.001);
   const sz = Math.max(sourceDims[2], 0.001);
 
+  // A chair modelled at real size (metres) keeps it, instead of shrinking to the built-in footprint.
+  if (slot === 'studentChair' && Math.abs(sy / target[1] - 1) <= 0.15 && Math.max(sx, sz) <= 0.6) {
+    return [1, 1, 1];
+  }
+
   if (slot === 'candle' || slot === 'studentChair') {
     const uniform = Math.min(target[0] / sx, target[1] / sy, target[2] / sz);
     const s = clamp(uniform, 0.01, 50);
@@ -180,6 +185,19 @@ export function computeSlotFitScale(
   const uniform = Math.min(target[0] / sx, target[1] / sy, target[2] / sz);
   const s = clamp(uniform, 0.01, 50);
   return [s, s, s];
+}
+
+/**
+ * Quarter turn (radians, around Y) that brings a chair's backrest to +Z, where the built-in chair
+ * has it. `topX` / `topZ` are the mean position of the model's upper part relative to its centre.
+ * 0 when the top is roughly centred (a stool), since there is no backrest to go by.
+ */
+export function chairYawFromBackrest(topX: number, topZ: number, dims: readonly [number, number, number]): number {
+  const x = topX / Math.max(dims[0] / 2, 0.001);
+  const z = topZ / Math.max(dims[2] / 2, 0.001);
+  if (Math.max(Math.abs(x), Math.abs(z)) < 0.25) return 0;
+  if (Math.abs(z) >= Math.abs(x)) return z > 0 ? 0 : Math.PI;
+  return x > 0 ? -Math.PI / 2 : Math.PI / 2;
 }
 
 export function createPlacedInstance(

@@ -134,3 +134,20 @@ test('candle flame offset: defaults to the automatic spot, values are clamped', 
   assert.deepEqual(resolveCandleFlameOffset({ x: 1, y: -1, z: Number.NaN }), { x: 0.05, y: -0.15, z: 0 });
   assert.deepEqual(resolveCandleFlameOffset({ x: -0.01, y: 0.02, z: 0.03 }), { x: -0.01, y: 0.02, z: 0.03 });
 });
+
+test('student chair slot: a real-size chair keeps its size, others are fitted', async () => {
+  const { computeSlotFitScale } = await import('./assets');
+  assert.deepEqual(computeSlotFitScale([0.372, 0.778, 0.451], 'studentChair'), [1, 1, 1]);
+  const [s] = computeSlotFitScale([42, 78, 42], 'studentChair');
+  assert.ok(Math.abs(s - 0.01) < 1e-9);
+});
+
+test('student chair slot: the backrest is turned to the built-in side', async () => {
+  const { chairYawFromBackrest } = await import('./assets');
+  const dims = [0.4, 0.8, 0.4] as const;
+  for (const [x, z] of [[0, 0.18], [0, -0.18], [0.18, 0], [-0.18, 0]]) {
+    const yaw = chairYawFromBackrest(x, z, dims);
+    assert.ok(-x * Math.sin(yaw) + z * Math.cos(yaw) > 0.17, `${x},${z}`);
+  }
+  assert.equal(chairYawFromBackrest(0.01, -0.02, dims), 0);
+});

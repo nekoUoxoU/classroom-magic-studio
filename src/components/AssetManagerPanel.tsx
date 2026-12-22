@@ -23,6 +23,7 @@ import {
   evaluateAssetBudget,
   formatBytes,
 } from '../studio/assets';
+import type { SlotModelHistory } from '../studio/modelChoice';
 import { DESK_DIMENSIONS } from '../studio/presets';
 import {
   EXTERIOR_POSITION_RANGE,
@@ -88,6 +89,8 @@ interface AssetManagerPanelProps {
   onFocusInstance: (instanceId: string) => void;
   onRemoveInstance: (instanceId: string) => void;
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  loadingSlots?: Partial<Record<ReplacementSlot, string>>;
+  slotHistory?: SlotModelHistory;
   exteriorBuilding?: ExteriorBuildingSettings;
   onUpdateExteriorBuilding?: (patch: Partial<ExteriorBuildingSettings>) => void;
   slotAdjustments?: SlotAdjustmentMap;
@@ -171,6 +174,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onFocusInstance,
   onRemoveInstance,
   onReplaceSlot,
+  loadingSlots,
+  slotHistory,
   exteriorBuilding,
   onUpdateExteriorBuilding,
   slotAdjustments,
@@ -332,6 +337,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
           </div>
           <p className="text-[10px] text-zinc-400 mt-2 leading-relaxed">
             .glb 推奨。.gltf・.fbx はテクスチャ（.png/.jpg/.tga など）と一緒に選ぶか、フォルダごと・ZIPで読み込めます。Draco圧縮にも対応。
+            読み込んだモデルはこのブラウザの中だけに保存され、次に開いたときも使えます（外部には送信されません）。複数のモデルをまとめて選べます。
           </p>
         </div>
 
@@ -407,7 +413,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                           onClick={() => onRemoveAsset(asset.id)}
                           aria-label={`モデル「${asset.name}」を削除`}
                           className="p-1 text-zinc-400 hover:text-rose-400 rounded transition-colors cursor-pointer shrink-0"
-                          title="モデルを削除（置換スロットも標準に戻ります）"
+                          title="モデルをこのブラウザから削除（置換スロットも標準に戻ります）"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -636,7 +642,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
             <span>既存オブジェクトの置き換え</span>
           </h3>
           <p className="text-[10px] text-zinc-400 mt-1">
-            置き換え後も配置・カメラ・照明・蝋燭の炎と光はそのまま機能します
+            一度使ったモデルはボタンで標準と切り替えられます。向きや大きさの調整はモデルごとに覚えます。
           </p>
         </div>
 
@@ -644,6 +650,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
           {SLOT_ORDER.map((slot) => {
             const info = REPLACEMENT_SLOT_INFO[slot];
             const currentId = slotReplacements[slot] ?? '';
+            const loadingId = loadingSlots?.[slot];
+            const shownId = loadingId ?? currentId;
+            const usedModels = (slotHistory?.[slot] ?? []).flatMap((id) => assets.find((a) => a.id === id) ?? []);
             return (
               <div
                 key={slot}
@@ -667,9 +676,30 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   )}
                 </div>
 
+                {usedModels.length > 0 && (
+                  <div className="flex flex-wrap gap-1" role="group" aria-label={`${info.labelJa}のモデル`}>
+                    {[{ id: '', name: '標準' }, ...usedModels].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={shownId === m.id}
+                        onClick={() => onReplaceSlot(slot, m.id || null)}
+                        className={`flex items-center gap-1 px-2 py-1 text-[11px] rounded border cursor-pointer ${
+                          shownId === m.id
+                            ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                            : 'border-white/10 text-zinc-300 bg-[#12151c] hover:bg-[#222836]'
+                        }`}
+                      >
+                        {loadingId === m.id && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                        {m.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <select
                   id={`slot-select-${slot}`}
-                  value={currentId}
+                  value={shownId}
                   disabled={assets.length === 0 && !currentId}
                   onChange={(e) =>
                     onReplaceSlot(slot, e.target.value ? e.target.value : null)

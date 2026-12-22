@@ -63,7 +63,12 @@ export class AssetLibrary {
     const loaded = await loadModelFromFiles(fileList, options);
     const maxAniso = this.previewRenderer.capabilities.getMaxAnisotropy();
     const record = this.buildAssetRecord(loaded, maxAniso);
+    if (options.restore) {
+      record.meta = { ...options.restore };
+      this.removeAsset(record.meta.id);
+    }
     this.assets.set(record.meta.id, record);
+    if (options.restore) this.applyMaterialOverride(record.meta.id, record.meta.materialOverride);
     return record.meta;
   }
 
