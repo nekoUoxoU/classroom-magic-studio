@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { StudioOrbitControls } from './StudioOrbitControls';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
@@ -166,7 +166,8 @@ export class StudioEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private controls: OrbitControls;
+  private controls: StudioOrbitControls;
+  private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
   private textures: TextureBundle;
   private classroom: ClassroomRig;
@@ -336,7 +337,9 @@ export class StudioEngine {
     this.camera = new THREE.PerspectiveCamera(initPose.fov, width / height, 0.05, 155);
     this.camera.position.set(...initPose.position);
 
-    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls = new StudioOrbitControls(this.camera, canvas, {
+      surfaceDistance: (origin, dir) => this.firstSurfaceDistance(origin, dir),
+    });
     this.controls.target.set(...initPose.target);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = initialState.camera.damping;
@@ -1610,6 +1613,37 @@ export class StudioEngine {
       },
       false,
     );
+  }
+
+  /**
+   * Distance to the first visible, opaque surface along a ray (used so zooming in close
+   * stops in front of the desk instead of passing through it). Effects (additive or
+   * non-depth-writing materials), points and sprites are ignored.
+   */
+  private firstSurfaceDistance(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+    const rc = this.surfaceRaycaster;
+    rc.set(origin, dir);
+    rc.camera = this.camera; // sprites / lines need it to raycast
+    rc.near = 0;
+    rc.far = 4;
+    const hits = rc.intersectObjects(this.scene.children, true);
+    for (const hit of hits) {
+      const obj = hit.object as THREE.Mesh;
+      if (!obj.isMesh) continue;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      if (mats.every((m) => !m || !m.visible || m.blending === THREE.AdditiveBlending || !m.depthWrite)) {
+        continue;
+      }
+      let visible = true;
+      for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
+        if (!o.visible) {
+          visible = false;
+          break;
+        }
+      }
+      if (visible) return hit.distance;
+    }
+    return null;
   }
 
   private clampCameraInsideRoom(): void {
