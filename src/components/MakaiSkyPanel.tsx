@@ -100,6 +100,7 @@ export const MakaiSkyPanel: React.FC<MakaiSkyPanelProps> = ({ makai, onChange })
       </Sub>
 
       <Sub title="教室">
+        <Row id="makai-room-brightness" label="教室の明るさ" valueText={pct(m.roomBrightness)} value={m.roomBrightness} range={R.roomBrightness} step={0.05} onChange={(v) => onChange({ roomBrightness: v })} />
         <Row id="makai-room-tint" label="教室の赤み" valueText={pct(m.roomTint)} value={m.roomTint} range={R.roomTint} step={0.05} onChange={(v) => onChange({ roomTint: v })} />
       </Sub>
 

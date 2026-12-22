@@ -57,3 +57,9 @@ test('the default moon sits out of the windows (-X), above the horizon', () => {
 test('魔界 has an exterior mood without stars', () => {
   assert.equal(EXTERIOR_TIME_MOODS.makai.starAmount, 0);
 });
+
+test('教室の明るさ defaults to 1 and is clamped to its range', () => {
+  assert.equal(resolveMakaiSky(undefined).roomBrightness, 1);
+  assert.equal(resolveMakaiSky({ ...DEFAULT_MAKAI_SKY, roomBrightness: 9 }).roomBrightness, 2.5);
+  assert.equal(resolveMakaiSky({ ...DEFAULT_MAKAI_SKY, roomBrightness: 0 }).roomBrightness, 0.3);
+});
