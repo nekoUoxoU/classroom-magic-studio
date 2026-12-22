@@ -22,7 +22,8 @@ test('the chalkboard is in front of the middle pillar and the green board behind
   const [cbMin, cbMax] = span(CORRIDOR_WALL_RECTS.chalkboard);
   const [bbMin, bbMax] = span(CORRIDOR_WALL_RECTS.bulletinBoard);
   assert.equal(middle.z, 0);
-  assert.ok(cbMax < middleSeg.zMin - 0.05, `chalkboard ends at ${cbMax}`);
+  // The chalkboard runs right up to the middle pillar, leaving no strip of bare wall.
+  assert.ok(Math.abs(cbMax - middleSeg.zMin) < 1e-9, `chalkboard ends at ${cbMax}`);
   assert.ok(bbMin > middleSeg.zMax + 0.05, `board starts at ${bbMin}`);
   assert.ok(cbMin < 0 && bbMax > 0);
 });
@@ -32,26 +33,35 @@ test('corridor boards stay clear of the pillars, doors and the wainscot', () => 
     const [zMin, zMax] = span(board);
     for (const p of corridorPillars) {
       for (const seg of p.segments) {
-        const overlapZ = zMax > seg.zMin && zMin < seg.zMax;
+        const overlapZ = zMax > seg.zMin + 1e-9 && zMin < seg.zMax - 1e-9;
         assert.ok(!overlapZ, `${board.id} overlaps pillar ${p.id}`);
       }
     }
     for (const door of Object.values(CORRIDOR_DOOR_RECTS)) {
       assert.ok(!wallRectsOverlap(board, door, 0.1), `${board.id} too close to ${door.id}`);
     }
-    // Chalk tray hangs 3.4 cm below the frame; everything stays above the wainscot cap.
-    const trayDrop = board.id === 'corridorChalkboard' ? 0.026 : 0;
-    assert.ok(board.y - board.height / 2 - trayDrop > CORRIDOR_WALL_WAINSCOT_TOP);
+    // Both boards stand right on the wainscot cap (no gap, no overlap).
+    assert.ok(Math.abs(board.y - board.height / 2 - CORRIDOR_WALL_WAINSCOT_TOP) < 1e-9);
     assert.ok(board.y + board.height / 2 < CLASSROOM_DIMENSIONS.height - 0.4);
   }
 });
 
-test('the 2.10 m chalkboard leaves the attendance rack where it is', () => {
-  assert.equal(CORRIDOR_WALL_RECTS.chalkboard.width, 2.1);
+test('both corridor boards have the same height and top', () => {
+  const { chalkboard: cb, bulletinBoard: bb } = CORRIDOR_WALL_RECTS;
+  assert.equal(cb.height, bb.height);
+  assert.equal(cb.y, bb.y);
+});
+
+test('the attendance rack hangs beside the front door, clear of the chalkboard and pillars', () => {
   const rack = SCHOOL_EQUIPMENT_LOCATIONS.attendanceRack;
   // Rack: ledge 0.42 wide along the wall, clipboard top ≈ y + 0.25.
   const rackRect = { id: 'rack', x: rack.z, y: rack.y + 0.04, width: 0.44, height: 0.36 };
   assert.ok(!wallRectsOverlap(CORRIDOR_WALL_RECTS.chalkboard, rackRect, 0.1));
+  assert.ok(!wallRectsOverlap(CORRIDOR_DOOR_RECTS.frontDoor, rackRect, 0.05));
+  const [rMin, rMax] = span(rackRect);
+  for (const p of corridorPillars) {
+    for (const seg of p.segments) assert.ok(rMax < seg.zMin || rMin > seg.zMax, p.id);
+  }
 });
 
 test('boards are thinner than the pillars stand out, so nothing pokes past them', () => {

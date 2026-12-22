@@ -90,8 +90,8 @@ export function buildCorridorWallBoards(
     chalkboardGroup.add(rail);
   }
 
-  // Chalk tray along the bottom rail, with an eraser and two chalk sticks.
-  const trayY = -cbRect.height / 2 - 0.016 + 0.006;
+  // Chalk tray in front of the bottom rail, resting on the wainscot cap, with an eraser and chalk.
+  const trayY = -cbRect.height / 2 + 0.016;
   const tray = new THREE.Mesh(
     track(new THREE.BoxGeometry(cbRect.width - 0.04, 0.032, 0.11)),
     aluminumFrameMat,
@@ -102,15 +102,15 @@ export function buildCorridorWallBoards(
   chalkboardGroup.add(tray);
 
   const eraser = new THREE.Mesh(track(new THREE.BoxGeometry(0.14, 0.035, 0.055)), darkMetalMat);
-  eraser.position.set(0.52, trayY + 0.034, 0.07);
+  eraser.position.set(0.9, trayY + 0.034, 0.07);
   eraser.castShadow = true;
   chalkboardGroup.add(eraser);
 
   const chalkMat = track(new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.9 }));
   const chalkGeo = track(new THREE.CylinderGeometry(0.006, 0.006, 0.065, 8));
   for (const [cx, rot] of [
-    [-0.38, 0.2],
-    [-0.31, -0.12],
+    [-0.62, 0.2],
+    [-0.55, -0.12],
   ] as const) {
     const stick = new THREE.Mesh(chalkGeo, chalkMat);
     stick.rotation.z = Math.PI / 2 + rot;

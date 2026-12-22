@@ -111,14 +111,36 @@ export const CORRIDOR_DOOR_RECTS = {
   rearDoor: { id: 'rearDoor', x: 4.5, y: 1.12, width: 1.28, height: 2.24 },
 } as const satisfies Record<string, WallRect2D>;
 
+/** Shared top and bottom of both corridor boards: they stand right on the wainscot cap. */
+const CORRIDOR_BOARD_BOTTOM = CORRIDOR_WALL_WAINSCOT_TOP;
+const CORRIDOR_BOARD_TOP = 2.37;
+const CORRIDOR_BOARD_HEIGHT = CORRIDOR_BOARD_TOP - CORRIDOR_BOARD_BOTTOM;
+const CORRIDOR_BOARD_CENTER_Y = (CORRIDOR_BOARD_TOP + CORRIDOR_BOARD_BOTTOM) / 2;
+
+/** Front-half chalkboard span along the wall: from beside the front door up to the middle pillar. */
+const CORRIDOR_CHALKBOARD_Z_MIN = -3.71;
+const CORRIDOR_CHALKBOARD_Z_MAX = -0.3; // the middle pillar's front face
+
 /**
- * Boards on the corridor wall. The chalkboard (front half) is 2.10 m wide so it leaves the
- * attendance rack (z = -1.46..-1.04) where it is; the green board fills most of the rear half.
+ * Boards on the corridor wall, both the same height and resting on the wainscot. The chalkboard
+ * (front half) runs right up to the middle pillar; the green board fills most of the rear half.
  * Sizes include the frame.
  */
 export const CORRIDOR_WALL_RECTS = {
-  chalkboard: { id: 'corridorChalkboard', x: -2.66, y: 1.7, width: 2.1, height: 1.28 },
-  bulletinBoard: { id: 'corridorBulletinBoard', x: 2.08, y: 1.72, width: 2.7, height: 1.3 },
+  chalkboard: {
+    id: 'corridorChalkboard',
+    x: (CORRIDOR_CHALKBOARD_Z_MIN + CORRIDOR_CHALKBOARD_Z_MAX) / 2,
+    y: CORRIDOR_BOARD_CENTER_Y,
+    width: CORRIDOR_CHALKBOARD_Z_MAX - CORRIDOR_CHALKBOARD_Z_MIN,
+    height: CORRIDOR_BOARD_HEIGHT,
+  },
+  bulletinBoard: {
+    id: 'corridorBulletinBoard',
+    x: 2.08,
+    y: CORRIDOR_BOARD_CENTER_Y,
+    width: 2.7,
+    height: CORRIDOR_BOARD_HEIGHT,
+  },
 } as const satisfies Record<string, WallRect2D>;
 
 /** How far each corridor board reaches into the room from the wall surface (m). */
@@ -612,7 +634,8 @@ export const SCHOOL_EQUIPMENT_LOCATIONS = {
   umbrellaStand: { x: 4.70, y: 0, z: -3.48 },
   spareChairs: { x: 4.63, y: 0, z: 2.25 },
   cardboardBoxStack: { x: -4.34, y: 0, z: 6.14 },
-  attendanceRack: { x: 4.865, y: 1.24, z: -1.25 },
+  // Beside the front door (the corridor chalkboard now fills the wall where it used to hang).
+  attendanceRack: { x: 4.865, y: 1.24, z: -5.6 },
 } as const;
 
 
