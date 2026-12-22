@@ -127,3 +127,10 @@ test('replacement tweaks: defaults keep the automatic fit, values are clamped', 
   });
   assert.ok(ADJUSTABLE_SLOTS.includes('studentDesk') && ADJUSTABLE_SLOTS.includes('studentChair'));
 });
+
+test('candle flame offset: defaults to the automatic spot, values are clamped', async () => {
+  const { resolveCandleFlameOffset } = await import('./assets');
+  assert.deepEqual(resolveCandleFlameOffset(undefined), { x: 0, y: 0, z: 0 });
+  assert.deepEqual(resolveCandleFlameOffset({ x: 1, y: -1, z: Number.NaN }), { x: 0.05, y: -0.15, z: 0 });
+  assert.deepEqual(resolveCandleFlameOffset({ x: -0.01, y: 0.02, z: 0.03 }), { x: -0.01, y: 0.02, z: 0.03 });
+});

@@ -17,6 +17,7 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   SkyboxAssetMeta,
+  CandleFlameOffset,
   SlotAdjustmentMap,
   SlotReplacementMap,
   StudioState,
@@ -68,6 +69,7 @@ interface StudioViewportProps {
   placedInstances: PlacedAssetInstance[];
   slotReplacements: SlotReplacementMap;
   slotAdjustments?: SlotAdjustmentMap;
+  candleFlameOffset?: CandleFlameOffset;
   isPanelOpen: boolean;
   onTogglePanel: () => void;
   onSelectCameraMode: (mode: CameraMode) => void;
@@ -85,6 +87,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   placedInstances,
   slotReplacements,
   slotAdjustments,
+  candleFlameOffset,
   isPanelOpen,
   onTogglePanel,
   onSelectCameraMode,
@@ -182,6 +185,10 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
     // Re-apply tweaks after a replacement so new copies get them too.
     if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);
   }, [slotReplacements]);
+
+  useEffect(() => {
+    engineRef.current?.syncCandleFlameOffset(candleFlameOffset);
+  }, [candleFlameOffset]);
 
   useEffect(() => {
     if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);

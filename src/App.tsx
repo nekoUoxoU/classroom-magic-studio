@@ -6,6 +6,7 @@ import { type StudioEngineApi, StudioViewport } from './components/StudioViewpor
 import {
   DEFAULT_MATERIAL_OVERRIDE,
   DEFAULT_SLOT_ADJUSTMENT,
+  resolveCandleFlameOffset,
   resolveSlotAdjustment,
   DEFAULT_SLOT_REPLACEMENTS,
   clampMaterialOverride,
@@ -92,6 +93,7 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   ReplacementSlot,
+  CandleFlameOffset,
   SlotAdjustment,
   SlotAdjustmentMap,
   SchoolPropsSettings,
@@ -845,6 +847,11 @@ export default function App() {
     [],
   );
 
+  const [candleFlameOffset, setCandleFlameOffset] = useState<CandleFlameOffset>(() => resolveCandleFlameOffset(undefined));
+  const handleAdjustCandleFlame = useCallback((patch: Partial<CandleFlameOffset> | null) => {
+    setCandleFlameOffset((prev) => resolveCandleFlameOffset(patch === null ? undefined : { ...prev, ...patch }));
+  }, []);
+
   const [slotAdjustments, setSlotAdjustments] = useState<SlotAdjustmentMap>({});
   const handleAdjustSlot = useCallback(
     (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => {
@@ -1036,6 +1043,7 @@ export default function App() {
         placedInstances={placedInstances}
         slotReplacements={slotReplacements}
         slotAdjustments={slotAdjustments}
+        candleFlameOffset={candleFlameOffset}
         isPanelOpen={isPanelOpen}
         onTogglePanel={() => setIsPanelOpen((o) => !o)}
         onSelectCameraMode={handleSelectCameraMode}
@@ -1171,6 +1179,8 @@ export default function App() {
         onReplaceSlot={handleReplaceSlot}
         slotAdjustments={slotAdjustments}
         onAdjustSlot={handleAdjustSlot}
+        candleFlameOffset={candleFlameOffset}
+        onAdjustCandleFlame={handleAdjustCandleFlame}
         skyboxAssets={skyboxAssets}
         isSkyboxLoading={isSkyboxLoading}
         skyboxError={skyboxError}

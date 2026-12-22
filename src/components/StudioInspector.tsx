@@ -79,6 +79,7 @@ import type {
   QualityPreset,
   ReplacementSlot,
   SlotAdjustment,
+  CandleFlameOffset,
   SlotAdjustmentMap,
   SchoolPropsSettings,
   PosterSettings,
@@ -193,6 +194,8 @@ interface StudioInspectorProps {
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
   slotAdjustments?: SlotAdjustmentMap;
   onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
+  candleFlameOffset?: CandleFlameOffset;
+  onAdjustCandleFlame?: (patch: Partial<CandleFlameOffset> | null) => void;
   // Skybox & HDRI props
   skyboxAssets: SkyboxAssetMeta[];
   isSkyboxLoading: boolean;
@@ -427,6 +430,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onReplaceSlot,
   slotAdjustments,
   onAdjustSlot,
+  candleFlameOffset,
+  onAdjustCandleFlame,
   skyboxAssets,
   isSkyboxLoading,
   skyboxError,
@@ -2167,6 +2172,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onReplaceSlot={onReplaceSlot}
             slotAdjustments={slotAdjustments}
             onAdjustSlot={onAdjustSlot}
+            candleFlameOffset={candleFlameOffset}
+            onAdjustCandleFlame={onAdjustCandleFlame}
           />
         )}
       </div>

@@ -98,6 +98,13 @@ export interface SlotAdjustment {
 
 export type SlotAdjustmentMap = Partial<Record<ReplacementSlot, SlotAdjustment>>;
 
+/** Where the flame sits on a replacement candle model, relative to the automatic spot (top centre of the model). Metres. */
+export interface CandleFlameOffset {
+  x: number; // left / right, -0.05..0.05
+  y: number; // height, -0.15..0.15
+  z: number; // front / back, -0.05..0.05
+}
+
 export interface Vec3Tuple {
   0: number;
   1: number;

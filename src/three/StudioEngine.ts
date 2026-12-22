@@ -13,6 +13,8 @@ import {
   DEFAULT_SLOT_REPLACEMENTS,
   ADJUSTABLE_SLOTS,
   computeSlotFitScale,
+  DEFAULT_CANDLE_FLAME_OFFSET,
+  resolveCandleFlameOffset,
   resolveSlotAdjustment,
 } from '../studio/assets';
 import {
@@ -100,6 +102,7 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   ReplacementSlot,
+  CandleFlameOffset,
   SlotAdjustment,
   SlotAdjustmentMap,
   SkyboxAssetMeta,
@@ -117,7 +120,7 @@ import { ExteriorSystem } from './ExteriorSystem';
 import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
-import { type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
+import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
   createStudioTextures,
@@ -1537,23 +1540,14 @@ export class StudioEngine {
 
     if (slot === 'candle') {
       const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
-      for (const c of this.classroom.candles) {
+      this.classroom.candles.forEach((c, idx) => {
         this.clearGroupChildren(c.customBodyAnchor);
-        if (!record) {
+        this.candleCustomTopY[idx] = null;
+        const clone = record ? this.assetLibrary.cloneTemplate(record.meta.id) : null;
+        if (!record || !clone) {
           c.defaultBodyGroup.visible = true;
-          c.flameGroup.position.y = c.baseY;
-          c.smokePoints.position.copy(c.wickTipPos);
-          c.light.position.y = c.baseY + 0.048;
-          continue;
-        }
-
-        const clone = this.assetLibrary.cloneTemplate(record.meta.id);
-        if (!clone) {
-          c.defaultBodyGroup.visible = true;
-          c.flameGroup.position.y = c.baseY;
-          c.smokePoints.position.copy(c.wickTipPos);
-          c.light.position.y = c.baseY + 0.048;
-          continue;
+          this.placeCandleFlame(c, idx);
+          return;
         }
 
         const dims = record.meta.stats.dimensions;
@@ -1562,12 +1556,46 @@ export class StudioEngine {
         c.customBodyAnchor.add(clone);
         c.defaultBodyGroup.visible = false;
 
-        const localTopY = Math.max(0.025, dims[1] * scale[1]) + 0.002;
-        c.flameGroup.position.y = localTopY;
-        c.smokePoints.position.set(0, localTopY + (c.wickTipPos.y - c.baseY), 0);
-        c.light.position.y = localTopY + 0.048;
-      }
+        // Top of the model in the candle's own space (works when the model's origin is not at its base).
+        c.group.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(c.customBodyAnchor);
+        let topY = dims[1] * scale[1];
+        if (!box.isEmpty()) {
+          box.applyMatrix4(new THREE.Matrix4().copy(c.group.matrixWorld).invert());
+          topY = box.max.y;
+        }
+        this.candleCustomTopY[idx] = Math.max(0.025, topY) + 0.002;
+        this.placeCandleFlame(c, idx);
+      });
     }
+  }
+
+  /** Flame spot on each replacement candle model (null = the built-in candle). */
+  private candleCustomTopY: (number | null)[] = [];
+  private candleFlameOffset: CandleFlameOffset = { ...DEFAULT_CANDLE_FLAME_OFFSET };
+
+  /** Puts the flame, its smoke and its light on the wick: the built-in candle, or a replacement model plus the user's offset. */
+  private placeCandleFlame(c: CandleRig, idx: number): void {
+    const topY = this.candleCustomTopY[idx] ?? null;
+    const o = topY === null ? DEFAULT_CANDLE_FLAME_OFFSET : this.candleFlameOffset;
+    const flameY = (topY ?? c.baseY) + o.y;
+    c.flameGroup.position.set(o.x, flameY, o.z);
+    c.smokePoints.position.set(
+      c.wickTipPos.x + o.x,
+      flameY + (c.wickTipPos.y - c.baseY),
+      c.wickTipPos.z + o.z,
+    );
+    c.light.position.set(c.defaultLightPos.x + o.x, flameY + (c.defaultLightPos.y - c.baseY), c.defaultLightPos.z + o.z);
+    this.classroom.ritualPaperRig.markCircleShadowDirty();
+  }
+
+  /** Moves the flame on replacement candle models (no effect on the built-in candle). */
+  public syncCandleFlameOffset(offset: Partial<CandleFlameOffset> | undefined): void {
+    const next = resolveCandleFlameOffset(offset);
+    const prev = this.candleFlameOffset;
+    if (next.x === prev.x && next.y === prev.y && next.z === prev.z) return;
+    this.candleFlameOffset = next;
+    this.classroom.candles.forEach((c, idx) => this.placeCandleFlame(c, idx));
   }
 
   /** Point the camera straight at a poster. */
@@ -1722,8 +1750,8 @@ export class StudioEngine {
         c.waxMaterial.emissiveIntensity = 0;
         c.laggedTiltX = 0;
         c.laggedTiltZ = 0;
-        c.light.position.x = c.defaultLightPos.x;
-        c.light.position.z = c.defaultLightPos.z;
+        c.light.position.x = c.defaultLightPos.x + c.flameGroup.position.x;
+        c.light.position.z = c.defaultLightPos.z + c.flameGroup.position.z;
         continue;
       }
 

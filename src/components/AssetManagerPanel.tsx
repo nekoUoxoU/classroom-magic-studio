@@ -17,6 +17,8 @@ import {
   DEFAULT_MATERIAL_OVERRIDE,
   ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
+  CANDLE_FLAME_OFFSET_LIMITS,
+  resolveCandleFlameOffset,
   resolveSlotAdjustment,
   evaluateAssetBudget,
   formatBytes,
@@ -51,6 +53,7 @@ import type {
   SlotReplacementMap,
   ExteriorBuildingSettings,
   SlotAdjustment,
+  CandleFlameOffset,
   SlotAdjustmentMap,
 } from '../studio/types';
 
@@ -89,6 +92,8 @@ interface AssetManagerPanelProps {
   onUpdateExteriorBuilding?: (patch: Partial<ExteriorBuildingSettings>) => void;
   slotAdjustments?: SlotAdjustmentMap;
   onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
+  candleFlameOffset?: CandleFlameOffset;
+  onAdjustCandleFlame?: (patch: Partial<CandleFlameOffset> | null) => void;
 }
 
 const SLOT_ORDER: ReplacementSlot[] = [
@@ -170,6 +175,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onUpdateExteriorBuilding,
   slotAdjustments,
   onAdjustSlot,
+  candleFlameOffset,
+  onAdjustCandleFlame,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -743,6 +750,59 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                           className="text-[10px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
                         >
                           調整を戻す
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {slot === 'candle' && currentId && onAdjustCandleFlame && (() => {
+                  const f = resolveCandleFlameOffset(candleFlameOffset);
+                  const h = CANDLE_FLAME_OFFSET_LIMITS.horizontal;
+                  const v = CANDLE_FLAME_OFFSET_LIMITS.vertical;
+                  const cm = (m: number) => `${m >= 0 ? '+' : ''}${(m * 100).toFixed(1)} cm`;
+                  return (
+                    <div className="pt-1.5 border-t border-white/8 space-y-1">
+                      <span className="text-[11px] text-zinc-300">炎の位置</span>
+                      <MiniSlider
+                        id="candle-flame-y"
+                        label="高さ（上下）"
+                        valueText={cm(f.y)}
+                        value={f.y}
+                        min={-v}
+                        max={v}
+                        step={0.001}
+                        onChange={(val) => onAdjustCandleFlame({ y: val })}
+                      />
+                      <MiniSlider
+                        id="candle-flame-x"
+                        label="左右"
+                        valueText={cm(f.x)}
+                        value={f.x}
+                        min={-h}
+                        max={h}
+                        step={0.001}
+                        onChange={(val) => onAdjustCandleFlame({ x: val })}
+                      />
+                      <MiniSlider
+                        id="candle-flame-z"
+                        label="前後"
+                        valueText={cm(f.z)}
+                        value={f.z}
+                        min={-h}
+                        max={h}
+                        step={0.001}
+                        onChange={(val) => onAdjustCandleFlame({ z: val })}
+                      />
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] text-zinc-500">
+                          4本すべての炎・光・煙が一緒に動きます。0 は自動の位置（モデルの上端）です。炎の大きさは「CANDLES」タブの「炎のサイズ」で変えられます。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onAdjustCandleFlame(null)}
+                          className="text-[10px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          位置を戻す
                         </button>
                       </div>
                     </div>

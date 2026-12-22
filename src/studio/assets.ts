@@ -15,6 +15,7 @@ import type {
   ImportedAssetMeta,
   PlacedAssetInstance,
   ReplacementSlot,
+  CandleFlameOffset,
   SlotAdjustment,
   SlotReplacementMap,
 } from './types';
@@ -96,6 +97,20 @@ export function resolveSlotAdjustment(a: Partial<SlotAdjustment> | undefined): S
     rotationDeg: ((Math.round(num(merged.rotationDeg, 0)) % 360) + 360) % 360,
     scale: clamp(num(merged.scale, 1), 0.25, 3),
     offsetY: clamp(num(merged.offsetY, 0), -0.5, 0.5),
+  };
+}
+
+export const DEFAULT_CANDLE_FLAME_OFFSET: CandleFlameOffset = { x: 0, y: 0, z: 0 };
+export const CANDLE_FLAME_OFFSET_LIMITS = { horizontal: 0.05, vertical: 0.15 } as const;
+
+export function resolveCandleFlameOffset(o: Partial<CandleFlameOffset> | undefined): CandleFlameOffset {
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const h = CANDLE_FLAME_OFFSET_LIMITS.horizontal;
+  const v = CANDLE_FLAME_OFFSET_LIMITS.vertical;
+  return {
+    x: clamp(num(o?.x), -h, h),
+    y: clamp(num(o?.y), -v, v),
+    z: clamp(num(o?.z), -h, h),
   };
 }
 
