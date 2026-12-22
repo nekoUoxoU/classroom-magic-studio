@@ -144,7 +144,22 @@ export interface SceneSettings {
   ritualOffsetX?: number;
   /** Ritual set offset front/back in metres (-0.4 to 0.4). Optional: older settings stay at 0. */
   ritualOffsetZ?: number;
+  /**
+   * Desk the ritual props (paper + 4 candles) sit on, without moving any desk or chair:
+   * the ritual desk (default) or one of its four grid neighbours. Optional: older settings
+   * stay on the ritual desk.
+   */
+  ritualPropsDesk?: RitualPropsDeskChoice;
+  /**
+   * Show the ritual props (paper / magic circle + 4 candles) wherever they are placed.
+   * Hiding them keeps their placement and the burn / spin progress. Optional: older
+   * settings show them.
+   */
+  showRitualProps?: boolean;
 }
+
+/** Where the ritual props sit: the ritual desk or the neighbouring desk in that direction. */
+export type RitualPropsDeskChoice = 'ritual' | 'front' | 'back' | 'window' | 'corridor';
 
 export type WindStrengthPreset = 'weak' | 'medium' | 'strong';
 

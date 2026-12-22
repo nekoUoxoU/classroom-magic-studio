@@ -49,6 +49,12 @@ import {
   getRitualOffset,
   isRitualOffsetZero,
 } from '../studio/ritualPlacement';
+import {
+  RITUAL_PROPS_DESK_LABELS,
+  getNeighbourDeskCell,
+  getRitualPropsDesk,
+} from '../studio/ritualProps';
+import type { RitualPropsDeskChoice } from '../studio/types';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
@@ -463,6 +469,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     : 1;
   // Missing offsets (older settings) show as the original position
   const ritualOffset = getRitualOffset(state.scene);
+  const ritualPropsDesk = getRitualPropsDesk(state.scene);
 
   const handleBookmarkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -547,8 +554,16 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <ToggleRow
                   id="toggle-ritual-chair"
                   label="儀式用机の椅子を表示"
+                  description="儀式セットが置かれている机の椅子に適用されます"
                   checked={state.scene.showRitualChair}
                   onChange={(v) => onUpdateScene({ showRitualChair: v })}
+                />
+                <ToggleRow
+                  id="toggle-ritual-props"
+                  label="儀式セット（紙と蝋燭）を表示"
+                  description="非表示にしても置き場所や出現・燃焼の進み具合はそのままです"
+                  checked={state.scene.showRitualProps !== false}
+                  onChange={(v) => onUpdateScene({ showRitualProps: v })}
                 />
                 <ToggleRow
                   id="toggle-chalkboard-notes"
@@ -593,6 +608,64 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   元の位置へ戻す
                 </button>
               )}
+              {ritualPropsDesk !== 'ritual' && (
+                <p className="text-[10px] text-amber-300/80">
+                  紙と蝋燭がある{RITUAL_PROPS_DESK_LABELS[ritualPropsDesk]}の机と椅子を、紙と蝋燭ごと動かします。
+                </p>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <h3 className="text-xs font-semibold text-zinc-200">紙と蝋燭だけを隣の机へ</h3>
+              <p className="text-[11px] text-zinc-400">
+                魔法陣の紙と4本の蝋燭を、並びを保ったまま隣の机の上へ移します。机と椅子は動きません。
+              </p>
+              <div
+                className="grid grid-cols-3 gap-1.5 max-w-[260px] mx-auto"
+                role="group"
+                aria-label="紙と蝋燭を置く机"
+              >
+                {(
+                  [
+                    null,
+                    'front',
+                    null,
+                    'window',
+                    'ritual',
+                    'corridor',
+                    null,
+                    'back',
+                    null,
+                  ] as Array<RitualPropsDeskChoice | null>
+                ).map((choice, i) => {
+                  if (!choice) return <div key={`gap-${i}`} />;
+                  const active = ritualPropsDesk === choice;
+                  const available = choice === 'ritual' || getNeighbourDeskCell(choice) !== null;
+                  const label = choice === 'ritual' ? '儀式机に戻す' : RITUAL_PROPS_DESK_LABELS[choice];
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      id={`btn-ritual-props-desk-${choice}`}
+                      aria-pressed={active}
+                      disabled={!available}
+                      onClick={() => onUpdateScene({ ritualPropsDesk: choice })}
+                      className={`py-1.5 px-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        active
+                          ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                          : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-zinc-500 text-center">
+                {ritualPropsDesk === 'ritual'
+                  ? '現在: 儀式机の上'
+                  : `現在: ${RITUAL_PROPS_DESK_LABELS[ritualPropsDesk]}の机の上`}
+              </p>
             </div>
 
             <div className="pt-2 border-t border-white/10">

@@ -31,11 +31,8 @@ import {
   resolveCameraVignette,
 } from '../studio/presets';
 import { computeEffectiveFogDensity } from '../studio/exterior';
-import {
-  computeRitualChairWorldPos,
-  computeRitualDeskWorldPos,
-  getRitualOffset,
-} from '../studio/ritualPlacement';
+import { computeRitualFramingOffset } from '../studio/ritualProps';
+import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
 import {
   applyCandleTargetLit,
   evaluateCandleVisuals,
@@ -217,6 +214,8 @@ export class StudioEngine {
   private state: StudioState;
   /** False until the ritual set offset has been applied once (constructor). */
   private ritualSetPlaced = false;
+  /** Desk the ritual props were last placed on ('ritual' or 'col,row'); null before the first apply. */
+  private ritualPropsDeskKey: string | null = null;
   private bayCurrentOpenness: number[];
   private curtainWindElapsedSec = 0;
   private curtainWindEnvelope = 0;
@@ -335,7 +334,7 @@ export class StudioEngine {
     const initPose = computeCameraPoseForMode(
       initialState.camera.mode,
       initialState.camera.fov,
-      getRitualOffset(initialState.scene),
+      computeRitualFramingOffset(initialState.scene),
     );
     this.camera = new THREE.PerspectiveCamera(initPose.fov, width / height, 0.05, 155);
     this.camera.position.set(...initPose.position);
@@ -741,9 +740,10 @@ export class StudioEngine {
     this.sunShadowDirty = true;
 
     // 1. SCENE controls
-    this.classroom.otherDesksGroup.visible = nextState.scene.showOtherDesks;
-    this.classroom.ritualChairGroup.visible = nextState.scene.showRitualChair;
     this.applyRitualSetOffset(nextState);
+    // After the set offset: places the props and sets which desks / chairs / props are shown
+    // (show other desks, show ritual chair, show ritual props).
+    this.applyRitualPropsPlacement(nextState);
     this.classroom.curtainsGroup.visible = nextState.scene.showCurtains;
 
     // Curtains: 1-8 panels on the 4 windows (older settings: count clamped, width ignored)
@@ -992,36 +992,60 @@ export class StudioEngine {
     const pose = computeCameraPoseForMode(
       mode,
       this.state.camera.fov,
-      getRitualOffset(this.state.scene),
+      computeRitualFramingOffset(this.state.scene),
     );
     this.moveCameraToPose(pose, instant);
   }
 
   /**
-   * Moves the ritual set (desk + paper / magic circle / candles, which are its children, and
-   * the ritual chair) to its offset. When the camera is in one of the ritual-desk framings
-   * (not free, no bookmark), the framing follows the set.
+   * Applies the desk position adjustment (ritual set offset) to the desk the props are on
+   * (see placeRitualDeskOffset): the ritual desk and chair while the props are on it, or the
+   * neighbouring desk and its chair holding the props. When the camera is in one of the
+   * ritual-desk framings (not free, no bookmark), the framing follows the ritual set.
    */
   private applyRitualSetOffset(nextState: StudioState): void {
-    const offset = getRitualOffset(nextState.scene);
     const deskGroup = this.classroom.ritualDeskGroup;
-    const [dx, dy, dz] = computeRitualDeskWorldPos(offset);
+    const prevX = deskGroup.position.x;
+    const prevZ = deskGroup.position.z;
+    const offset = placeRitualDeskOffset(this.classroom, nextState.scene);
     const moved =
-      Math.abs(deskGroup.position.x - dx) > 1e-6 || Math.abs(deskGroup.position.z - dz) > 1e-6;
+      Math.abs(deskGroup.position.x - prevX) > 1e-6 || Math.abs(deskGroup.position.z - prevZ) > 1e-6;
     if (!moved) {
       this.ritualSetPlaced = true;
       return;
     }
 
-    deskGroup.position.set(dx, dy, dz);
-    this.classroom.ritualChairGroup.position.set(...computeRitualChairWorldPos(offset));
-
     // The constructor's initial camera pose already includes the offset.
     const isInitialApply = !this.ritualSetPlaced;
     this.ritualSetPlaced = true;
     const cam = nextState.camera;
-    if (!isInitialApply && cam.mode !== 'free' && cam.activeBookmarkId === null) {
-      this.moveCameraToPose(computeCameraPoseForMode(cam.mode, cam.fov, offset), true);
+    // The fixed framings look at the desk the props are on; while that is the ritual desk
+    // this is exactly the ritual set offset (unchanged behaviour). When the props sit on a
+    // neighbouring desk, the ritual desk returning home leaves the framing where it is.
+    const framing = computeRitualFramingOffset(nextState.scene);
+    const framingFollowsSet = Math.abs(framing.x - offset.x) < 1e-9 && Math.abs(framing.z - offset.z) < 1e-9;
+    if (framingFollowsSet && !isInitialApply && cam.mode !== 'free' && cam.activeBookmarkId === null) {
+      this.moveCameraToPose(computeCameraPoseForMode(cam.mode, cam.fov, framing), true);
+    }
+  }
+
+  /**
+   * Puts the ritual props on the chosen desk and applies "show other desks" (see
+   * placeRitualProps). The fixed camera framings follow the props like they follow the ritual
+   * set offset (never in free mode or while a bookmark is active).
+   */
+  private applyRitualPropsPlacement(nextState: StudioState): void {
+    const key = placeRitualProps(this.classroom, nextState.scene);
+    const isInitialApply = this.ritualPropsDeskKey === null;
+    const changed = this.ritualPropsDeskKey !== key;
+    this.ritualPropsDeskKey = key;
+    if (!changed || isInitialApply) return;
+    const cam = nextState.camera;
+    if (cam.mode !== 'free' && cam.activeBookmarkId === null) {
+      this.moveCameraToPose(
+        computeCameraPoseForMode(cam.mode, cam.fov, computeRitualFramingOffset(nextState.scene)),
+        true,
+      );
     }
   }
 
