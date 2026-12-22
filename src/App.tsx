@@ -56,6 +56,7 @@ import {
 } from './studio/candleSequence';
 import type { CandleSequencePlaybackState } from './components/CandleSequencePanel';
 import { clampSchoolPropsSettings } from './studio/schoolProps';
+import { loadSavedPosterSettings, savePosterSettings } from './studio/posters/settings';
 import {
   clampCurtainWindSettings,
   clampWindowSettings,
@@ -120,6 +121,7 @@ export default function App() {
   const [state, setState] = useState<StudioState>(() => ({
     ...DEFAULT_STUDIO_STATE,
     skybox: loadSavedSkyboxSettings(),
+    posters: loadSavedPosterSettings(),
   }));
   const [activeTab, setActiveTab] = useState<InspectorTab>('CAMERA');
   const [isPanelOpen, setIsPanelOpen] = useState(() =>
@@ -167,6 +169,14 @@ export default function App() {
     useState<MagicBurnRuntimeState>(() => createInitialMagicBurnRuntime());
 
   const engineApiRef = useRef<StudioEngineApi | null>(null);
+
+  // Posters are kept in localStorage (layout only; uploaded pictures live in IndexedDB).
+  const postersSaveRef = useRef(state.posters);
+  useEffect(() => {
+    if (postersSaveRef.current === state.posters) return;
+    postersSaveRef.current = state.posters;
+    if (state.posters) savePosterSettings(state.posters);
+  }, [state.posters]);
   const candleLitRef = useRef(state.candles.individualLit);
   candleLitRef.current = state.candles.individualLit;
 
@@ -1046,6 +1056,8 @@ export default function App() {
         onUpdateScene={(patch) =>
           setState((prev) => ({ ...prev, scene: { ...prev.scene, ...patch } }))
         }
+        onUpdatePosters={(posters) => setState((prev) => ({ ...prev, posters }))}
+        onFocusPoster={(id) => engineApiRef.current?.focusOnPoster(id)}
         onUpdateSchoolProps={(patch) =>
           setState((prev) => ({
             ...prev,

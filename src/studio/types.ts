@@ -464,6 +464,67 @@ export interface ExteriorSettings {
   makai?: MakaiSkySettings;
 }
 
+// ---------------------------------------------------------------------------
+// Posters (掲示物) that can be added, moved and removed
+// ---------------------------------------------------------------------------
+
+export type PosterKind =
+  | 'kofuneMap'
+  | 'schoolMap'
+  | 'yearCalendar'
+  | 'annualEvents'
+  | 'trafficSafety'
+  | 'colorPoster';
+
+/** Wall areas posters can go on (see studio/posters/layout.ts for their sizes). */
+export type PosterSurfaceId =
+  | 'corridorBoard'
+  | 'rearWallLeft'
+  | 'rearAboveShelf'
+  | 'rearBoard'
+  | 'frontLeftBoard'
+  | 'frontRightBoard';
+
+export type PosterPinStyle =
+  | 'pushpinRed'
+  | 'pushpinBlue'
+  | 'pushpinYellow'
+  | 'pushpinGreen'
+  | 'magnet'
+  | 'tape';
+
+/** 'auto' = 標準 on phones/tablets, 高 otherwise. */
+export type PosterQuality = 'auto' | 'high' | 'standard';
+
+/** Where an image poster's picture comes from. Missing = the built-in default image. */
+export type PosterImageSource =
+  | { type: 'builtin' }
+  | { type: 'uploaded'; id: string; name: string; width: number; height: number };
+
+export interface PlacedPoster {
+  id: string;
+  kind: PosterKind;
+  /** Design number for kinds with several designs (カラフルなポスター). */
+  variant: number;
+  surface: PosterSurfaceId;
+  /** Centre offset from the surface centre in metres: + = to the viewer's right / up. */
+  du: number;
+  dv: number;
+  /** Size multiplier on the kind's paper size (0.5-1.5). */
+  scale: number;
+  /** Small tilt in degrees (-5..5). */
+  rotationDeg: number;
+  pin: PosterPinStyle;
+  visible: boolean;
+  /** Image posters only (小船町の地図). */
+  image?: PosterImageSource;
+}
+
+export interface PosterSettings {
+  items: PlacedPoster[];
+  quality: PosterQuality;
+}
+
 export interface StudioState {
   scene: SceneSettings;
   schoolProps: SchoolPropsSettings;
@@ -476,6 +537,8 @@ export interface StudioState {
   environment: EnvironmentSettings;
   exterior: ExteriorSettings;
   skybox: SkyboxSettings;
+  /** Posters added on the walls and boards. Optional: missing = the default layout. */
+  posters?: PosterSettings;
   /** Weather (independent of the time of day). Optional: missing = no weather. */
   weather?: WeatherSettings;
 }

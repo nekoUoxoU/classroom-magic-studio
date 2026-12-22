@@ -49,6 +49,7 @@ export interface StudioEngineApi {
   updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
   removeImportedAsset: (assetId: string) => void;
   focusOnInstance: (instanceId: string) => void;
+  focusOnPoster: (posterId: string) => void;
   loadSkyboxFile: (
     file: File,
   ) => Promise<{ meta: SkyboxAssetMeta; buffer: ArrayBuffer | null }>;
@@ -153,6 +154,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         engine.updateAssetMaterial(assetId, override),
       removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
       focusOnInstance: (instanceId) => engine.focusOnInstance(instanceId),
+      focusOnPoster: (posterId) => engine.focusOnPoster(posterId),
       loadSkyboxFile: (file) => engine.loadSkyboxFile(file),
       loadSkyboxUrl: (url) => engine.loadSkyboxUrl(url),
       restoreSkyboxRecord: (meta, buffer) =>

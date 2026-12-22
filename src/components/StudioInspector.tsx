@@ -81,6 +81,7 @@ import type {
   SlotAdjustment,
   SlotAdjustmentMap,
   SchoolPropsSettings,
+  PosterSettings,
   SkyboxAssetMeta,
   SkyboxSettings,
   SlotReplacementMap,
@@ -91,6 +92,8 @@ import type {
 } from '../studio/types';
 import { AssetManagerPanel } from './AssetManagerPanel';
 import { ExteriorPanel } from './ExteriorPanel';
+import { PosterPanel } from './PosterPanel';
+import { resolvePosterSettings } from '../studio/posters/settings';
 import { WeatherPanel } from './WeatherPanel';
 import type { ThunderSettings, WeatherType } from '../studio/weather';
 import type { MakaiSkyPatch } from '../studio/makaiSky';
@@ -106,6 +109,8 @@ interface StudioInspectorProps {
   onChangeTab: (tab: InspectorTab) => void;
   onUpdateScene: (patch: Partial<StudioState['scene']>) => void;
   onUpdateSchoolProps: (patch: Partial<SchoolPropsSettings>) => void;
+  onUpdatePosters: (next: PosterSettings) => void;
+  onFocusPoster: (id: string) => void;
   onUpdateWindows: (patch: Partial<WindowSettings>) => void;
   onUpdateCurtainWind: (patch: Partial<CurtainWindSettings>) => void;
   onUpdateCamera: (patch: Partial<StudioState['camera']>) => void;
@@ -360,6 +365,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onChangeTab,
   onUpdateScene,
   onUpdateSchoolProps,
+  onUpdatePosters,
+  onFocusPoster,
   onUpdateWindows,
   onUpdateCurtainWind,
   onUpdateCamera,
@@ -687,6 +694,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 />
               </div>
             </div>
+
+            <PosterPanel
+              posters={resolvePosterSettings(state.posters)}
+              onChange={onUpdatePosters}
+              onFocusPoster={onFocusPoster}
+            />
 
             <div className="pt-2 border-t border-white/10">
               <div className="flex items-center justify-between mb-2">

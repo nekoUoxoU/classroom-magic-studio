@@ -1,3 +1,8 @@
+import { PosterRig } from './posterRig';
+import { resolvePosterSettings } from '../studio/posters/settings';
+import { resolvePosterTier } from '../studio/posters/catalog';
+import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
+import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
 import { resolveExteriorBuilding } from '../studio/exterior';
@@ -218,6 +223,8 @@ export class StudioEngine {
   private elapsedWallSec = 0;
   /** Sun shadow map: redrawn only when something it sees changed (see updateSunShadowNeed). */
   private sunShadowDirty = true;
+  private readonly posterRig: PosterRig;
+  private readonly phoneLike: boolean = detectPhoneLike();
   /** How much closed blackout curtains dim the room's daylight (0..1). */
   private curtainDimming = 0;
   // Weather / lightning. The flash lives only here (never in React state); every frame the
@@ -360,6 +367,10 @@ export class StudioEngine {
     this.textures = createStudioTextures(maxAniso);
     this.classroom = buildClassroomScene(this.textures, this.isSoftwareGl, maxAniso);
     this.scene.add(this.classroom.root);
+    this.posterRig = new PosterRig(maxAniso, () => {
+      this.sunShadowDirty = true;
+    });
+    this.classroom.root.add(this.posterRig.root);
 
     // Independent Exterior Scenery (Sky Shader, Clouds, Trees, Wind, Ridges)
     this.exteriorSystem = new ExteriorSystem(maxAniso, this.isSoftwareGl);
@@ -470,6 +481,8 @@ export class StudioEngine {
 
   private handleContextRestored = () => {
     this.callbacks.onContextLost?.(false);
+    // Poster canvases were shrunk after upload, so draw them again.
+    this.posterRig.rebuildTextures();
     this.lastTimeMs = performance.now();
     this.tick();
   };
@@ -766,6 +779,14 @@ export class StudioEngine {
     this.classroom.corridorWall.chalkboardGroup.visible = sp.showCorridorChalkboard !== false;
     this.classroom.corridorWall.bulletinBoardGroup.visible =
       sp.showCorridorBulletinBoard !== false;
+
+    // 1b'. POSTERS (shared textures; quality tier from the poster settings + device)
+    const posters = resolvePosterSettings(nextState.posters);
+    this.posterRig.sync(
+      posters,
+      resolvePosterTier(posters.quality, { phoneLike: this.phoneLike }),
+      sp,
+    );
 
     // 1c. CLASSROOM CLUTTER & LIVED-IN PROPS (Master + 4 Subcategories)
     const cm = sp.showClutterMaster;
@@ -1546,6 +1567,16 @@ export class StudioEngine {
     }
   }
 
+  /** Point the camera straight at a poster. */
+  public focusOnPoster(posterId: string): void {
+    const item = resolvePosterSettings(this.state.posters).items.find((p) => p.id === posterId);
+    if (!item) return;
+    const fov = this.state.camera.fov;
+    this.moveCameraToPose(
+      posterCameraPose(POSTER_SURFACES[item.surface], placedPosterRect(item), fov, this.camera.aspect),
+    );
+  }
+
   public focusOnInstance(instanceId: string): void {
     const entry = this.placedEntries.get(instanceId);
     if (!entry) return;
@@ -2145,6 +2176,7 @@ export class StudioEngine {
     this.postProcess.dispose();
     this.volumetricRig.dispose();
     this.exteriorSystem.dispose();
+    this.posterRig.dispose();
     this.skyboxSystem.dispose();
     this.assetLibrary.dispose();
     this.placedEntries.clear();
@@ -2157,4 +2189,12 @@ export class StudioEngine {
       this.container.removeChild(canvas);
     }
   }
+}
+
+/** Phones and small tablets get the lighter poster textures in 'auto'. */
+function detectPhoneLike(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const small = Math.min(window.screen?.width ?? 9999, window.screen?.height ?? 9999) <= 820;
+  return coarse || small;
 }
