@@ -116,6 +116,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   };
 
   const [contextLost, setContextLost] = useState(false);
+  const [mouseLook, setMouseLook] = useState(false);
 
   // Mount WebGLRenderer & Three.js scene exactly once
   useEffect(() => {
@@ -129,6 +130,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       onMagicBurnChange: (burnState) =>
         callbacksRef.current.onMagicBurnChange(burnState),
       onContextLost: (lost) => setContextLost(lost),
+      onMouseLookChange: (active) => setMouseLook(active),
     });
 
     engineRef.current = engine;
@@ -302,11 +304,31 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
       {/* Bottom-Left Subtle Camera Control Legend (desktop) */}
       <div className="pointer-events-none absolute bottom-3 left-4 z-10 hidden sm:flex items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
-        <span>左ドラッグ: 回転</span>
-        <span aria-hidden="true" className="text-zinc-600">·</span>
-        <span>スクロール: ズーム</span>
-        <span aria-hidden="true" className="text-zinc-600">·</span>
-        <span>右ドラッグ: 平行移動</span>
+        {(mouseLook
+          ? [
+              'マウス移動: 見回す',
+              'WASD: 移動',
+              'Q / E: 下 / 上',
+              'Shift: 速く',
+              'ホイール: 前後',
+              '右クリック / Esc: 終了',
+            ]
+          : [
+              '左ドラッグ: 回転',
+              'スクロール: ズーム',
+              '右ドラッグ: 平行移動',
+              '右クリック: 見回す',
+            ]
+        ).map((label, i) => (
+          <React.Fragment key={label}>
+            {i > 0 && (
+              <span aria-hidden="true" className="text-zinc-600">
+                ·
+              </span>
+            )}
+            <span>{label}</span>
+          </React.Fragment>
+        ))}
       </div>
 
       {/* Performance meter (frames per second); tap to hide / show */}

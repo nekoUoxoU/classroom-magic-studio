@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
+import { MouseLook } from './MouseLook';
 import { StudioOrbitControls } from './StudioOrbitControls';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -153,6 +154,8 @@ function detectSoftwareWebGL(): boolean {
 
 export interface StudioEngineCallbacks {
   onCameraUserMove?: () => void;
+  /** Mouse look (right click) was entered or left. */
+  onMouseLookChange?: (active: boolean) => void;
   onMagicImageError?: (msg: string) => void;
   onPaperImageError?: (msg: string) => void;
   onMagicBurnChange?: (burnState: MagicBurnRuntimeState) => void;
@@ -168,6 +171,17 @@ export class StudioEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: StudioOrbitControls;
+  private mouseLook: MouseLook;
+  /** Where the camera may go (room interior). */
+  private readonly cameraBounds = new THREE.Box3(
+    new THREE.Vector3(-4.65, 0.24, -6.1),
+    new THREE.Vector3(4.65, 3.04, 6.1),
+  );
+  /** Where the orbit target may go. */
+  private readonly targetBounds = new THREE.Box3(
+    new THREE.Vector3(-4.5, 0.1, -5.95),
+    new THREE.Vector3(4.5, 2.9, 5.95),
+  );
   private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
   private textures: TextureBundle;
@@ -367,6 +381,14 @@ export class StudioEngine {
     this.controls.addEventListener('end', () => {
       this.controlsActive = false;
     });
+    this.mouseLook = new MouseLook(
+      this.camera,
+      this.controls,
+      canvas,
+      this.cameraBounds,
+      this.targetBounds,
+      (active) => this.callbacks.onMouseLookChange?.(active),
+    );
 
     // Procedural PBR Textures & Classroom Geometry
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -1062,6 +1084,7 @@ export class StudioEngine {
   }
 
   public moveCameraToPose(pose: CameraPose, instant = false): void {
+    this.mouseLook.stop();
     if (instant || this.isSoftwareGl) {
       this.transitionActive = false;
       this.camera.position.set(...pose.position);
@@ -1739,13 +1762,8 @@ export class StudioEngine {
   }
 
   private clampCameraInsideRoom(): void {
-    this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -4.5, 4.5);
-    this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
-    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -5.95, 5.95);
-
-    this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
-    this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);
-    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -6.1, 6.1);
+    this.targetBounds.clampPoint(this.controls.target, this.controls.target);
+    this.cameraBounds.clampPoint(this.camera.position, this.camera.position);
   }
 
   private updateCandleFlicker(dt: number): void {
@@ -2263,8 +2281,12 @@ export class StudioEngine {
       }
     }
 
-    this.controls.update();
-    this.clampCameraInsideRoom();
+    if (this.mouseLook.active) {
+      this.mouseLook.update(dt);
+    } else {
+      this.controls.update();
+      this.clampCameraInsideRoom();
+    }
     this.updateCandleFlicker(dt);
     this.updateWindowsAndCurtainWind(dt);
     // Dynamic resolution (light-weight mode): lower while the camera moves or the frame
@@ -2293,6 +2315,7 @@ export class StudioEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
+    this.mouseLook.dispose();
     this.controls.dispose();
 
     const canvas = this.renderer.domElement;
