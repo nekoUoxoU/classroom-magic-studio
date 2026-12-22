@@ -60,6 +60,8 @@ export interface MakaiSkySettings {
   veil: number;
   /** 教室の赤み: tints the whole classroom picture red (0 = none, 1 = deep red monochrome). */
   roomTint: number;
+  /** 教室の明るさ: multiplies the 魔界 room light (1 = default, about as dark as 深夜). Candles are not affected. */
+  roomBrightness: number;
   moon: MakaiMoonSettings;
   clouds: MakaiCloudSettings;
 }
@@ -69,7 +71,8 @@ export const DEFAULT_MAKAI_SKY: MakaiSkySettings = {
   horizonColor: '#d0532c',
   gradientHeight: 0.3,
   veil: 0.6,
-  roomTint: 0.35,
+  roomTint: 0.5,
+  roomBrightness: 1,
   moon: {
     azimuthDeg: 14,
     elevationDeg: 14,
@@ -97,6 +100,7 @@ export const DEFAULT_MAKAI_SKY: MakaiSkySettings = {
 export const MAKAI_SKY_RANGES = {
   veil: [0, 1],
   roomTint: [0, 1],
+  roomBrightness: [0.3, 2.5],
   gradientHeight: [0.1, 1],
   moon: {
     azimuthDeg: [-60, 60],
@@ -148,6 +152,7 @@ export function resolveMakaiSky(s: MakaiSkyPatch | undefined | null): MakaiSkySe
     gradientHeight: clampNum(s?.gradientHeight, d.gradientHeight, r.gradientHeight),
     veil: clampNum(s?.veil, d.veil, r.veil),
     roomTint: clampNum(s?.roomTint, d.roomTint, r.roomTint),
+    roomBrightness: clampNum(s?.roomBrightness, d.roomBrightness, r.roomBrightness),
     moon: {
       azimuthDeg: clampNum(m.azimuthDeg, d.moon.azimuthDeg, r.moon.azimuthDeg),
       elevationDeg: clampNum(m.elevationDeg, d.moon.elevationDeg, r.moon.elevationDeg),

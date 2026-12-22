@@ -490,8 +490,11 @@ const ColorGradingShader = {
       // 魔界: pull the whole frame towards a dark, blood-red monochrome (0 = off, exactly as before)
       if (uRedTint > 0.0) {
         float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        vec3 red = clamp(vec3(l2 * 1.55 + col.r * 0.2, l2 * 0.52, l2 * 0.42), 0.0, 1.0);
-        col = mix(col, red, clamp(uRedTint, 0.0, 1.0));
+        // Deep, dark blood red (little green/blue) ...
+        vec3 red = clamp(vec3(l2 * 1.3 + col.r * 0.15, l2 * 0.24, l2 * 0.19), 0.0, 1.0);
+        // ... but bright highlights (sparks, flame, flashes, moon rim) keep their own colour.
+        float keep = smoothstep(0.55, 0.95, max(max(col.r, col.g), col.b));
+        col = mix(col, red, clamp(uRedTint, 0.0, 1.0) * (1.0 - keep));
       }
 
       float d = distance(vUv, vec2(0.5));

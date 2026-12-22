@@ -893,6 +893,15 @@ export class StudioEngine {
     this.ambientLight.color.set(preset.ambientColor);
     this.ambientLight.intensity = preset.ambientIntensity * daylight.ambient;
 
+    // 魔界: 「教室の明るさ」 scales the room light (sun, hemi, window fill, ambient; env in syncSkybox)
+    if (nextState.environment.timeOfDay === 'makai') {
+      const rb = resolveMakaiSky(nextState.exterior.makai).roomBrightness;
+      this.sunLight.intensity *= rb;
+      this.hemiLight.intensity *= rb;
+      this.windowFillLight.intensity *= rb;
+      this.ambientLight.intensity *= rb;
+    }
+
     // Weather: keep the base values the lightning adds onto (see applyThunderLight)
     this.applyWeather(nextState.weather);
     const lb = this.lightBase;
@@ -1135,9 +1144,13 @@ export class StudioEngine {
       evening: 0.24,
       night: 0.14,
       midnight: 0.08,
-      makai: 0.11,
+      makai: 0.075,
     };
-    const baseTodEnv = envByTod[this.state.environment.timeOfDay] ?? 0.24;
+    const baseTodEnv =
+      (envByTod[this.state.environment.timeOfDay] ?? 0.24) *
+      (this.state.environment.timeOfDay === 'makai'
+        ? resolveMakaiSky(this.state.exterior.makai).roomBrightness
+        : 1);
     const ceilingBoost = this.state.lighting.ceilingLightsOn ? 0.24 : 0;
 
     if (
