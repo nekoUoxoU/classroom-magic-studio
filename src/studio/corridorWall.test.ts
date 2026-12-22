@@ -24,7 +24,7 @@ test('the chalkboard is in front of the middle pillar and the green board behind
   assert.equal(middle.z, 0);
   // The chalkboard runs right up to the middle pillar, leaving no strip of bare wall.
   assert.ok(Math.abs(cbMax - middleSeg.zMin) < 1e-9, `chalkboard ends at ${cbMax}`);
-  assert.ok(bbMin > middleSeg.zMax + 0.05, `board starts at ${bbMin}`);
+  assert.ok(Math.abs(bbMin - middleSeg.zMax) < 1e-9, `board starts at ${bbMin}`);
   assert.ok(cbMin < 0 && bbMax > 0);
 });
 
@@ -44,6 +44,17 @@ test('corridor boards stay clear of the pillars, doors and the wainscot', () => 
     assert.ok(Math.abs(board.y - board.height / 2 - CORRIDOR_WALL_WAINSCOT_TOP) < 1e-9);
     assert.ok(board.y + board.height / 2 < CLASSROOM_DIMENSIONS.height - 0.4);
   }
+});
+
+test('both boards leave the same gap to their door', () => {
+  const [cbMin] = span(CORRIDOR_WALL_RECTS.chalkboard);
+  const [, bbMax] = span(CORRIDOR_WALL_RECTS.bulletinBoard);
+  const [, frontDoorMax] = span(CORRIDOR_DOOR_RECTS.frontDoor);
+  const [rearDoorMin] = span(CORRIDOR_DOOR_RECTS.rearDoor);
+  const frontGap = cbMin - frontDoorMax;
+  const rearGap = rearDoorMin - bbMax;
+  assert.ok(Math.abs(frontGap - 0.15) < 1e-9, `front gap ${frontGap}`);
+  assert.ok(Math.abs(rearGap - frontGap) < 1e-9, `rear gap ${rearGap}`);
 });
 
 test('both corridor boards have the same height and top', () => {

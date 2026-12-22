@@ -117,13 +117,21 @@ const CORRIDOR_BOARD_TOP = 2.37;
 const CORRIDOR_BOARD_HEIGHT = CORRIDOR_BOARD_TOP - CORRIDOR_BOARD_BOTTOM;
 const CORRIDOR_BOARD_CENTER_Y = (CORRIDOR_BOARD_TOP + CORRIDOR_BOARD_BOTTOM) / 2;
 
+/** Gap left between each board and its sliding door (same on both halves). */
+export const CORRIDOR_BOARD_DOOR_GAP = 0.15;
+const DOOR_INNER_EDGE = 4.5 - 1.28 / 2; // |z| of the doors' edges facing the middle pillar
+const PILLAR_FACE = 0.3; // |z| of the middle pillar's faces
+
 /** Front-half chalkboard span along the wall: from beside the front door up to the middle pillar. */
-const CORRIDOR_CHALKBOARD_Z_MIN = -3.71;
-const CORRIDOR_CHALKBOARD_Z_MAX = -0.3; // the middle pillar's front face
+const CORRIDOR_CHALKBOARD_Z_MIN = -(DOOR_INNER_EDGE - CORRIDOR_BOARD_DOOR_GAP);
+const CORRIDOR_CHALKBOARD_Z_MAX = -PILLAR_FACE;
+/** Rear-half green board span: from the middle pillar to beside the rear door (mirror image). */
+const CORRIDOR_BULLETIN_Z_MIN = PILLAR_FACE;
+const CORRIDOR_BULLETIN_Z_MAX = DOOR_INNER_EDGE - CORRIDOR_BOARD_DOOR_GAP;
 
 /**
- * Boards on the corridor wall, both the same height and resting on the wainscot. The chalkboard
- * (front half) runs right up to the middle pillar; the green board fills most of the rear half.
+ * Boards on the corridor wall, both the same height and resting on the wainscot. Each fills its half
+ * of the wall from the middle pillar to 15 cm before its door.
  * Sizes include the frame.
  */
 export const CORRIDOR_WALL_RECTS = {
@@ -136,9 +144,9 @@ export const CORRIDOR_WALL_RECTS = {
   },
   bulletinBoard: {
     id: 'corridorBulletinBoard',
-    x: 2.08,
+    x: (CORRIDOR_BULLETIN_Z_MIN + CORRIDOR_BULLETIN_Z_MAX) / 2,
     y: CORRIDOR_BOARD_CENTER_Y,
-    width: 2.7,
+    width: CORRIDOR_BULLETIN_Z_MAX - CORRIDOR_BULLETIN_Z_MIN,
     height: CORRIDOR_BOARD_HEIGHT,
   },
 } as const satisfies Record<string, WallRect2D>;
