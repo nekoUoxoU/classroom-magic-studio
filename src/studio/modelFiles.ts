@@ -18,6 +18,28 @@ export function pickPrimaryModelName(names: readonly string[]): string | null {
   return byExt('.glb') ?? byExt('.gltf') ?? byExt('.fbx') ?? null;
 }
 
+/**
+ * Splits a selection holding several models into one file list per model: each GLB / ZIP stands
+ * alone, each glTF / FBX takes the loose textures and buffers along. The same model in several
+ * formats (same folder and name) counts once, in the priority order above.
+ */
+export function splitModelSelection<T>(files: readonly T[], nameOf: (file: T) => string): T[][] {
+  const rank = (n: string) => ['.glb', '.gltf', '.fbx'].findIndex((ext) => n.trim().toLowerCase().endsWith(ext));
+  const loose = files.filter((f) => rank(nameOf(f)) < 0 && !isZipName(nameOf(f)));
+  const best = new Map<string, T>();
+  for (const f of files) {
+    const name = nameOf(f);
+    if (loose.includes(f)) continue;
+    const key = isZipName(name) ? name : normalizeModelPath(name).replace(/\.[^.]+$/, '');
+    const prev = best.get(key);
+    if (prev === undefined || rank(name) < rank(nameOf(prev))) best.set(key, f);
+  }
+  const models = [...best.values()];
+  if (models.length === 0) return [[...files]];
+  if (models.length === 1) return [[models[0], ...loose]];
+  return models.map((m) => (/\.(glb|zip)$/i.test(nameOf(m).trim()) ? [m] : [m, ...loose]));
+}
+
 export function isZipName(name: string): boolean {
   return /\.zip$/i.test(name.trim());
 }

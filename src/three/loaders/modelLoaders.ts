@@ -15,6 +15,7 @@ import {
   type ModelFormat,
   type ModelUnitMode,
 } from '../../studio/modelFiles';
+import type { ImportedAssetMeta } from '../../studio/types';
 import { convertLegacyMaterials } from './fbxMaterials';
 
 export type ModelLoadStage = 'unzip' | 'parse' | 'textures' | 'finish';
@@ -28,6 +29,8 @@ export interface ModelLoadProgress {
 export interface LoadModelOptions {
   unitMode?: ModelUnitMode;
   onProgress?: (p: ModelLoadProgress) => void;
+  /** Details of a model saved in the browser: it gets its former id, name, credits and material back. */
+  restore?: ImportedAssetMeta;
 }
 
 export interface LoadedModel {

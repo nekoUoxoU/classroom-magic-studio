@@ -97,6 +97,7 @@ import type {
   WindStrengthPreset,
   WindowSettings,
 } from '../studio/types';
+import type { SlotModelHistory } from '../studio/modelChoice';
 import { AssetManagerPanel } from './AssetManagerPanel';
 import { ExteriorPanel } from './ExteriorPanel';
 import { PosterPanel } from './PosterPanel';
@@ -198,6 +199,8 @@ interface StudioInspectorProps {
   onFocusInstance: (instanceId: string) => void;
   onRemoveInstance: (instanceId: string) => void;
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  loadingSlots?: Partial<Record<ReplacementSlot, string>>;
+  slotHistory?: SlotModelHistory;
   slotAdjustments?: SlotAdjustmentMap;
   onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
   candleFlameOffset?: CandleFlameOffset;
@@ -434,6 +437,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onFocusInstance,
   onRemoveInstance,
   onReplaceSlot,
+  loadingSlots,
+  slotHistory,
   slotAdjustments,
   onAdjustSlot,
   candleFlameOffset,
@@ -2243,6 +2248,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onFocusInstance={onFocusInstance}
             onRemoveInstance={onRemoveInstance}
             onReplaceSlot={onReplaceSlot}
+            loadingSlots={loadingSlots}
+            slotHistory={slotHistory}
             slotAdjustments={slotAdjustments}
             onAdjustSlot={onAdjustSlot}
             candleFlameOffset={candleFlameOffset}
