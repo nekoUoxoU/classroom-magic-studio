@@ -1105,7 +1105,7 @@ export class StudioEngine {
       evening: 0.24,
       night: 0.14,
       midnight: 0.08,
-      makai: 0.11,
+      makai: 0.075,
     };
     const baseTodEnv = envByTod[this.state.environment.timeOfDay] ?? 0.24;
     const ceilingBoost = this.state.lighting.ceilingLightsOn ? 0.24 : 0;
