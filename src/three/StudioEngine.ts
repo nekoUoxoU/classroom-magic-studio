@@ -1,9 +1,22 @@
+import { PosterRig } from './posterRig';
+import { resolvePosterSettings } from '../studio/posters/settings';
+import { resolvePosterTier } from '../studio/posters/catalog';
+import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
+import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
+import { resolveExteriorBuilding } from '../studio/exterior';
+import type { LoadModelOptions } from './loaders/modelLoaders';
+import { StudioOrbitControls } from './StudioOrbitControls';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
+  ADJUSTABLE_SLOTS,
+  chairYawFromBackrest,
   computeSlotFitScale,
+  DEFAULT_CANDLE_FLAME_OFFSET,
+  resolveCandleFlameOffset,
+  resolveSlotAdjustment,
 } from '../studio/assets';
 import {
   QUALITY_CONFIGS,
@@ -16,18 +29,58 @@ import {
   computeCameraPoseForMode,
   getEnvironmentPreset,
   normalizeFov,
+  resolveCameraVignette,
 } from '../studio/presets';
 import { computeEffectiveFogDensity } from '../studio/exterior';
+import { computeRitualFramingOffset } from '../studio/ritualProps';
+import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
 import {
   applyCandleTargetLit,
   evaluateCandleVisuals,
   stepCandleLifecycle,
 } from '../studio/candles';
-import { resolveActiveSkyboxAssetId } from '../studio/skybox';
 import {
-  CURTAIN_PANEL_COUNT,
+  FLAME_LIGHT_SAMPLE_HEIGHT,
+  FLAME_LIGHT_TILT_GAIN,
+  FLAME_LIGHT_FLICKER_GAIN,
+  flameBreath,
+  flameFlutter,
+  flameSpineOffset,
+} from '../studio/flameNoise';
+import { resolveActiveSkyboxAssetId } from '../studio/skybox';
+import { resolveWeather, thunderFlashColorFor, type WeatherSettings } from '../studio/weather';
+import { resolveMakaiSky } from '../studio/makaiSky';
+import {
+  THUNDER_LIGHT_GAIN,
+  createThunderRuntime,
+  stepThunder,
+  thunderFlashDirection,
+  triggerThunderNow,
+  type ThunderRuntime,
+} from '../studio/thunder';
+import {
+  clampCurtainCount,
+  computeCurtainGatherDepthScale,
+  computeCurtainHemPlacement,
+  computeCurtainLayoutKey,
+  computeCurtainPanelPlacement,
+  computeCurtainWidthScale,
+  computeWindowCurtainCoverage,
+  type CurtainGaps,
+  type CurtainPanelSpec,
+} from '../studio/curtainLayout';
+import {
+  CURTAIN_COLORS,
+  clampCurtainBlackout,
+  computeCurtainClothParams,
+  computeCurtainRoomDimming,
+  computeDaylightScales,
+  computeGapShaftBoost,
+  resolveCurtainColorId,
+  resolveCurtainGaps,
+} from '../studio/curtainLight';
+import {
   WINDOW_BAY_COUNT,
-  computeCurtainPanelWindowOpenness,
   computeSlidingSashPositions,
   computeWindowWindCoupling,
   getTargetBayOpenness,
@@ -47,16 +100,25 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   ReplacementSlot,
+  CandleFlameOffset,
+  SlotAdjustment,
+  SlotAdjustmentMap,
   SkyboxAssetMeta,
   SlotReplacementMap,
   StudioState,
 } from '../studio/types';
+import {
+  createDynResState,
+  dynResScale,
+  resetDynRes,
+  stepDynRes,
+} from '../studio/dynamicResolution';
 import { AssetLibrary } from './AssetLibrary';
 import { ExteriorSystem } from './ExteriorSystem';
 import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
-import { type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
+import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
   createStudioTextures,
@@ -70,6 +132,7 @@ import type {
 // Pre-allocated scratch objects to guarantee zero GC inside animation loop
 const _tmpVec3A = new THREE.Vector3();
 const _tmpVec3B = new THREE.Vector3();
+const _flameSpine = { x: 0, z: 0 };
 const _tmpColorA = new THREE.Color();
 const _tmpColorB = new THREE.Color();
 
@@ -96,12 +159,16 @@ export interface StudioEngineCallbacks {
   onContextLost?: (lost: boolean) => void;
 }
 
+const _flashColor = new THREE.Color();
+const _flashTmp = new THREE.Color();
+
 export class StudioEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private controls: OrbitControls;
+  private controls: StudioOrbitControls;
+  private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
   private textures: TextureBundle;
   private classroom: ClassroomRig;
@@ -111,7 +178,9 @@ export class StudioEngine {
   private postProcess: PostProcessPipeline;
   private assetLibrary: AssetLibrary;
   private placedAssetsGroup: THREE.Group;
-  private placedEntries = new Map<string, { root: THREE.Group; assetId: string }>();
+  /** Imported buildings outside the window wall: no shadow casting, excluded from AO. */
+  private exteriorAssetsGroup: THREE.Group;
+  private placedEntries = new Map<string, { root: THREE.Group; assetId: string; zone: AssetZone }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
   private isSoftwareGl: boolean;
   private callbacks: StudioEngineCallbacks;
@@ -124,7 +193,17 @@ export class StudioEngine {
   private ambientLight: THREE.AmbientLight;
   private fog: THREE.FogExp2;
   private currentShadowMapSize = 2048;
+  /** Normal pixel ratio for the quality preset (before the dynamic resolution scale). */
   private currentPixelRatio = 1;
+  /** Light-weight mode (dynamic resolution, half-res AO / shafts, unlit lights skipped). */
+  private lightweight = true;
+  private readonly dynRes = createDynResState();
+  /** Pixel ratio the renderer currently uses (= currentPixelRatio x dynamic scale). */
+  private appliedPixelRatio = 1;
+  private controlsActive = false;
+  private readonly lastCamPos = new THREE.Vector3();
+  private readonly lastCamQuat = new THREE.Quaternion();
+  private lastCamFov = 0;
 
   // Camera transition state
   private transitionActive = false;
@@ -134,6 +213,10 @@ export class StudioEngine {
 
   // Loop & lifecycle
   private state: StudioState;
+  /** False until the ritual set offset has been applied once (constructor). */
+  private ritualSetPlaced = false;
+  /** Desk the ritual props were last placed on ('ritual' or 'col,row'); null before the first apply. */
+  private ritualPropsDeskKey: string | null = null;
   private bayCurrentOpenness: number[];
   private curtainWindElapsedSec = 0;
   private curtainWindEnvelope = 0;
@@ -142,6 +225,44 @@ export class StudioEngine {
   private lastTimeMs = performance.now();
   private elapsedSimSec = 0;
   private elapsedWallSec = 0;
+  /** Sun shadow map: redrawn only when something it sees changed (see updateSunShadowNeed). */
+  private sunShadowDirty = true;
+  private readonly posterRig: PosterRig;
+  private readonly phoneLike: boolean = detectPhoneLike();
+  /** How much closed blackout curtains dim the room's daylight (0..1). */
+  private curtainDimming = 0;
+  // Weather / lightning. The flash lives only here (never in React state); every frame the
+  // lights are written as "base from applyState + flash", so nothing can build up or linger.
+  private weather: WeatherSettings = resolveWeather(undefined);
+  private thunderRt: ThunderRuntime | null = null;
+  private thunderLevel = 0;
+  private lightBaseReady = false;
+  private readonly lightBase = {
+    sunIntensity: 0,
+    sunColor: new THREE.Color(),
+    hemiIntensity: 0,
+    hemiColor: new THREE.Color(),
+    fillIntensity: 0,
+    fillColor: new THREE.Color(),
+    ambientIntensity: 0,
+    ambientColor: new THREE.Color(),
+    envIntensity: 0,
+    daylightHemi: 1,
+    daylightFill: 1,
+    daylightAmbient: 1,
+    daylightEnv: 1,
+  };
+  /** Light-shaft multiplier while the room is dimmed by curtains. */
+  private curtainShaftBoost = 1;
+  private sunShadowSum = Number.NaN;
+  private sunShadowFrame = 0;
+  private sunShadowAcc = 0;
+  private sunShadowCount = 0;
+  /** Live frame rate for the on-screen meter (wall-clock, averaged over ~1 s). */
+  private perfWindowStartMs = performance.now();
+  private perfWindowFrames = 0;
+  private perfFps = 0;
+  private perfFrameMs = 0;
   private resizeObserver: ResizeObserver;
   private lastNotifiedMagicBurn: MagicBurnRuntimeState =
     createInitialMagicBurnRuntime();
@@ -181,6 +302,7 @@ export class StudioEngine {
       ? 1
       : Math.min(window.devicePixelRatio, qCfg.pixelRatioCap);
     this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.appliedPixelRatio = this.currentPixelRatio;
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = initialState.lighting.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -213,11 +335,14 @@ export class StudioEngine {
     const initPose = computeCameraPoseForMode(
       initialState.camera.mode,
       initialState.camera.fov,
+      computeRitualFramingOffset(initialState.scene),
     );
     this.camera = new THREE.PerspectiveCamera(initPose.fov, width / height, 0.05, 155);
     this.camera.position.set(...initPose.position);
 
-    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls = new StudioOrbitControls(this.camera, canvas, {
+      surfaceDistance: (origin, dir) => this.firstSurfaceDistance(origin, dir),
+    });
     this.controls.target.set(...initPose.target);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = initialState.camera.damping;
@@ -236,7 +361,11 @@ export class StudioEngine {
       if (this.transitionActive) {
         this.transitionActive = false;
       }
+      this.controlsActive = true;
       this.callbacks.onCameraUserMove?.();
+    });
+    this.controls.addEventListener('end', () => {
+      this.controlsActive = false;
     });
 
     // Procedural PBR Textures & Classroom Geometry
@@ -244,6 +373,10 @@ export class StudioEngine {
     this.textures = createStudioTextures(maxAniso);
     this.classroom = buildClassroomScene(this.textures, this.isSoftwareGl, maxAniso);
     this.scene.add(this.classroom.root);
+    this.posterRig = new PosterRig(maxAniso, () => {
+      this.sunShadowDirty = true;
+    });
+    this.classroom.root.add(this.posterRig.root);
 
     // Independent Exterior Scenery (Sky Shader, Clouds, Trees, Wind, Ridges)
     this.exteriorSystem = new ExteriorSystem(maxAniso, this.isSoftwareGl);
@@ -262,6 +395,9 @@ export class StudioEngine {
     this.placedAssetsGroup = new THREE.Group();
     this.placedAssetsGroup.name = 'PlacedAssetsGroup';
     this.scene.add(this.placedAssetsGroup);
+    this.exteriorAssetsGroup = new THREE.Group();
+    this.exteriorAssetsGroup.name = 'ExteriorBuildingsGroup';
+    this.scene.add(this.exteriorAssetsGroup);
 
     // Primary Exterior DirectionalLight (sole shadow caster for high performance & crisp window bands)
     const sCfg =
@@ -351,6 +487,8 @@ export class StudioEngine {
 
   private handleContextRestored = () => {
     this.callbacks.onContextLost?.(false);
+    // Poster canvases were shrunk after upload, so draw them again.
+    this.posterRig.rebuildTextures();
     this.lastTimeMs = performance.now();
     this.tick();
   };
@@ -365,13 +503,15 @@ export class StudioEngine {
       ? 1
       : Math.min(window.devicePixelRatio, qCfg.pixelRatioCap);
 
+    const effectiveRatio = nextPixelRatio * this.currentRenderScale();
     const canvas = this.renderer.domElement;
-    const targetW = Math.floor(width * nextPixelRatio);
-    const targetH = Math.floor(height * nextPixelRatio);
+    const targetW = Math.floor(width * effectiveRatio);
+    const targetH = Math.floor(height * effectiveRatio);
     if (
       canvas.width === targetW &&
       canvas.height === targetH &&
-      this.currentPixelRatio === nextPixelRatio
+      this.currentPixelRatio === nextPixelRatio &&
+      this.appliedPixelRatio === effectiveRatio
     ) {
       return;
     }
@@ -379,10 +519,138 @@ export class StudioEngine {
     this.currentPixelRatio = nextPixelRatio;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this.currentPixelRatio);
-    this.renderer.setSize(width, height);
-    this.postProcess.setSize(width, height, this.currentPixelRatio);
+    this.applyPixelRatio(width, height, effectiveRatio);
     this.renderCurrentFrame(0);
+  }
+
+  /** Dynamic resolution scale in effect (1 when the light-weight mode is off). */
+  private currentRenderScale(): number {
+    return this.lightweight ? dynResScale(this.dynRes) : 1;
+  }
+
+  /**
+   * Resizes the drawing buffer and the post-processing targets. The canvas keeps its CSS
+   * size (the browser scales the image), so nothing on the page moves or flickers.
+   */
+  private applyPixelRatio(width: number, height: number, ratio: number): void {
+    this.appliedPixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(width, height, false);
+    this.postProcess.setSize(width, height, ratio);
+  }
+
+  /** Applies the dynamic resolution level after it changed (no extra frame is drawn). */
+  private applyRenderScale(): void {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    const ratio = this.currentPixelRatio * this.currentRenderScale();
+    if (ratio === this.appliedPixelRatio) return;
+    this.applyPixelRatio(width, height, ratio);
+  }
+
+  /** True while the camera moved since the last frame (drag, zoom, damping, transitions). */
+  private cameraMovedThisFrame(): boolean {
+    const cam = this.camera;
+    const moved =
+      cam.position.distanceToSquared(this.lastCamPos) > 1e-10 ||
+      1 - Math.abs(cam.quaternion.dot(this.lastCamQuat)) > 1e-10 ||
+      cam.fov !== this.lastCamFov;
+    this.lastCamPos.copy(cam.position);
+    this.lastCamQuat.copy(cam.quaternion);
+    this.lastCamFov = cam.fov;
+    return moved;
+  }
+
+  /** Embers, the flash or an appear / disappear animation are running. */
+  private magicEffectsActive(): boolean {
+    const rig = this.classroom.ritualPaperRig;
+    return rig.countLiveSparks() > 0 || rig.getFlashValue() > 0 || rig.getBurnState().status === 'playing';
+  }
+
+  /**
+   * Light-weight mode: lights whose intensity is 0 are taken out of the shaders' light loop
+   * (a one-off shader update when a light turns on / off, e.g. on a preset change). The
+   * magic circle light is not touched: it stays in, so a flash never causes a recompile.
+   * Candle lights already do this themselves.
+   */
+  private syncUnlitLights(): void {
+    // While thunder is on, the lights the flash raises stay in the shaders even at 0, so a
+    // flash never causes a shader recompile (only switching thunder on / off can).
+    const thunderOn = this.weather.type === 'thunder';
+    const flashLit = new Set<THREE.Light>([this.windowFillLight, this.hemiLight, this.ambientLight]);
+    const managed: THREE.Light[] = [
+      ...this.classroom.ceilingFillLights,
+      this.windowFillLight,
+      this.hemiLight,
+      this.ambientLight,
+    ];
+    for (const l of managed) {
+      l.visible = this.lightweight ? l.intensity > 1e-6 || (thunderOn && flashLit.has(l)) : true;
+    }
+  }
+
+  private applyWeather(w: WeatherSettings | undefined): void {
+    this.weather = resolveWeather(w);
+    if (this.weather.type !== 'thunder') {
+      // Off: drop everything at once; the next frame writes the plain base values.
+      this.thunderRt = null;
+      this.thunderLevel = 0;
+    } else if (!this.thunderRt) {
+      this.thunderRt = createThunderRuntime(this.weather.thunder, (Math.random() * 0xffffffff) >>> 0);
+    }
+  }
+
+  /** "今すぐ光らせる" (only while thunder is on). Returns false if not possible right now. */
+  public triggerThunderNow(): boolean {
+    if (this.weather.type !== 'thunder' || !this.thunderRt) return false;
+    const ok = triggerThunderNow(this.thunderRt, this.weather.thunder);
+    this.thunderLevel = this.thunderRt.level;
+    return ok;
+  }
+
+  /** Current flash level 0..1 (for checks). */
+  public getThunderLevel(): number {
+    return this.thunderLevel;
+  }
+
+  /**
+   * Writes the room lights as base + flash. Called every frame; with no flash this writes
+   * exactly the base values, so turning thunder off or changing the time of day can never
+   * leave light behind. Colours are mixed by light amount (base colour → flash colour).
+   */
+  private applyThunderLight(flashHex: string): void {
+    if (!this.lightBaseReady) return;
+    const lb = this.lightBase;
+    const t = this.weather.thunder;
+    const f = this.thunderLevel * t.intensity * t.roomAmount;
+    if (f <= 0) {
+      this.sunLight.intensity = lb.sunIntensity;
+      this.sunLight.color.copy(lb.sunColor);
+      this.hemiLight.intensity = lb.hemiIntensity;
+      this.hemiLight.color.copy(lb.hemiColor);
+      this.windowFillLight.intensity = lb.fillIntensity;
+      this.windowFillLight.color.copy(lb.fillColor);
+      this.ambientLight.intensity = lb.ambientIntensity;
+      this.ambientLight.color.copy(lb.ambientColor);
+      this.scene.environmentIntensity = lb.envIntensity;
+      return;
+    }
+    _flashColor.set(flashHex);
+    const mixInto = (light: THREE.Light, base: number, baseColor: THREE.Color, add: number) => {
+      const total = base + add;
+      light.intensity = total;
+      if (total > 1e-6) {
+        light.color.copy(baseColor).multiplyScalar(base / total).add(_flashTmp.copy(_flashColor).multiplyScalar(add / total));
+      }
+    };
+    const G = THUNDER_LIGHT_GAIN;
+    // The sun's light already passes the curtains through their shadow; the indirect lights
+    // are dimmed by closed blackout curtains like their base values.
+    mixInto(this.sunLight, lb.sunIntensity, lb.sunColor, G.sun * f);
+    mixInto(this.windowFillLight, lb.fillIntensity, lb.fillColor, G.windowFill * f * lb.daylightFill);
+    mixInto(this.hemiLight, lb.hemiIntensity, lb.hemiColor, G.hemi * f * lb.daylightHemi);
+    mixInto(this.ambientLight, lb.ambientIntensity, lb.ambientColor, G.ambient * f * lb.daylightAmbient);
+    this.scene.environmentIntensity = lb.envIntensity + G.environment * f * lb.daylightEnv;
   }
 
   public triggerMagicAppearAnimation(): void {
@@ -470,20 +738,27 @@ export class StudioEngine {
   public applyState(nextState: StudioState): void {
     const prevQuality = this.state.lighting.qualityPreset;
     this.state = nextState;
+    this.sunShadowDirty = true;
 
     // 1. SCENE controls
-    this.classroom.otherDesksGroup.visible = nextState.scene.showOtherDesks;
-    this.classroom.ritualChairGroup.visible = nextState.scene.showRitualChair;
+    this.applyRitualSetOffset(nextState);
+    // After the set offset: places the props and sets which desks / chairs / props are shown
+    // (show other desks, show ritual chair, show ritual props).
+    this.applyRitualPropsPlacement(nextState);
     this.classroom.curtainsGroup.visible = nextState.scene.showCurtains;
 
-    const open = nextState.scene.curtainOpenness;
-    const widthScale = 1.0 - open * 0.68;
-    for (const panel of this.classroom.curtainPanels) {
-      panel.scale.x = widthScale;
-      const baseZ = Number(panel.userData.baseZ ?? 0);
-      const shift = open * 0.28 * (baseZ >= 0 ? 1 : -1);
-      panel.position.z = baseZ + shift * 0.15;
+    // Curtains: 1-8 panels on the 4 windows (older settings: count clamped, width ignored)
+    const curtainGaps = resolveCurtainGaps(nextState.scene);
+    const curtainLayoutKey = computeCurtainLayoutKey(nextState.scene.curtainCount, curtainGaps);
+    if (curtainLayoutKey !== this.classroom.curtainLayout.key) {
+      this.classroom.rebuildCurtainPanels(clampCurtainCount(nextState.scene.curtainCount), curtainGaps);
+      // New slot anchors: put a replaced curtain asset back on every panel
+      if (this.appliedSlotAssets.curtain) {
+        this.applySlotReplacement('curtain', this.appliedSlotAssets.curtain);
+      }
     }
+    this.placeCurtainPanels(nextState.scene.curtainOpenness, curtainGaps);
+    this.applyCurtainLight(nextState);
 
     const cbMat = this.classroom.chalkboardMesh.material as THREE.MeshStandardMaterial;
     const desiredCbMap = nextState.scene.chalkboardNotesVisible
@@ -508,6 +783,17 @@ export class StudioEngine {
       sp.showCleaningLocker;
     this.classroom.rearEquipment.openStorageShelfGroup.visible =
       sp.showOpenStorageShelf;
+    this.classroom.corridorWall.chalkboardGroup.visible = sp.showCorridorChalkboard !== false;
+    this.classroom.corridorWall.bulletinBoardGroup.visible =
+      sp.showCorridorBulletinBoard !== false;
+
+    // 1b'. POSTERS (shared textures; quality tier from the poster settings + device)
+    const posters = resolvePosterSettings(nextState.posters);
+    this.posterRig.sync(
+      posters,
+      resolvePosterTier(posters.quality, { phoneLike: this.phoneLike }),
+      sp,
+    );
 
     // 1c. CLASSROOM CLUTTER & LIVED-IN PROPS (Master + 4 Subcategories)
     const cm = sp.showClutterMaster;
@@ -546,7 +832,14 @@ export class StudioEngine {
       this.sunLight.shadow.needsUpdate = true;
     }
 
-    if (prevQuality !== nextState.lighting.qualityPreset) {
+    const nextLightweight = nextState.lighting.performanceBoost !== false;
+    const lightweightChanged = nextLightweight !== this.lightweight;
+    if (lightweightChanged) {
+      this.lightweight = nextLightweight;
+      resetDynRes(this.dynRes);
+    }
+    this.postProcess.setHalfResolutionEffects(this.lightweight);
+    if (prevQuality !== nextState.lighting.qualityPreset || lightweightChanged) {
       this.handleResize();
     }
 
@@ -573,6 +866,12 @@ export class StudioEngine {
     );
     this.fog.density = computeEffectiveFogDensity(nextState.exterior.atmosphere);
     this.scene.fog = nextState.exterior.atmosphere.fogEnabled ? this.fog : null;
+    if (
+      JSON.stringify(resolveExteriorBuilding(nextState.exterior.building)) !==
+      this.appliedExteriorBuildingKey
+    ) {
+      this.applyExteriorBuildingTransform(nextState.exterior.building);
+    }
 
     this.sunLight.color.set(nextState.lighting.sunColor);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult;
@@ -584,14 +883,42 @@ export class StudioEngine {
 
     this.hemiLight.color.set(preset.hemiSkyColor);
     this.hemiLight.groundColor.set(preset.hemiGroundColor);
-    this.hemiLight.intensity = preset.hemiIntensity * (0.65 + 0.35 * sunMult);
+    // Closed blackout curtains dim the daylight that comes in through the windows
+    const daylight = computeDaylightScales(this.curtainDimming);
+    this.hemiLight.intensity = preset.hemiIntensity * (0.65 + 0.35 * sunMult) * daylight.hemi;
 
     this.windowFillLight.color.set(nextState.lighting.sunColor);
     this.windowFillLight.intensity =
-      preset.windowFillIntensity * (0.65 + 0.35 * sunMult);
+      preset.windowFillIntensity * (0.65 + 0.35 * sunMult) * daylight.windowFill;
 
     this.ambientLight.color.set(preset.ambientColor);
-    this.ambientLight.intensity = preset.ambientIntensity;
+    this.ambientLight.intensity = preset.ambientIntensity * daylight.ambient;
+
+    // 魔界: 「教室の明るさ」 scales the room light (sun, hemi, window fill, ambient; env in syncSkybox)
+    if (nextState.environment.timeOfDay === 'makai') {
+      const rb = resolveMakaiSky(nextState.exterior.makai).roomBrightness;
+      this.sunLight.intensity *= rb;
+      this.hemiLight.intensity *= rb;
+      this.windowFillLight.intensity *= rb;
+      this.ambientLight.intensity *= rb;
+    }
+
+    // Weather: keep the base values the lightning adds onto (see applyThunderLight)
+    this.applyWeather(nextState.weather);
+    const lb = this.lightBase;
+    lb.sunIntensity = this.sunLight.intensity;
+    lb.sunColor.copy(this.sunLight.color);
+    lb.hemiIntensity = this.hemiLight.intensity;
+    lb.hemiColor.copy(this.hemiLight.color);
+    lb.fillIntensity = this.windowFillLight.intensity;
+    lb.fillColor.copy(this.windowFillLight.color);
+    lb.ambientIntensity = this.ambientLight.intensity;
+    lb.ambientColor.copy(this.ambientLight.color);
+    lb.daylightHemi = daylight.hemi;
+    lb.daylightFill = daylight.windowFill;
+    lb.daylightAmbient = daylight.ambient;
+    lb.daylightEnv = daylight.environment;
+    this.lightBaseReady = true;
 
     this.syncSkyboxAndEnvironment();
 
@@ -619,6 +946,7 @@ export class StudioEngine {
       cl.color.copy(_tmpColorA);
       cl.intensity = ceilInt * 3.8;
     }
+    this.syncUnlitLights();
 
     // 6. CANDLES (per-candle ignition/extinguish transitions, wax & light sync)
     _tmpColorA.setHex(0xffb56b);
@@ -644,14 +972,82 @@ export class StudioEngine {
       (msg) => this.callbacks.onPaperImageError?.(msg),
       (msg) => this.callbacks.onMagicImageError?.(msg),
     );
+    // Magic circle light: any state change (set moved, candles, paper...) rebuilds its
+    // candle shadow decals once.
+    this.classroom.ritualPaperRig.markCircleShadowDirty();
+
     if (this.classroom.ritualPaperRig.getBurnState().status === 'paused') {
       this.renderCurrentFrame(0);
     }
   }
 
+  /**
+   * "発動": centre flash + light flash + sparks, all at once. Independent of the steady
+   * circle light setting; changes no state, burn progress or spin.
+   */
+  public triggerMagicFlash(): void {
+    this.classroom.ritualPaperRig.triggerFlash(this.state.magic);
+  }
+
   public setCameraMode(mode: CameraMode, instant = false): void {
-    const pose = computeCameraPoseForMode(mode, this.state.camera.fov);
+    const pose = computeCameraPoseForMode(
+      mode,
+      this.state.camera.fov,
+      computeRitualFramingOffset(this.state.scene),
+    );
     this.moveCameraToPose(pose, instant);
+  }
+
+  /**
+   * Applies the desk position adjustment (ritual set offset) to the desk the props are on
+   * (see placeRitualDeskOffset): the ritual desk and chair while the props are on it, or the
+   * neighbouring desk and its chair holding the props. When the camera is in one of the
+   * ritual-desk framings (not free, no bookmark), the framing follows the ritual set.
+   */
+  private applyRitualSetOffset(nextState: StudioState): void {
+    const deskGroup = this.classroom.ritualDeskGroup;
+    const prevX = deskGroup.position.x;
+    const prevZ = deskGroup.position.z;
+    const offset = placeRitualDeskOffset(this.classroom, nextState.scene);
+    const moved =
+      Math.abs(deskGroup.position.x - prevX) > 1e-6 || Math.abs(deskGroup.position.z - prevZ) > 1e-6;
+    if (!moved) {
+      this.ritualSetPlaced = true;
+      return;
+    }
+
+    // The constructor's initial camera pose already includes the offset.
+    const isInitialApply = !this.ritualSetPlaced;
+    this.ritualSetPlaced = true;
+    const cam = nextState.camera;
+    // The fixed framings look at the desk the props are on; while that is the ritual desk
+    // this is exactly the ritual set offset (unchanged behaviour). When the props sit on a
+    // neighbouring desk, the ritual desk returning home leaves the framing where it is.
+    const framing = computeRitualFramingOffset(nextState.scene);
+    const framingFollowsSet = Math.abs(framing.x - offset.x) < 1e-9 && Math.abs(framing.z - offset.z) < 1e-9;
+    if (framingFollowsSet && !isInitialApply && cam.mode !== 'free' && cam.activeBookmarkId === null) {
+      this.moveCameraToPose(computeCameraPoseForMode(cam.mode, cam.fov, framing), true);
+    }
+  }
+
+  /**
+   * Puts the ritual props on the chosen desk and applies "show other desks" (see
+   * placeRitualProps). The fixed camera framings follow the props like they follow the ritual
+   * set offset (never in free mode or while a bookmark is active).
+   */
+  private applyRitualPropsPlacement(nextState: StudioState): void {
+    const key = placeRitualProps(this.classroom, nextState.scene);
+    const isInitialApply = this.ritualPropsDeskKey === null;
+    const changed = this.ritualPropsDeskKey !== key;
+    this.ritualPropsDeskKey = key;
+    if (!changed || isInitialApply) return;
+    const cam = nextState.camera;
+    if (cam.mode !== 'free' && cam.activeBookmarkId === null) {
+      this.moveCameraToPose(
+        computeCameraPoseForMode(cam.mode, cam.fov, computeRitualFramingOffset(nextState.scene)),
+        true,
+      );
+    }
   }
 
   public goToBookmark(bookmark: CameraBookmark, instant = false): void {
@@ -701,8 +1097,17 @@ export class StudioEngine {
   }
 
   public captureSnapshot(): string {
+    // Snapshots always use the full resolution (never the dynamic one) and full-resolution
+    // AO / light shafts, i.e. the same quality as without the light-weight mode.
+    if (this.currentRenderScale() !== 1) {
+      resetDynRes(this.dynRes);
+      this.applyRenderScale();
+    }
+    if (this.lightweight) this.postProcess.setHalfResolutionEffects(false);
     this.renderCurrentFrame();
-    return this.renderer.domElement.toDataURL('image/png');
+    const url = this.renderer.domElement.toDataURL('image/png');
+    if (this.lightweight) this.postProcess.setHalfResolutionEffects(true);
+    return url;
   }
 
   public getCanvasElement(): HTMLCanvasElement {
@@ -711,8 +1116,9 @@ export class StudioEngine {
 
   public async importModelFiles(
     files: FileList | File[],
+    options: LoadModelOptions = {},
   ): Promise<ImportedAssetMeta> {
-    return this.assetLibrary.importFiles(files);
+    return this.assetLibrary.importFiles(files, options);
   }
 
   public async importTreeFiles(
@@ -763,8 +1169,13 @@ export class StudioEngine {
       evening: 0.24,
       night: 0.14,
       midnight: 0.08,
+      makai: 0.075,
     };
-    const baseTodEnv = envByTod[this.state.environment.timeOfDay] ?? 0.24;
+    const baseTodEnv =
+      (envByTod[this.state.environment.timeOfDay] ?? 0.24) *
+      (this.state.environment.timeOfDay === 'makai'
+        ? resolveMakaiSky(this.state.exterior.makai).roomBrightness
+        : 1);
     const ceilingBoost = this.state.lighting.ceilingLightsOn ? 0.24 : 0;
 
     if (
@@ -781,7 +1192,8 @@ export class StudioEngine {
       );
       this.scene.environmentIntensity = Math.min(
         3.0,
-        this.state.skybox.envIntensity * (0.45 + 0.55 * (baseTodEnv / 0.42)) +
+        this.state.skybox.envIntensity * (0.45 + 0.55 * (baseTodEnv / 0.42)) *
+          computeDaylightScales(this.curtainDimming).environment +
           ceilingBoost,
       );
     } else {
@@ -789,9 +1201,10 @@ export class StudioEngine {
       this.scene.environmentRotation.set(0, 0, 0);
       this.scene.environmentIntensity = Math.min(
         0.75,
-        baseTodEnv + ceilingBoost,
+        baseTodEnv * computeDaylightScales(this.curtainDimming).environment + ceilingBoost,
       );
     }
+    this.lightBase.envIntensity = this.scene.environmentIntensity;
   }
 
   public async loadSkyboxFile(file: File): Promise<{
@@ -840,7 +1253,7 @@ export class StudioEngine {
   public removeImportedAsset(assetId: string): void {
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
       if (entry.assetId === assetId) {
-        this.placedAssetsGroup.remove(entry.root);
+        entry.root.removeFromParent();
         this.placedEntries.delete(instId);
       }
     }
@@ -864,15 +1277,17 @@ export class StudioEngine {
     const activeIds = new Set(instances.map((i) => i.id));
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
       if (!activeIds.has(instId)) {
-        this.placedAssetsGroup.remove(entry.root);
+        entry.root.removeFromParent();
         this.placedEntries.delete(instId);
       }
     }
 
+    let exteriorChanged = false;
     for (const inst of instances) {
+      const zone = inst.zone ?? 'interior';
       let entry = this.placedEntries.get(inst.id);
-      if (entry && entry.assetId !== inst.assetId) {
-        this.placedAssetsGroup.remove(entry.root);
+      if (entry && (entry.assetId !== inst.assetId || entry.zone !== zone)) {
+        entry.root.removeFromParent();
         this.placedEntries.delete(inst.id);
         entry = undefined;
       }
@@ -883,8 +1298,23 @@ export class StudioEngine {
         const wrapper = new THREE.Group();
         wrapper.name = `PlacedAsset_${inst.id}`;
         wrapper.add(clone);
-        this.placedAssetsGroup.add(wrapper);
-        entry = { root: wrapper, assetId: inst.assetId };
+        if (zone === 'exterior') {
+          // Buildings are big: casting into the sun shadow map would cost a lot and
+          // could darken the classroom. They still receive shadows and skip GTAO
+          // like the rest of the exterior.
+          wrapper.traverse((obj) => {
+            obj.userData.excludeFromAO = true;
+            const mesh = obj as THREE.Mesh;
+            if (mesh.isMesh) {
+              mesh.castShadow = false;
+              mesh.receiveShadow = true;
+            }
+          });
+          this.exteriorAssetsGroup.add(wrapper);
+        } else {
+          this.placedAssetsGroup.add(wrapper);
+        }
+        entry = { root: wrapper, assetId: inst.assetId, zone };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -898,7 +1328,23 @@ export class StudioEngine {
       );
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
+      if (zone === 'exterior') {
+        // Keep the building's nearest point outside the window wall whatever the
+        // rotation and scale (the position slider alone cannot guarantee that).
+        entry.root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(entry.root);
+        if (!box.isEmpty()) entry.root.position.x += computeExteriorPushX(box.max.x);
+        exteriorChanged = true;
+      }
     }
+    if (exteriorChanged) this.sunShadowDirty = true;
+  }
+
+  private appliedExteriorBuildingKey = '';
+  private applyExteriorBuildingTransform(source = this.state.exterior.building): void {
+    const b = resolveExteriorBuilding(source);
+    this.appliedExteriorBuildingKey = JSON.stringify(b);
+    this.exteriorSystem.setCampusBuildingTransform(b, EXTERIOR_MAX_NEAR_X);
   }
 
   public syncSlotReplacements(slots: SlotReplacementMap): void {
@@ -909,6 +1355,7 @@ export class StudioEngine {
       'chalkboard',
       'window',
       'curtain',
+      'exteriorBuilding',
     ];
 
     for (const slot of slotKeys) {
@@ -943,6 +1390,8 @@ export class StudioEngine {
     const dims = record.meta.stats.dimensions;
     const scale = computeSlotFitScale(dims, slotType);
 
+    const chairYaw = slotType === 'studentChair' ? this.detectChairYaw(record.templateScene, dims) : 0;
+
     for (const s of slotAnchors) {
       this.clearGroupChildren(s.customAnchor);
       const clone = this.assetLibrary.cloneTemplate(record.meta.id);
@@ -954,6 +1403,7 @@ export class StudioEngine {
       if (options.rotateWidthToZ) {
         clone.rotation.y = dims[0] >= dims[2] ? Math.PI / 2 : 0;
       }
+      if (slotType === 'studentChair') clone.rotation.y = chairYaw;
       if (slotType === 'curtain') {
         clone.rotation.y = dims[2] > dims[0] ? Math.PI / 2 : 0;
       }
@@ -975,11 +1425,104 @@ export class StudioEngine {
       }
 
       clone.scale.set(scale[0], scale[1], scale[2]);
-      s.customAnchor.add(clone);
+      // User tweaks (rotation / size / height) live on a wrapper so they never fight the fit.
+      const adjust = new THREE.Group();
+      adjust.name = 'SlotAdjust';
+      adjust.add(clone);
+      this.applyAdjustmentTo(adjust, resolveSlotAdjustment(this.slotAdjustments[slotType]));
+      s.customAnchor.add(adjust);
       s.defaultGroup.visible = false;
     }
 
+    if (slotType === 'studentDesk') this.deskFit = { dims, scale };
     return { applied: true, scale, dims };
+  }
+
+  /** Finds which way a chair model faces from where its upper quarter (the backrest) sits. */
+  private detectChairYaw(template: THREE.Object3D, dims: [number, number, number]): number {
+    template.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    let n = 0;
+    let sumX = 0;
+    let sumZ = 0;
+    template.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const pos = mesh.isMesh ? mesh.geometry.attributes.position : undefined;
+      if (!pos) return;
+      const step = Math.max(1, Math.floor(pos.count / 5000));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        if (v.y < dims[1] * 0.75) continue;
+        n += step;
+        sumX += v.x * step;
+        sumZ += v.z * step;
+      }
+    });
+    return n === 0 ? 0 : chairYawFromBackrest(sumX / n, sumZ / n, dims);
+  }
+
+  private slotAdjustments: SlotAdjustmentMap = {};
+  private deskFit: { dims: [number, number, number]; scale: [number, number, number] } | null = null;
+
+  private applyAdjustmentTo(group: THREE.Object3D, a: SlotAdjustment): void {
+    group.rotation.set(0, THREE.MathUtils.degToRad(a.rotationDeg), 0);
+    group.scale.setScalar(a.scale);
+    group.position.set(0, a.offsetY, 0);
+  }
+
+  private slotAnchorsFor(slot: ReplacementSlot): SlotAnchor[] {
+    switch (slot) {
+      case 'studentDesk':
+        return this.classroom.deskSlots;
+      case 'studentChair':
+        return this.classroom.chairSlots;
+      case 'chalkboard':
+        return [this.classroom.chalkboardSlot];
+      case 'window':
+        return this.classroom.windowSlots;
+      case 'curtain':
+        return this.classroom.curtainSlots;
+      default:
+        return [];
+    }
+  }
+
+  /** Keeps the ritual set on top of a resized / raised replacement desk. */
+  private updateCustomDeskTop(): void {
+    const rig = this.classroom.ritualPaperRig;
+    if (!this.appliedSlotAssets.studentDesk || !this.deskFit) return;
+    const a = resolveSlotAdjustment(this.slotAdjustments.studentDesk);
+    const { dims, scale } = this.deskFit;
+    const customTopY = Math.max(0.15, dims[1] * scale[1] * a.scale + a.offsetY);
+    this.classroom.ritualPropsGroup.position.y = customTopY - DESK_DIMENSIONS.height;
+    const quarterTurn = Math.round(a.rotationDeg / 90) % 2 === 1;
+    const w = dims[0] * scale[0] * a.scale;
+    const d = dims[2] * scale[2] * a.scale;
+    rig.setCandleShadowDeskSize(quarterTurn ? d : w, quarterTurn ? w : d);
+    rig.markCircleShadowDirty();
+  }
+
+  /** Applies rotation / size / height tweaks to every copy of a replaced object. */
+  public syncSlotAdjustments(map: SlotAdjustmentMap): void {
+    for (const slot of ADJUSTABLE_SLOTS) {
+      const next = resolveSlotAdjustment(map[slot]);
+      const prev = resolveSlotAdjustment(this.slotAdjustments[slot]);
+      if (
+        next.rotationDeg === prev.rotationDeg &&
+        next.scale === prev.scale &&
+        next.offsetY === prev.offsetY
+      ) {
+        continue;
+      }
+      this.slotAdjustments = { ...this.slotAdjustments, [slot]: next };
+      for (const s of this.slotAnchorsFor(slot)) {
+        for (const child of s.customAnchor.children) {
+          if (child.name === 'SlotAdjust') this.applyAdjustmentTo(child, next);
+        }
+      }
+      if (slot === 'studentDesk') this.updateCustomDeskTop();
+      this.sunShadowDirty = true;
+    }
   }
 
   private applySlotReplacement(
@@ -992,13 +1535,20 @@ export class StudioEngine {
         'studentDesk',
         assetId,
       );
+      const rig = this.classroom.ritualPaperRig;
       if (res.applied && res.scale && res.dims) {
-        const customTopY = Math.max(0.15, res.dims[1] * res.scale[1]);
-        this.classroom.ritualPropsGroup.position.y =
-          customTopY - DESK_DIMENSIONS.height;
+        // The custom desk receives the circle light's candle shadows too, clipped to its top.
+        for (const s of this.classroom.deskSlots) {
+          rig.addCandleShadowReceiversFrom(s.customAnchor, 'custom-desk');
+        }
+        this.appliedSlotAssets.studentDesk = assetId;
+        this.updateCustomDeskTop();
       } else {
+        this.deskFit = null;
         this.classroom.ritualPropsGroup.position.y = 0;
+        rig.setCandleShadowDeskSize(null, null);
       }
+      rig.markCircleShadowDirty();
       return;
     }
 
@@ -1024,6 +1574,27 @@ export class StudioEngine {
       return;
     }
 
+    if (slot === 'exteriorBuilding') {
+      const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
+      const clone = record ? this.assetLibrary.cloneTemplate(record.meta.id) : null;
+      if (!record || !clone) {
+        this.exteriorSystem.setCampusBuildingModel(null);
+      } else {
+        const dims = record.meta.stats.dimensions;
+        const scale = computeSlotFitScale(dims, 'exteriorBuilding');
+        const holder = new THREE.Group();
+        holder.name = `CampusBuilding_${record.meta.id}`;
+        // Long side along the window wall (Z), like the built-in wing.
+        clone.rotation.y = dims[0] > dims[2] ? Math.PI / 2 : 0;
+        clone.scale.set(scale[0], scale[1], scale[2]);
+        holder.add(clone);
+        this.exteriorSystem.setCampusBuildingModel(holder);
+      }
+      this.applyExteriorBuildingTransform();
+      this.sunShadowDirty = true;
+      return;
+    }
+
     if (slot === 'curtain') {
       this.applyGenericSlots(this.classroom.curtainSlots, 'curtain', assetId, {
         rotateWidthToZ: false,
@@ -1033,23 +1604,14 @@ export class StudioEngine {
 
     if (slot === 'candle') {
       const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
-      for (const c of this.classroom.candles) {
+      this.classroom.candles.forEach((c, idx) => {
         this.clearGroupChildren(c.customBodyAnchor);
-        if (!record) {
+        this.candleCustomTopY[idx] = null;
+        const clone = record ? this.assetLibrary.cloneTemplate(record.meta.id) : null;
+        if (!record || !clone) {
           c.defaultBodyGroup.visible = true;
-          c.flameGroup.position.y = c.baseY;
-          c.smokePoints.position.copy(c.wickTipPos);
-          c.light.position.y = c.baseY + 0.048;
-          continue;
-        }
-
-        const clone = this.assetLibrary.cloneTemplate(record.meta.id);
-        if (!clone) {
-          c.defaultBodyGroup.visible = true;
-          c.flameGroup.position.y = c.baseY;
-          c.smokePoints.position.copy(c.wickTipPos);
-          c.light.position.y = c.baseY + 0.048;
-          continue;
+          this.placeCandleFlame(c, idx);
+          return;
         }
 
         const dims = record.meta.stats.dimensions;
@@ -1058,12 +1620,56 @@ export class StudioEngine {
         c.customBodyAnchor.add(clone);
         c.defaultBodyGroup.visible = false;
 
-        const localTopY = Math.max(0.025, dims[1] * scale[1]) + 0.002;
-        c.flameGroup.position.y = localTopY;
-        c.smokePoints.position.set(0, localTopY + 0.007, 0);
-        c.light.position.y = localTopY + 0.048;
-      }
+        // Top of the model in the candle's own space (works when the model's origin is not at its base).
+        c.group.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(c.customBodyAnchor);
+        let topY = dims[1] * scale[1];
+        if (!box.isEmpty()) {
+          box.applyMatrix4(new THREE.Matrix4().copy(c.group.matrixWorld).invert());
+          topY = box.max.y;
+        }
+        this.candleCustomTopY[idx] = Math.max(0.025, topY) + 0.002;
+        this.placeCandleFlame(c, idx);
+      });
     }
+  }
+
+  /** Flame spot on each replacement candle model (null = the built-in candle). */
+  private candleCustomTopY: (number | null)[] = [];
+  private candleFlameOffset: CandleFlameOffset = { ...DEFAULT_CANDLE_FLAME_OFFSET };
+
+  /** Puts the flame, its smoke and its light on the wick: the built-in candle, or a replacement model plus the user's offset. */
+  private placeCandleFlame(c: CandleRig, idx: number): void {
+    const topY = this.candleCustomTopY[idx] ?? null;
+    const o = topY === null ? DEFAULT_CANDLE_FLAME_OFFSET : this.candleFlameOffset;
+    const flameY = (topY ?? c.baseY) + o.y;
+    c.flameGroup.position.set(o.x, flameY, o.z);
+    c.smokePoints.position.set(
+      c.wickTipPos.x + o.x,
+      flameY + (c.wickTipPos.y - c.baseY),
+      c.wickTipPos.z + o.z,
+    );
+    c.light.position.set(c.defaultLightPos.x + o.x, flameY + (c.defaultLightPos.y - c.baseY), c.defaultLightPos.z + o.z);
+    this.classroom.ritualPaperRig.markCircleShadowDirty();
+  }
+
+  /** Moves the flame on replacement candle models (no effect on the built-in candle). */
+  public syncCandleFlameOffset(offset: Partial<CandleFlameOffset> | undefined): void {
+    const next = resolveCandleFlameOffset(offset);
+    const prev = this.candleFlameOffset;
+    if (next.x === prev.x && next.y === prev.y && next.z === prev.z) return;
+    this.candleFlameOffset = next;
+    this.classroom.candles.forEach((c, idx) => this.placeCandleFlame(c, idx));
+  }
+
+  /** Point the camera straight at a poster. */
+  public focusOnPoster(posterId: string): void {
+    const item = resolvePosterSettings(this.state.posters).items.find((p) => p.id === posterId);
+    if (!item) return;
+    const fov = this.state.camera.fov;
+    this.moveCameraToPose(
+      posterCameraPose(POSTER_SURFACES[item.surface], placedPosterRect(item), fov, this.camera.aspect),
+    );
   }
 
   public focusOnInstance(instanceId: string): void {
@@ -1099,6 +1705,37 @@ export class StudioEngine {
       },
       false,
     );
+  }
+
+  /**
+   * Distance to the first visible, opaque surface along a ray (used so zooming in close
+   * stops in front of the desk instead of passing through it). Effects (additive or
+   * non-depth-writing materials), points and sprites are ignored.
+   */
+  private firstSurfaceDistance(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+    const rc = this.surfaceRaycaster;
+    rc.set(origin, dir);
+    rc.camera = this.camera; // sprites / lines need it to raycast
+    rc.near = 0;
+    rc.far = 4;
+    const hits = rc.intersectObjects(this.scene.children, true);
+    for (const hit of hits) {
+      const obj = hit.object as THREE.Mesh;
+      if (!obj.isMesh) continue;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      if (mats.every((m) => !m || !m.visible || m.blending === THREE.AdditiveBlending || !m.depthWrite)) {
+        continue;
+      }
+      let visible = true;
+      for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
+        if (!o.visible) {
+          visible = false;
+          break;
+        }
+      }
+      if (visible) return hit.distance;
+    }
+    return null;
   }
 
   private clampCameraInsideRoom(): void {
@@ -1141,7 +1778,7 @@ export class StudioEngine {
       this.renderer.domElement.height ||
       Math.max(1, this.container.clientHeight * this.currentPixelRatio);
 
-    for (const c of this.classroom.candles) {
+    for (const [candleIdx, c] of this.classroom.candles.entries()) {
       const wasActive =
         c.runtime.phase !== 'unlit' ||
         c.runtime.smokeActive ||
@@ -1177,12 +1814,16 @@ export class StudioEngine {
         c.waxMaterial.emissiveIntensity = 0;
         c.laggedTiltX = 0;
         c.laggedTiltZ = 0;
-        c.light.position.x = c.defaultLightPos.x;
-        c.light.position.z = c.defaultLightPos.z;
+        c.light.position.x = c.defaultLightPos.x + c.flameGroup.position.x;
+        c.light.position.z = c.defaultLightPos.z + c.flameGroup.position.z;
         continue;
       }
 
-      const p = c.phaseOffset;
+      // Shared flame noise (same functions as the flame shader): light tilt follows the
+      // flame's centre line, brightness follows its breathing / flutter.
+      const animT = t * speed;
+      const animOn = speed > 0.01;
+      const spine = flameSpineOffset(FLAME_LIGHT_SAMPLE_HEIGHT, animT, candleIdx, _flameSpine);
 
       // Update shader uniforms on realistic flame materials
       if (c.outerMaterial?.uniforms) {
@@ -1221,18 +1862,17 @@ export class StudioEngine {
 
       // Root of flame stays anchored on wick; flameScale preserves aspect ratio without scaling candle/wick/smoke
       c.flameGroup.visible = visuals.flameVisible;
-      c.flameGroup.scale.setScalar(candlesCfg.flameScale);
+      // flameScale is applied about the flame root on the wick (pivot), so the root stays on the wick at any size.
+      const flameScale = candlesCfg.flameScale;
+      c.flameScalePivot.scale.setScalar(flameScale);
       c.flameGroup.rotation.set(0, 0, 0);
 
       // Flame tilt & sway for light emission coupling (instant response during wind blow-out & ignition jolt)
       const activeTiltX =
-        (speed > 0.01
-          ? Math.sin(t * 3.2 + p) * 0.0028 + Math.sin(t * 7.1 + p * 1.5) * 0.0012
-          : 0) * visuals.flickerBlend +
+        (animOn ? spine.x * FLAME_LIGHT_TILT_GAIN : 0) * visuals.flickerBlend +
         visuals.lightOffsetX;
       const activeTiltZ =
-        (speed > 0.01 ? Math.cos(t * 2.7 + p * 0.8) * 0.0022 : 0) *
-          visuals.flickerBlend +
+        (animOn ? spine.z * FLAME_LIGHT_TILT_GAIN : 0) * visuals.flickerBlend +
         visuals.lightOffsetZ;
 
       const effectiveLag =
@@ -1241,15 +1881,21 @@ export class StudioEngine {
       c.laggedTiltZ = THREE.MathUtils.lerp(c.laggedTiltZ, activeTiltZ, effectiveLag);
 
       // Shift light position in direction of tilt / wind gust
-      c.light.position.x = c.defaultLightPos.x + c.laggedTiltX * 2.5;
-      c.light.position.z = c.defaultLightPos.z + c.laggedTiltZ * 2.5;
+      // Light keeps its place relative to the flame when flameScale changes: its rest
+      // position is scaled about the same root pivot as the flame, and so is the sway.
+      const pivot = c.flameScalePivot.position;
+      const restY = c.defaultLightPos.y - c.baseY;
+      c.light.position.x =
+        c.flameGroup.position.x + pivot.x + (c.defaultLightPos.x - pivot.x) * flameScale + c.laggedTiltX * 2.5 * flameScale;
+      c.light.position.y = c.flameGroup.position.y + pivot.y + (restY - pivot.y) * flameScale;
+      c.light.position.z =
+        c.flameGroup.position.z + pivot.z + (c.defaultLightPos.z - pivot.z) * flameScale + c.laggedTiltZ * 2.5 * flameScale;
 
       // Organic multi-harmonic gentle luminosity variation in sync with flame draft
       const flicker =
-        (speed > 0.01
-          ? Math.sin(t * 3.4 + p) * 0.055 +
-            Math.sin(t * 7.8 + p * 1.6) * 0.035 +
-            Math.cos(t * 14.2 + p * 0.8) * 0.018
+        (animOn
+          ? (0.75 * flameBreath(animT, candleIdx) + 0.45 * flameFlutter(animT, candleIdx)) *
+            FLAME_LIGHT_FLICKER_GAIN
           : 0) * visuals.flickerBlend;
 
       const swayMag = Math.sqrt(activeTiltX * activeTiltX + activeTiltZ * activeTiltZ);
@@ -1334,12 +1980,11 @@ export class StudioEngine {
     }
 
     const weights = windUniforms.uPanelWindWeights.value;
-    for (let i = 0; i < CURTAIN_PANEL_COUNT; i++) {
-      const localOpen = computeCurtainPanelWindowOpenness(
-        this.bayCurrentOpenness,
-        i,
-        curtainWind.directionDeg,
-      );
+    const panels = this.classroom.curtainPanels;
+    for (let i = 0; i < panels.length && i < weights.length; i++) {
+      // Each panel sways with the window it is assigned to
+      const spec = panels[i].userData.curtainSpec as CurtainPanelSpec | undefined;
+      const localOpen = spec ? (this.bayCurrentOpenness[spec.windowIndex] ?? 0) : 0;
       weights[i] = computeWindowWindCoupling(localOpen);
     }
 
@@ -1349,7 +1994,54 @@ export class StudioEngine {
     windUniforms.uWindDirRad.value = THREE.MathUtils.degToRad(
       curtainWind.directionDeg,
     );
-    windUniforms.uCurtainWidthScale.value = 1.0 - scene.curtainOpenness * 0.68;
+    windUniforms.uCurtainWidthScale.value = computeCurtainWidthScale(scene.curtainOpenness);
+  }
+
+  /**
+   * Curtain colour and blackout: cloth look and shadow coverage (uniforms), and how much the
+   * covered windows dim the room's daylight. Only runs on a state change.
+   */
+  private applyCurtainLight(nextState: StudioState): void {
+    const scene = nextState.scene;
+    const blackout = clampCurtainBlackout(scene.curtainBlackout);
+    const colorSpec = CURTAIN_COLORS[resolveCurtainColorId(scene.curtainColor)];
+    const mat = this.classroom.curtainMaterial;
+    mat.color.set(colorSpec.color);
+    mat.sheen = colorSpec.sheen;
+    mat.sheenColor.set(colorSpec.sheenColor);
+    mat.roughness = colorSpec.roughness;
+    const cloth = computeCurtainClothParams(blackout);
+    mat.opacity = cloth.opacity;
+    const cu = this.classroom.curtainClothUniforms;
+    cu.uCurtainBlackout.value = blackout;
+    cu.uCurtainOpaqueMix.value = cloth.opaqueMix;
+    cu.uCurtainTransmission.value = cloth.transmission;
+    if (colorSpec.transmitColor) {
+      cu.uCurtainTransmitColor.value.setRGB(...colorSpec.transmitColor);
+      cu.uCurtainTransmitMix.value = 1;
+    } else {
+      cu.uCurtainTransmitMix.value = 0;
+    }
+    const coverage = computeWindowCurtainCoverage(this.classroom.curtainLayout.specs, scene.curtainOpenness);
+    this.curtainDimming = computeCurtainRoomDimming(coverage, blackout, scene.showCurtains);
+    this.curtainShaftBoost = computeGapShaftBoost(this.curtainDimming, scene.curtainGapLightBoost);
+    cu.uCurtainEdgeGlow.value = 0.22 * this.curtainDimming;
+  }
+
+  /**
+   * Places every curtain panel for an openness: the fixed (stack) edge stays on the track and
+   * the leading edge moves, the folds deepen as the cloth gathers, and the hem follows the gap.
+   */
+  private placeCurtainPanels(openness: number, gaps: CurtainGaps): void {
+    const hem = computeCurtainHemPlacement(gaps.hem);
+    for (const panel of this.classroom.curtainPanels) {
+      const spec = panel.userData.curtainSpec as CurtainPanelSpec | undefined;
+      if (!spec) continue;
+      const placement = computeCurtainPanelPlacement(spec, openness);
+      panel.scale.set(placement.widthScale, hem.scaleY, computeCurtainGatherDepthScale(placement.widthScale));
+      panel.position.z = placement.centerZ;
+      panel.position.y = hem.centerY;
+    }
   }
 
   private renderCurrentFrame(dt = 0): void {
@@ -1370,6 +2062,18 @@ export class StudioEngine {
       this.maybeNotifyMagicBurn(burnState);
     }
 
+    // Lightning: one flash level per frame raises the sky and the existing lights
+    // (no extra lights, meshes or particles). A snapshot renders with dt = 0, so it shows
+    // the flash exactly as it is at that moment.
+    if (this.thunderRt && this.weather.type === 'thunder') {
+      if (dt > 0) this.thunderLevel = stepThunder(this.thunderRt, dt, this.weather.thunder);
+    } else {
+      this.thunderLevel = 0;
+    }
+    const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
+    this.applyThunderLight(flashHex);
+    const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
+
     // Sync sun direction, color, and intensity for backlit curtain translucency
     this.classroom.curtainSunUniforms.uSunDir.value.copy(this.sunDirVec);
     this.classroom.curtainSunUniforms.uSunColor.value.copy(this.sunLight.color);
@@ -1385,6 +2089,9 @@ export class StudioEngine {
       this.sunDirVec,
       this.state.lighting.sunColor,
       sunDiscIntensity,
+      skyFlash > 0 && this.thunderRt
+        ? { level: skyFlash, colorHex: flashHex, dir: thunderFlashDirection(this.thunderRt) }
+        : null,
     );
 
     this.volumetricRig.update({
@@ -1399,13 +2106,89 @@ export class StudioEngine {
       shadowsActive,
     });
 
+    this.postProcess.setCameraFilter(resolveCameraVignette(this.state.camera));
+    this.postProcess.setRedTint(
+      this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
+    );
+    this.postProcess.volumetricBoost = this.curtainShaftBoost;
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,
       this.elapsedWallSec,
       shadowsActive,
     );
-    this.postProcess.render();
+    // The frame renders the scene more than once (beauty pass, GTAO normals, ...). With
+    // shadowMap.autoUpdate every one of those renders redrew every shadow map (the sun's has
+    // ~1,200 casters). Draw the shadow maps at most once per frame, and only when something
+    // they see has changed; while only the wind sways curtains / trees, every 3rd frame.
+    const shadowMap = this.renderer.shadowMap;
+    const prevAutoUpdate = shadowMap.autoUpdate;
+    shadowMap.autoUpdate = false;
+    shadowMap.needsUpdate = shadowsActive && this.updateSunShadowNeed();
+    try {
+      this.postProcess.render();
+    } finally {
+      shadowMap.autoUpdate = prevAutoUpdate;
+    }
+  }
+
+  private readonly accumulateShadowCaster = (o: THREE.Object3D): void => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.castShadow) return;
+    const e = mesh.matrixWorld.elements;
+    const k = ++this.sunShadowCount;
+    let v = e[12] * 1.3 + e[13] * 1.7 + e[14] * 1.1 + e[0] + e[5] * 0.7 + e[10] * 0.9 + e[2] * 0.3 + e[8] * 0.5;
+    v += mesh.geometry.id * 0.001;
+    const inst = mesh as THREE.Mesh & { isInstancedMesh?: boolean; count?: number; instanceMatrix?: THREE.BufferAttribute };
+    if (inst.isInstancedMesh) v += (inst.count ?? 0) * 0.01 + (inst.instanceMatrix?.version ?? 0) * 0.1;
+    this.sunShadowAcc += v * (1 + (k % 97) * 0.013);
+  };
+
+  /**
+   * Whether the sun shadow map must be redrawn this frame: after any state change, when a
+   * shadow caster moved / appeared / disappeared, when the sun or its shadow settings changed
+   * (cheap checksum of their world matrices, no allocation), or every 3rd frame while wind
+   * sways the curtains or trees (vertex animation the checksum cannot see).
+   */
+  private updateSunShadowNeed(): boolean {
+    this.scene.updateMatrixWorld();
+    this.sunShadowAcc = 0;
+    this.sunShadowCount = 0;
+    this.scene.traverseVisible(this.accumulateShadowCaster);
+    const sun = this.sunLight;
+    const se = sun.matrixWorld.elements;
+    const te = sun.target.matrixWorld.elements;
+    const sc = sun.shadow.camera;
+    const sum =
+      this.sunShadowAcc +
+      this.sunShadowCount * 7.1 +
+      se[12] * 3.1 + se[13] * 3.7 + se[14] * 4.3 +
+      te[12] * 5.3 + te[13] * 5.9 + te[14] * 6.1 +
+      sun.shadow.mapSize.x * 0.37 +
+      (sc.left - sc.right) * 2.3 + (sc.top - sc.bottom) * 2.9 + sc.near * 1.9 + sc.far * 0.7 +
+      (sun.castShadow ? 11 : 0);
+    let need = this.sunShadowDirty || sun.shadow.map === null || sum !== this.sunShadowSum;
+    this.sunShadowSum = sum;
+    this.sunShadowDirty = false;
+    this.sunShadowFrame = (this.sunShadowFrame + 1) % 3;
+    const curtainWind =
+      this.classroom.curtainWindUniforms.uWindActive.value > 0 && this.state.scene.showCurtains;
+    const treeWind =
+      this.state.exterior.wind.enabled &&
+      this.state.exterior.wind.strength > 0 &&
+      this.state.exterior.trees.count > 0;
+    if ((curtainWind || treeWind) && this.sunShadowFrame === 0) need = true;
+    return need;
+  }
+
+  /** On-screen performance meter: frames per second and average frame time (ms). */
+  public getPerfStats(): { fps: number; frameMs: number; renderScale: number; lightweight: boolean } {
+    return {
+      fps: this.perfFps,
+      frameMs: this.perfFrameMs,
+      renderScale: this.currentRenderScale(),
+      lightweight: this.lightweight,
+    };
   }
 
   private afterDraw(cb: () => void): void {
@@ -1437,9 +2220,18 @@ export class StudioEngine {
 
     const now = performance.now();
     const maxDt = this.isSoftwareGl ? 0.10 : 0.05;
-    const dt = Math.min(maxDt, Math.max(0.001, (now - this.lastTimeMs) / 1000));
+    const wallDt = Math.max(0.001, (now - this.lastTimeMs) / 1000);
+    const dt = Math.min(maxDt, wallDt);
     this.lastTimeMs = now;
     this.elapsedWallSec += dt;
+    this.perfWindowFrames++;
+    const perfSpan = now - this.perfWindowStartMs;
+    if (perfSpan >= 1000) {
+      this.perfFps = (this.perfWindowFrames * 1000) / perfSpan;
+      this.perfFrameMs = perfSpan / this.perfWindowFrames;
+      this.perfWindowFrames = 0;
+      this.perfWindowStartMs = now;
+    }
 
     if (this.transitionActive) {
       const k = 7.5;
@@ -1475,6 +2267,18 @@ export class StudioEngine {
     this.clampCameraInsideRoom();
     this.updateCandleFlicker(dt);
     this.updateWindowsAndCurtainWind(dt);
+    // Dynamic resolution (light-weight mode): lower while the camera moves or the frame
+    // rate drops during the effects, full again once things are still.
+    const camMoved = this.cameraMovedThisFrame();
+    if (this.lightweight) {
+      // Wall-clock time (the animation dt is capped), so its timers are real seconds.
+      const changed = stepDynRes(this.dynRes, {
+        dt: wallDt,
+        interacting: this.controlsActive || this.transitionActive || camMoved,
+        effectsActive: this.magicEffectsActive(),
+      });
+      if (changed) this.applyRenderScale();
+    }
     this.renderCurrentFrame(dt);
 
     if (this.isSoftwareGl) {
@@ -1498,6 +2302,7 @@ export class StudioEngine {
     this.postProcess.dispose();
     this.volumetricRig.dispose();
     this.exteriorSystem.dispose();
+    this.posterRig.dispose();
     this.skyboxSystem.dispose();
     this.assetLibrary.dispose();
     this.placedEntries.clear();
@@ -1510,4 +2315,12 @@ export class StudioEngine {
       this.container.removeChild(canvas);
     }
   }
+}
+
+/** Phones and small tablets get the lighter poster textures in 'auto'. */
+function detectPhoneLike(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  const small = Math.min(window.screen?.width ?? 9999, window.screen?.height ?? 9999) <= 820;
+  return coarse || small;
 }

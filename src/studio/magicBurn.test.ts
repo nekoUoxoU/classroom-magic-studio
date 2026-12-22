@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAGIC_BURN_BASE_DURATION_SEC,
+  MAGIC_BURN_DIRECTIONS,
+  computeCenterOutBurnRadius,
   createInitialMagicBurnRuntime,
   directionToShaderCode,
   evaluateMagicBurnVisibility,
@@ -109,4 +111,26 @@ test('directionToShaderCode maps all Burn Away directions cleanly', () => {
   assert.equal(directionToShaderCode('top-to-bottom'), 2);
   assert.equal(directionToShaderCode('bottom-to-top'), 3);
   assert.equal(directionToShaderCode('center-out'), 4);
+});
+
+test('direction choices: the four existing ones unchanged and in order, then centre-out', () => {
+  assert.deepEqual(
+    MAGIC_BURN_DIRECTIONS.map((d) => [d.id, d.labelJa, d.shaderCode]),
+    [
+      ['left-to-right', '左から右', 0],
+      ['right-to-left', '右から左', 1],
+      ['top-to-bottom', '上から下', 2],
+      ['bottom-to-top', '下から上', 3],
+      ['center-out', '中心から外へ', 4],
+    ],
+  );
+  for (const d of MAGIC_BURN_DIRECTIONS) assert.equal(directionToShaderCode(d.id), d.shaderCode);
+});
+
+test('centre-out burn radius: half the circle size, follows circleScale, clamped like it', () => {
+  assert.equal(computeCenterOutBurnRadius({ circleScale: 0.9 }), 0.45); // default circle
+  assert.equal(computeCenterOutBurnRadius({ circleScale: 1.2 }), 0.6);
+  assert.equal(computeCenterOutBurnRadius({ circleScale: 0.35 }), 0.175);
+  assert.equal(computeCenterOutBurnRadius({ circleScale: 9 }), 0.625);
+  assert.equal(computeCenterOutBurnRadius({ circleScale: Number.NaN }), 0.175);
 });

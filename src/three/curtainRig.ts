@@ -4,12 +4,29 @@ import {
   buildVolumetricCurtainGeometryData,
   type CurtainGeometryBuffers,
 } from '../studio/curtain';
+import { CURTAIN_COUNT_MAX, computeCurtainMeshDetail } from '../studio/curtainLayout';
+import { registerCurtainAoNormalMaterial } from './curtainAoNormalPass';
 import type { TextureBundle } from './textures';
 
 export interface CurtainSunUniforms {
   uSunDir: { value: THREE.Vector3 };
   uSunColor: { value: THREE.Color };
   uSunIntensity: { value: number };
+}
+
+/** Blackout / colour controls of the cloth (studio/curtainLight). Defaults = the former curtain. */
+export interface CurtainClothUniforms {
+  /** 遮光率 0..1 (0.45 = former). Drives the shadow-map coverage in the depth shader. */
+  uCurtainBlackout: { value: number };
+  /** 0 = former per-fold alpha, 1 = fully opaque. */
+  uCurtainOpaqueMix: { value: number };
+  /** Multiplier on the backlit glow through the cloth. */
+  uCurtainTransmission: { value: number };
+  /** Colour glowing through the cloth (used with uCurtainTransmitMix, e.g. for black cloth). */
+  uCurtainTransmitColor: { value: THREE.Color };
+  uCurtainTransmitMix: { value: number };
+  /** Glow on the cloth edges facing a gap while the room is dark (0 = off). */
+  uCurtainEdgeGlow: { value: number };
 }
 
 export interface CurtainWindUniforms {
@@ -33,33 +50,38 @@ export interface CurtainSystemHandle {
 
 const PANEL_SEEDS = [1.15, 2.42, 3.78, 5.14, 6.47, 7.83];
 
+/** Per-panel gust seed: the original six seeds, then further deterministic seeds for extra panels. */
+export function getCurtainPanelSeed(slotIndex: number): number {
+  if (slotIndex >= 0 && slotIndex < PANEL_SEEDS.length) return PANEL_SEEDS[slotIndex];
+  return 1.15 + ((Math.max(0, slotIndex) * 1.3367) % 7.0);
+}
+
+/** Size of the per-panel wind weight array in the curtain shaders. */
+export const CURTAIN_MAX_PANELS = CURTAIN_COUNT_MAX;
+
 const CURTAIN_WIND_VERTEX_COMMON = `
 attribute float aCurtainPin;
-attribute vec2 aCurtainPanelMeta;
+attribute vec3 aCurtainPanelMeta;
 uniform float uWindActive;
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform float uWindDirRad;
 uniform float uCurtainWidthScale;
-uniform float uPanelWindWeights[6];
+uniform float uPanelWindWeights[${CURTAIN_COUNT_MAX}];
 
 float getCurtainPanelCoupling(float idx) {
-  if (idx < 0.5) return uPanelWindWeights[0];
-  if (idx < 1.5) return uPanelWindWeights[1];
-  if (idx < 2.5) return uPanelWindWeights[2];
-  if (idx < 3.5) return uPanelWindWeights[3];
-  if (idx < 4.5) return uPanelWindWeights[4];
-  return uPanelWindWeights[5];
+  return uPanelWindWeights[int(clamp(floor(idx + 0.5), 0.0, ${CURTAIN_COUNT_MAX - 1}.0))];
 }
 
-vec3 evalCurtainWindOffset(vec3 p, float pin, vec2 meta, float panelCoupling) {
+// meta = (panel index, gust seed, panel width in metres)
+vec3 evalCurtainWindOffset(vec3 p, float pin, vec3 meta, float panelCoupling) {
   float pinCurve = pow(clamp(pin, 0.0, 1.0), 1.25);
   if (pinCurve < 0.001) return vec3(0.0);
 
   float seed = meta.y;
   float t = uWindTime;
   float vDown = clamp(0.5 - p.y / 1.85, 0.0, 1.0);
-  float uSpan = clamp(p.x / 1.18 + 0.5, 0.0, 1.0);
+  float uSpan = clamp(p.x / max(0.2, meta.z) + 0.5, 0.0, 1.0);
 
   // Non-repeating gust envelope per curtain panel
   float gustA = sin(t * 1.05 + seed * 1.73 + sin(t * 0.45 + seed) * 0.65);
@@ -98,10 +120,78 @@ vec3 evalCurtainWindOffset(vec3 p, float pin, vec2 meta, float panelCoupling) {
 }
 `;
 
+/**
+ * Wind sway applied to the cloth normal (after <beginnormal_vertex>): evaluates the displacement
+ * once for the vertex and twice more for the bent normal. Shared by the visible cloth and the
+ * AO normal pass so both see exactly the same deformed surface.
+ */
+const CURTAIN_WIND_NORMAL_VERTEX = `  float curtainCoupling = 0.0;
+  vec3 curtainWindDelta = vec3(0.0);
+  if (uWindActive > 0.5) {
+    curtainCoupling = getCurtainPanelCoupling(aCurtainPanelMeta.x);
+    curtainWindDelta = evalCurtainWindOffset(position, aCurtainPin, aCurtainPanelMeta, curtainCoupling);
+    vec3 dU = evalCurtainWindOffset(position + vec3(0.03, 0.0, 0.0), aCurtainPin, aCurtainPanelMeta, curtainCoupling);
+    float pinV = clamp(aCurtainPin + 0.022, 0.0, 1.0);
+    vec3 dV = evalCurtainWindOffset(position + vec3(0.0, -0.04, 0.0), pinV, aCurtainPanelMeta, curtainCoupling);
+    float sx = (dU.z - curtainWindDelta.z) / 0.03;
+    float sy = (curtainWindDelta.z - dV.z) / 0.04;
+    float faceSign = objectNormal.z >= 0.0 ? 1.0 : -1.0;
+    objectNormal = normalize(objectNormal + vec3(-sx, -sy, 0.0) * faceSign * 0.78);
+  }`;
+
+/** Applies the displacement computed in CURTAIN_WIND_NORMAL_VERTEX (after <begin_vertex>). */
+const CURTAIN_WIND_TRANSFORM_VERTEX = `  if (uWindActive > 0.5) {
+    transformed += curtainWindDelta;
+  }`;
+
+/** Binds the shared wind uniform objects to a compiled curtain shader. */
+function bindCurtainWindUniforms(
+  uniforms: Record<string, THREE.IUniform>,
+  windUniforms: CurtainWindUniforms,
+): void {
+  uniforms.uWindActive = windUniforms.uWindActive;
+  uniforms.uWindTime = windUniforms.uWindTime;
+  uniforms.uWindStrength = windUniforms.uWindStrength;
+  uniforms.uWindDirRad = windUniforms.uWindDirRad;
+  uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
+  uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+}
+
+/**
+ * Normal material for the GTAO G-buffer pass: Three's MeshNormalMaterial plus the same wind
+ * displacement and bent normal as the visible cloth, reading the same uniform objects. Without it
+ * the AO pass sees the curtains hanging straight and darkens that rest silhouette while the cloth
+ * itself billows elsewhere.
+ */
+function createCurtainAoNormalMaterial(windUniforms: CurtainWindUniforms): THREE.MeshNormalMaterial {
+  const aoNormalMaterial = new THREE.MeshNormalMaterial();
+  aoNormalMaterial.blending = THREE.NoBlending;
+  aoNormalMaterial.customProgramCacheKey = () => 'classroom-curtain-ao-normal-v1-wind';
+  aoNormalMaterial.onBeforeCompile = (shader) => {
+    bindCurtainWindUniforms(shader.uniforms, windUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', `${CURTAIN_WIND_VERTEX_COMMON}
+
+void main() {`)
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+${CURTAIN_WIND_NORMAL_VERTEX}`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+${CURTAIN_WIND_TRANSFORM_VERTEX}`,
+      );
+  };
+  return aoNormalMaterial;
+}
+
 function createBufferGeometryFromCurtainData(
   data: CurtainGeometryBuffers,
   slotIndex: number,
   seed: number,
+  width: number,
 ): THREE.BufferGeometry {
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
@@ -115,12 +205,13 @@ function createBufferGeometryFromCurtainData(
   geom.setAttribute('aCurtainCavity', new THREE.BufferAttribute(data.cavity, 1));
 
   const vertCount = data.pinWeights.length;
-  const panelMeta = new Float32Array(vertCount * 2);
+  const panelMeta = new Float32Array(vertCount * 3);
   for (let i = 0; i < vertCount; i++) {
-    panelMeta[i * 2] = slotIndex;
-    panelMeta[i * 2 + 1] = seed;
+    panelMeta[i * 3] = slotIndex;
+    panelMeta[i * 3 + 1] = seed;
+    panelMeta[i * 3 + 2] = width;
   }
-  geom.setAttribute('aCurtainPanelMeta', new THREE.BufferAttribute(panelMeta, 2));
+  geom.setAttribute('aCurtainPanelMeta', new THREE.BufferAttribute(panelMeta, 3));
 
   geom.setIndex(new THREE.BufferAttribute(data.indices, 1));
   geom.userData.restPositions = data.restPositions;
@@ -135,9 +226,19 @@ export function createCurtainMaterials(
 ): {
   material: THREE.MeshPhysicalMaterial;
   depthMaterial: THREE.MeshDepthMaterial;
+  aoNormalMaterial: THREE.MeshNormalMaterial;
   sunUniforms: CurtainSunUniforms;
   windUniforms: CurtainWindUniforms;
+  clothUniforms: CurtainClothUniforms;
 } {
+  const clothUniforms: CurtainClothUniforms = {
+    uCurtainBlackout: { value: 0.45 },
+    uCurtainOpaqueMix: { value: 0 },
+    uCurtainTransmission: { value: 1 },
+    uCurtainTransmitColor: { value: new THREE.Color(0, 0, 0) },
+    uCurtainTransmitMix: { value: 0 },
+    uCurtainEdgeGlow: { value: 0 },
+  };
   const sunUniforms: CurtainSunUniforms = {
     uSunDir: { value: new THREE.Vector3(-0.85, 0.38, 0.32).normalize() },
     uSunColor: { value: new THREE.Color('#fff2dc') },
@@ -151,7 +252,7 @@ export function createCurtainMaterials(
     uWindSpeed: { value: 1.0 },
     uWindDirRad: { value: 0.31 },
     uCurtainWidthScale: { value: 0.51 },
-    uPanelWindWeights: { value: [1, 1, 1, 1, 1, 1] },
+    uPanelWindWeights: { value: new Array<number>(CURTAIN_COUNT_MAX).fill(1) },
   };
 
   // Sheer-to-light-linen ivory cloth material (matte, zero plastic glare)
@@ -174,17 +275,13 @@ export function createCurtainMaterials(
     side: THREE.FrontSide,
   });
 
-  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v3-wind';
+  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v4-blackout';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = sunUniforms.uSunDir;
     shader.uniforms.uSunColor = sunUniforms.uSunColor;
     shader.uniforms.uSunIntensity = sunUniforms.uSunIntensity;
-    shader.uniforms.uWindActive = windUniforms.uWindActive;
-    shader.uniforms.uWindTime = windUniforms.uWindTime;
-    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
-    shader.uniforms.uWindDirRad = windUniforms.uWindDirRad;
-    shader.uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
-    shader.uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+    Object.assign(shader.uniforms, clothUniforms);
+    bindCurtainWindUniforms(shader.uniforms, windUniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -195,6 +292,7 @@ uniform vec3 uSunDir;
 varying float vCurtainThinness;
 varying float vCurtainCavity;
 varying vec3 vCurtainSunViewDir;
+varying float vCurtainU;
 ${CURTAIN_WIND_VERTEX_COMMON}
 
 void main() {`,
@@ -202,32 +300,19 @@ void main() {`,
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
-  float curtainCoupling = 0.0;
-  vec3 curtainWindDelta = vec3(0.0);
-  if (uWindActive > 0.5) {
-    curtainCoupling = getCurtainPanelCoupling(aCurtainPanelMeta.x);
-    curtainWindDelta = evalCurtainWindOffset(position, aCurtainPin, aCurtainPanelMeta, curtainCoupling);
-    vec3 dU = evalCurtainWindOffset(position + vec3(0.03, 0.0, 0.0), aCurtainPin, aCurtainPanelMeta, curtainCoupling);
-    float pinV = clamp(aCurtainPin + 0.022, 0.0, 1.0);
-    vec3 dV = evalCurtainWindOffset(position + vec3(0.0, -0.04, 0.0), pinV, aCurtainPanelMeta, curtainCoupling);
-    float sx = (dU.z - curtainWindDelta.z) / 0.03;
-    float sy = (curtainWindDelta.z - dV.z) / 0.04;
-    float faceSign = objectNormal.z >= 0.0 ? 1.0 : -1.0;
-    objectNormal = normalize(objectNormal + vec3(-sx, -sy, 0.0) * faceSign * 0.78);
-  }`,
+${CURTAIN_WIND_NORMAL_VERTEX}`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-  if (uWindActive > 0.5) {
-    transformed += curtainWindDelta;
-  }`,
+${CURTAIN_WIND_TRANSFORM_VERTEX}`,
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
   vCurtainThinness = aCurtainThinness;
   vCurtainCavity = aCurtainCavity;
+  vCurtainU = uv.x;
   vCurtainSunViewDir = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);`,
       );
 
@@ -239,6 +324,12 @@ uniform float uSunIntensity;
 varying float vCurtainThinness;
 varying float vCurtainCavity;
 varying vec3 vCurtainSunViewDir;
+varying float vCurtainU;
+uniform float uCurtainOpaqueMix;
+uniform float uCurtainTransmission;
+uniform vec3 uCurtainTransmitColor;
+uniform float uCurtainTransmitMix;
+uniform float uCurtainEdgeGlow;
 
 void main() {`,
       )
@@ -257,6 +348,8 @@ void main() {`,
     0.78,
     0.98
   );
+  // Blackout: heavier cloth turns fully opaque
+  diffuseColor.a = mix(diffuseColor.a, 1.0, uCurtainOpaqueMix);
 
   // Smooth analytic fold self-occlusion (noiseless alternative to self-shadowing across 4mm cloth)
   outgoingLight *= mix(0.74, 1.03, vCurtainCavity);
@@ -267,8 +360,14 @@ void main() {`,
 
   float rawSun = clamp(uSunIntensity, 0.0, 2.2);
   float compressedSun = rawSun / (1.0 + rawSun * 0.85);
-  vec3 backlitGlow = diffuseColor.rgb * uSunColor * compressedSun * clothTransmission * 0.54;
+  vec3 curtainTransmitBase = mix(diffuseColor.rgb, uCurtainTransmitColor, uCurtainTransmitMix);
+  vec3 backlitGlow = curtainTransmitBase * uSunColor * compressedSun * clothTransmission * 0.54 * uCurtainTransmission;
   outgoingLight += backlitGlow;
+  // Light wrapping round the cloth edges at the gaps (only while blackout curtains darken the room)
+  if (uCurtainEdgeGlow > 0.0) {
+    float curtainEdge = 1.0 - smoothstep(0.0, 0.03, min(vCurtainU, 1.0 - vCurtainU));
+    outgoingLight += uSunColor * compressedSun * curtainEdge * uCurtainEdgeGlow * (0.35 + 0.65 * vCurtainThinness);
+  }
 
   #include <opaque_fragment>`,
       );
@@ -280,14 +379,10 @@ void main() {`,
     side: THREE.FrontSide,
   });
 
-  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v3-wind';
+  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v4-blackout';
   depthMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uWindActive = windUniforms.uWindActive;
-    shader.uniforms.uWindTime = windUniforms.uWindTime;
-    shader.uniforms.uWindStrength = windUniforms.uWindStrength;
-    shader.uniforms.uWindDirRad = windUniforms.uWindDirRad;
-    shader.uniforms.uCurtainWidthScale = windUniforms.uCurtainWidthScale;
-    shader.uniforms.uPanelWindWeights = windUniforms.uPanelWindWeights;
+    bindCurtainWindUniforms(shader.uniforms, windUniforms);
+    shader.uniforms.uCurtainBlackout = clothUniforms.uCurtainBlackout;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -312,6 +407,7 @@ void main() {`,
       .replace(
         'void main() {',
         `varying float vCurtainThinness;
+uniform float uCurtainBlackout;
 
 void main() {`,
       )
@@ -319,12 +415,21 @@ void main() {`,
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
   float curtainIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float shadowDensity = mix(0.64, 0.30, vCurtainThinness);
+  // Share of the cloth that blocks the sun (studio/curtainLight computeCurtainShadowBlock):
+  // the former mix(0.64, 0.30, thinness) at 45 %, sheerer below, solid at 100 %.
+  float curtainFormer = mix(0.64, 0.30, vCurtainThinness);
+  float curtainSheer = mix(0.30, 0.10, vCurtainThinness);
+  float curtainB = clamp(uCurtainBlackout, 0.0, 1.0);
+  float shadowDensity = curtainB <= 0.45
+    ? mix(curtainSheer, curtainFormer, curtainB / 0.45)
+    : mix(curtainFormer, 1.0, (curtainB - 0.45) / 0.55);
   if (curtainIgn > shadowDensity) discard;`,
       );
   };
 
-  return { material, depthMaterial, sunUniforms, windUniforms };
+  const aoNormalMaterial = createCurtainAoNormalMaterial(windUniforms);
+
+  return { material, depthMaterial, aoNormalMaterial, sunUniforms, windUniforms, clothUniforms };
 }
 
 export function buildCurtainPanelMesh(
@@ -334,31 +439,47 @@ export function buildCurtainPanelMesh(
   shared?: {
     material: THREE.MeshPhysicalMaterial;
     depthMaterial: THREE.MeshDepthMaterial;
+    aoNormalMaterial?: THREE.MeshNormalMaterial;
   },
+  /** Panel width in metres (height stays 1.85m). Folds and columns scale with it. */
+  width: number = DEFAULT_CURTAIN_SPEC.width,
 ): {
   panelMesh: THREE.Mesh;
   geometry: THREE.BufferGeometry;
   hookXs: number[];
 } {
-  const seed = PANEL_SEEDS[slotIndex % PANEL_SEEDS.length];
+  const seed = getCurtainPanelSeed(slotIndex);
+  const detail = computeCurtainMeshDetail(
+    width,
+    isSoftwareGl ? 56 : DEFAULT_CURTAIN_SPEC.segX,
+  );
   const spec = {
     ...DEFAULT_CURTAIN_SPEC,
-    segX: isSoftwareGl ? 56 : DEFAULT_CURTAIN_SPEC.segX,
+    width,
+    pleats: detail.pleats,
+    segX: detail.segX,
     segY: isSoftwareGl ? 26 : DEFAULT_CURTAIN_SPEC.segY,
     seed,
   };
   const data = buildVolumetricCurtainGeometryData(spec);
-  const geometry = createBufferGeometryFromCurtainData(data, slotIndex, seed);
+  const geometry = createBufferGeometryFromCurtainData(data, slotIndex, seed, width);
 
   const mats = shared ?? createCurtainMaterials(textures);
   const panelMesh = new THREE.Mesh(geometry, mats.material);
   panelMesh.customDepthMaterial = mats.depthMaterial;
+  if (mats.aoNormalMaterial) {
+    // The GTAO G-buffer pass draws this panel with its wind-deformed shape
+    registerCurtainAoNormalMaterial(panelMesh, mats.aoNormalMaterial);
+  }
   panelMesh.castShadow = true;
   // Disable shadow-map receiving on the 4mm cloth to prevent dithered self-shadow acne;
   // fold self-shadowing is handled smoothly via normals + aCurtainCavity.
   panelMesh.receiveShadow = false;
   panelMesh.frustumCulled = false; // Keep animated wind vertex displacements visible even at grazing angles
-  panelMesh.renderOrder = 6;
+  // Drawn before every glow in front of it (candle flames 4-5, magic flash 3-4, sparks 5,
+  // smoke 6). The cloth writes depth, so drawing it after them painted over their light, and
+  // with a high blackout the curtain hid them completely.
+  panelMesh.renderOrder = 2;
   panelMesh.name = `ClassroomCurtainPanel_${slotIndex}`;
 
   return {

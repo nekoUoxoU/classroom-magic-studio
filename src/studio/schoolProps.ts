@@ -9,6 +9,8 @@ export const DEFAULT_SCHOOL_PROPS_SETTINGS: SchoolPropsSettings = {
   showRearBulletinBoard: true,
   showCleaningLocker: true,
   showOpenStorageShelf: true,
+  showCorridorChalkboard: true,
+  showCorridorBulletinBoard: true,
   // 教室の小物・生活感
   showClutterMaster: false,
   showStudentBelongings: true,
@@ -47,6 +49,14 @@ export function clampSchoolPropsSettings(
       patch.showOpenStorageShelf !== undefined
         ? Boolean(patch.showOpenStorageShelf)
         : current.showOpenStorageShelf,
+    showCorridorChalkboard:
+      patch.showCorridorChalkboard !== undefined
+        ? Boolean(patch.showCorridorChalkboard)
+        : current.showCorridorChalkboard !== false,
+    showCorridorBulletinBoard:
+      patch.showCorridorBulletinBoard !== undefined
+        ? Boolean(patch.showCorridorBulletinBoard)
+        : current.showCorridorBulletinBoard !== false,
     showClutterMaster:
       patch.showClutterMaster !== undefined
         ? Boolean(patch.showClutterMaster)
@@ -90,6 +100,63 @@ export const FRONT_WALL_RECTS = {
   whiteboard: { id: 'whiteboard', x: 2.62, y: 1.74, width: 0.48, height: 0.64 },
   boardRight: { id: 'boardRight', x: 3.72, y: 1.66, width: 1.34, height: 0.98 },
 } as const satisfies Record<string, WallRect2D>;
+
+// Corridor wall (x = +4.9). Here a rect's `x` is the position ALONG the wall (world z, - = chalkboard
+// side) and `y` the height. Wainscot top: y = 1.02. Middle pillar: z = -0.30..+0.30 (the boundary
+// between the front and rear halves). Sliding doors: z = ±4.5, 1.28 wide, 2.24 high.
+export const CORRIDOR_WALL_WAINSCOT_TOP = 1.02;
+
+export const CORRIDOR_DOOR_RECTS = {
+  frontDoor: { id: 'frontDoor', x: -4.5, y: 1.12, width: 1.28, height: 2.24 },
+  rearDoor: { id: 'rearDoor', x: 4.5, y: 1.12, width: 1.28, height: 2.24 },
+} as const satisfies Record<string, WallRect2D>;
+
+/** Shared top and bottom of both corridor boards: they stand right on the wainscot cap. */
+const CORRIDOR_BOARD_BOTTOM = CORRIDOR_WALL_WAINSCOT_TOP;
+const CORRIDOR_BOARD_TOP = 2.37;
+const CORRIDOR_BOARD_HEIGHT = CORRIDOR_BOARD_TOP - CORRIDOR_BOARD_BOTTOM;
+const CORRIDOR_BOARD_CENTER_Y = (CORRIDOR_BOARD_TOP + CORRIDOR_BOARD_BOTTOM) / 2;
+
+/** Gap left between each board and its sliding door (same on both halves). */
+export const CORRIDOR_BOARD_DOOR_GAP = 0.15;
+const DOOR_INNER_EDGE = 4.5 - 1.28 / 2; // |z| of the doors' edges facing the middle pillar
+const PILLAR_FACE = 0.3; // |z| of the middle pillar's faces
+
+/** Front-half chalkboard span along the wall: from beside the front door up to the middle pillar. */
+const CORRIDOR_CHALKBOARD_Z_MIN = -(DOOR_INNER_EDGE - CORRIDOR_BOARD_DOOR_GAP);
+const CORRIDOR_CHALKBOARD_Z_MAX = -PILLAR_FACE;
+/** Rear-half green board span: from the middle pillar to beside the rear door (mirror image). */
+const CORRIDOR_BULLETIN_Z_MIN = PILLAR_FACE;
+const CORRIDOR_BULLETIN_Z_MAX = DOOR_INNER_EDGE - CORRIDOR_BOARD_DOOR_GAP;
+
+/**
+ * Boards on the corridor wall, both the same height and resting on the wainscot. Each fills its half
+ * of the wall from the middle pillar to 15 cm before its door.
+ * Sizes include the frame.
+ */
+export const CORRIDOR_WALL_RECTS = {
+  chalkboard: {
+    id: 'corridorChalkboard',
+    x: (CORRIDOR_CHALKBOARD_Z_MIN + CORRIDOR_CHALKBOARD_Z_MAX) / 2,
+    y: CORRIDOR_BOARD_CENTER_Y,
+    width: CORRIDOR_CHALKBOARD_Z_MAX - CORRIDOR_CHALKBOARD_Z_MIN,
+    height: CORRIDOR_BOARD_HEIGHT,
+  },
+  bulletinBoard: {
+    id: 'corridorBulletinBoard',
+    x: (CORRIDOR_BULLETIN_Z_MIN + CORRIDOR_BULLETIN_Z_MAX) / 2,
+    y: CORRIDOR_BOARD_CENTER_Y,
+    width: CORRIDOR_BULLETIN_Z_MAX - CORRIDOR_BULLETIN_Z_MIN,
+    height: CORRIDOR_BOARD_HEIGHT,
+  },
+} as const satisfies Record<string, WallRect2D>;
+
+/** How far each corridor board reaches into the room from the wall surface (m). */
+export const CORRIDOR_BOARD_DEPTH = {
+  /** Frame 5 cm; the chalk tray reaches 11 cm. */
+  chalkboard: 0.11,
+  bulletinBoard: 0.034,
+} as const;
 
 export interface RearEquipmentRect extends WallRect2D {
   depth: number;
@@ -575,7 +642,8 @@ export const SCHOOL_EQUIPMENT_LOCATIONS = {
   umbrellaStand: { x: 4.70, y: 0, z: -3.48 },
   spareChairs: { x: 4.63, y: 0, z: 2.25 },
   cardboardBoxStack: { x: -4.34, y: 0, z: 6.14 },
-  attendanceRack: { x: 4.865, y: 1.24, z: -1.25 },
+  // Beside the front door (the corridor chalkboard now fills the wall where it used to hang).
+  attendanceRack: { x: 4.865, y: 1.24, z: -5.6 },
 } as const;
 
 

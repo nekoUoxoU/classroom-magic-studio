@@ -1,8 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { splitModelSelection, type ModelUnitMode } from './studio/modelFiles';
+import type { ModelLoadProgress } from './three/loaders/modelLoaders';
 import { StudioInspector } from './components/StudioInspector';
 import { type StudioEngineApi, StudioViewport } from './components/StudioViewport';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
+  resolveCandleFlameOffset,
+  resolveSlotAdjustment,
   DEFAULT_SLOT_REPLACEMENTS,
   clampMaterialOverride,
   clampTransform,
@@ -10,12 +14,36 @@ import {
   createPlacedInstance,
 } from './studio/assets';
 import {
+  activeSlotAdjustments,
+  addToHistory,
+  emptyModelChoice,
+  flameOffsetFor,
+  loadModelChoice,
+  sanitizeModelChoice,
+  saveModelChoice,
+  slotAdjustmentFor,
+  tweakKey,
+  type ModelTweaks,
+  type SlotModelHistory,
+} from './studio/modelChoice';
+import {
+  deleteModel,
+  filePathOf,
+  loadModelFiles,
+  loadModelMetas,
+  saveModel,
+  updateModelMeta,
+} from './studio/modelLibraryStorage';
+import {
   DEFAULT_BOOKMARKS,
   DEFAULT_STUDIO_STATE,
   TIME_OF_DAY_PRESETS,
   computeCameraPoseForMode,
   createCameraBookmark,
 } from './studio/presets';
+import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
+import type { MakaiSkyPatch } from './studio/makaiSky';
+import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
   clampLightingPatch,
@@ -49,6 +77,7 @@ import {
 } from './studio/candleSequence';
 import type { CandleSequencePlaybackState } from './components/CandleSequencePanel';
 import { clampSchoolPropsSettings } from './studio/schoolProps';
+import { loadSavedPosterSettings, savePosterSettings } from './studio/posters/settings';
 import {
   clampCurtainWindSettings,
   clampWindowSettings,
@@ -74,6 +103,8 @@ import type {
   CurtainWindSettings,
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorMountainSettings,
+  ExteriorBuildingSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
@@ -82,6 +113,8 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   ReplacementSlot,
+  CandleFlameOffset,
+  SlotAdjustment,
   SchoolPropsSettings,
   SkyboxAssetMeta,
   SkyboxSettings,
@@ -109,6 +142,7 @@ export default function App() {
   const [state, setState] = useState<StudioState>(() => ({
     ...DEFAULT_STUDIO_STATE,
     skybox: loadSavedSkyboxSettings(),
+    posters: loadSavedPosterSettings(),
   }));
   const [activeTab, setActiveTab] = useState<InspectorTab>('CAMERA');
   const [isPanelOpen, setIsPanelOpen] = useState(() =>
@@ -129,6 +163,7 @@ export default function App() {
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const [isImportingAsset, setIsImportingAsset] = useState(false);
   const [assetImportError, setAssetImportError] = useState<string | null>(null);
+  const [assetImportProgress, setAssetImportProgress] = useState<ModelLoadProgress | null>(null);
 
   // Exterior Custom Tree Models state
   const [customTrees, setCustomTrees] = useState<CustomTreeAssetMeta[]>([]);
@@ -155,6 +190,14 @@ export default function App() {
     useState<MagicBurnRuntimeState>(() => createInitialMagicBurnRuntime());
 
   const engineApiRef = useRef<StudioEngineApi | null>(null);
+
+  // Posters are kept in localStorage (layout only; uploaded pictures live in IndexedDB).
+  const postersSaveRef = useRef(state.posters);
+  useEffect(() => {
+    if (postersSaveRef.current === state.posters) return;
+    postersSaveRef.current = state.posters;
+    if (state.posters) savePosterSettings(state.posters);
+  }, [state.posters]);
   const candleLitRef = useRef(state.candles.individualLit);
   candleLitRef.current = state.candles.individualLit;
 
@@ -450,7 +493,11 @@ export default function App() {
     (name: string) => {
       const pose =
         engineApiRef.current?.getCurrentPose() ??
-        computeCameraPoseForMode(state.camera.mode, state.camera.fov);
+        computeCameraPoseForMode(
+          state.camera.mode,
+          state.camera.fov,
+          getRitualOffset(state.scene),
+        );
       const bm = createCameraBookmark(name, pose, bookmarks.length);
       setBookmarks((prev) => [bm, ...prev]);
       setState((prev) => ({
@@ -461,7 +508,7 @@ export default function App() {
         },
       }));
     },
-    [bookmarks.length, state.camera.fov, state.camera.mode],
+    [bookmarks.length, state.camera.fov, state.camera.mode, state.scene],
   );
 
   const handleRecallBookmark = useCallback((bookmark: CameraBookmark) => {
@@ -510,6 +557,9 @@ export default function App() {
       trees?: Partial<ExteriorTreeSettings>;
       wind?: Partial<ExteriorWindSettings>;
       atmosphere?: Partial<ExteriorAtmosphereSettings>;
+      building?: Partial<ExteriorBuildingSettings>;
+      mountains?: Partial<ExteriorMountainSettings>;
+      makai?: MakaiSkyPatch;
     }) => {
       setState((prev) => {
         const nextExterior = clampExteriorSettings(prev.exterior, patch);
@@ -682,25 +732,59 @@ export default function App() {
     }));
   }, []);
 
-  const handleImportModelFiles = useCallback(async (files: FileList | File[]) => {
+  // Models whose geometry is in memory (or being read). Saved models are read when first used.
+  const modelLoadsRef = useRef(new Map<string, Promise<boolean>>());
+  const ensureModelLoaded = useCallback((meta: ImportedAssetMeta): Promise<boolean> => {
+    const running = modelLoadsRef.current.get(meta.id);
+    if (running) return running;
+    const load = (async () => {
+      try {
+        const stored = await loadModelFiles(meta.id);
+        const api = engineApiRef.current;
+        if (!stored || !api) throw new Error('保存したファイルが見つかりません。もう一度読み込んでください。');
+        await api.importModelFiles(stored.files, { unitMode: stored.unitMode, restore: meta });
+        return true;
+      } catch (err) {
+        setAssetImportError(
+          `「${meta.name}」を表示できませんでした（今のモデルのままです）: ${err instanceof Error ? err.message : '不明なエラー'}`,
+        );
+        modelLoadsRef.current.delete(meta.id); // allow a retry
+        return false;
+      }
+    })();
+    modelLoadsRef.current.set(meta.id, load);
+    return load;
+  }, []);
+
+  const handleImportModelFiles = useCallback(async (
+    files: FileList | File[],
+    options?: { unitMode: ModelUnitMode },
+  ) => {
     const api = engineApiRef.current;
     if (!api) return;
     setIsImportingAsset(true);
     setAssetImportError(null);
     setNotice(null);
-    try {
-      const meta = await api.importModelFiles(files);
-      setAssets((prev) => [meta, ...prev]);
-      setSelectedAssetId(meta.id);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? `3Dモデルの読み込みに失敗しました（既存の教室モデルは維持されています）: ${err.message}`
-          : '3Dモデルの読み込みに失敗しました（既存の教室モデルは維持されています）。';
-      setAssetImportError(msg);
-    } finally {
-      setIsImportingAsset(false);
+    const unitMode = options?.unitMode ?? 'auto';
+    const errors: string[] = [];
+    for (const group of splitModelSelection(Array.from(files), filePathOf)) {
+      setAssetImportProgress({ stage: 'parse', ratio: null });
+      try {
+        const meta = await api.importModelFiles(group, { unitMode, onProgress: setAssetImportProgress });
+        modelLoadsRef.current.set(meta.id, Promise.resolve(true));
+        setAssets((prev) => [meta, ...prev]);
+        setSelectedAssetId(meta.id);
+        if (!(await saveModel(meta, group, unitMode))) {
+          errors.push(`「${meta.name}」は使えますが、このブラウザに保存できなかったため、再読み込みすると消えます。`);
+        }
+      } catch (err) {
+        const reason = err instanceof Error && err.message ? `: ${err.message}` : '。';
+        errors.push(`3Dモデルの読み込みに失敗しました（既存の教室モデルは維持されています）${reason}`);
+      }
     }
+    if (errors.length > 0) setAssetImportError(errors.join(' '));
+    setIsImportingAsset(false);
+    setAssetImportProgress(null);
   }, []);
 
   const handleUpdateAssetMeta = useCallback(
@@ -742,6 +826,9 @@ export default function App() {
 
   const handleRemoveAsset = useCallback((assetId: string) => {
     engineApiRef.current?.removeImportedAsset(assetId);
+    modelLoadsRef.current.delete(assetId);
+    savedMetasRef.current.delete(assetId);
+    void deleteModel(assetId);
     setAssets((prev) => prev.filter((a) => a.id !== assetId));
     setPlacedInstances((prev) => prev.filter((i) => i.assetId !== assetId));
     setSlotReplacements((prev) => clearAssetFromReplacements(prev, assetId));
@@ -749,17 +836,22 @@ export default function App() {
   }, []);
 
   const handlePlaceInstance = useCallback(
-    (assetId: string, mode: 'floor' | 'ritualDesk') => {
+    async (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => {
       const asset = assets.find((a) => a.id === assetId);
-      if (!asset) return;
+      if (!asset || !(await ensureModelLoaded(asset))) return;
       const sameAssetCount = placedInstances.filter(
         (i) => i.assetId === assetId,
       ).length;
-      const inst = createPlacedInstance(asset, sameAssetCount, mode);
+      const inst = createPlacedInstance(
+        asset,
+        sameAssetCount,
+        mode,
+        getRitualOffset(state.scene),
+      );
       setPlacedInstances((prev) => [...prev, inst]);
       setSelectedInstanceId(inst.id);
     },
-    [assets, placedInstances],
+    [assets, ensureModelLoaded, placedInstances, state.scene],
   );
 
   const handleUpdateInstanceTransform = useCallback(
@@ -769,7 +861,7 @@ export default function App() {
           inst.id === instanceId
             ? {
                 ...inst,
-                transform: clampTransform({ ...inst.transform, ...patch }),
+                transform: clampTransform({ ...inst.transform, ...patch }, inst.zone),
               }
             : inst,
         ),
@@ -796,11 +888,124 @@ export default function App() {
     setSelectedInstanceId((prev) => (prev === instanceId ? null : prev));
   }, []);
 
+  const [slotHistory, setSlotHistory] = useState<SlotModelHistory>({});
+  const [modelTweaks, setModelTweaks] = useState<ModelTweaks>(() => emptyModelChoice().tweaks);
+
+  /** Model being read for each slot. A later pick for the same slot wins. */
+  const [loadingSlots, setLoadingSlots] = useState<Partial<Record<ReplacementSlot, string>>>({});
+  const slotPickRef = useRef<Partial<Record<ReplacementSlot, number>>>({});
+  const pickSlotModel = useCallback(
+    async (slot: ReplacementSlot, meta: ImportedAssetMeta | null) => {
+      const pick = (slotPickRef.current[slot] ?? 0) + 1;
+      slotPickRef.current[slot] = pick;
+      setLoadingSlots((prev) => ({ ...prev, [slot]: meta?.id }));
+      const ok = !meta || (await ensureModelLoaded(meta));
+      if (slotPickRef.current[slot] !== pick) return;
+      setLoadingSlots((prev) => ({ ...prev, [slot]: undefined }));
+      if (!ok) return;
+      setSlotReplacements((prev) => ({ ...prev, [slot]: meta?.id ?? null }));
+      if (meta) setSlotHistory((prev) => addToHistory(prev, slot, meta.id));
+    },
+    [ensureModelLoaded],
+  );
   const handleReplaceSlot = useCallback(
     (slot: ReplacementSlot, assetId: string | null) => {
-      setSlotReplacements((prev) => ({ ...prev, [slot]: assetId }));
+      setAssetImportError(null);
+      void pickSlotModel(slot, assets.find((a) => a.id === assetId) ?? null);
     },
-    [],
+    [assets, pickSlotModel],
+  );
+
+  // Bring back the saved models and the last choice, then keep both saved.
+  const [modelsRestored, setModelsRestored] = useState(false);
+  useEffect(() => {
+    void (async () => {
+      const metas = await loadModelMetas();
+      const choice = loadModelChoice((id) => metas.some((m) => m.id === id));
+      setAssets((prev) => [...prev, ...metas.filter((m) => !prev.some((p) => p.id === m.id))]);
+      setSlotHistory(choice.history);
+      setModelTweaks(choice.tweaks);
+      if (choice.exteriorBuilding) handleUpdateExterior({ building: choice.exteriorBuilding });
+      await Promise.all(
+        (Object.keys(choice.replacements) as ReplacementSlot[]).map((slot) => {
+          const meta = metas.find((m) => m.id === choice.replacements[slot]);
+          // Skip objects the user already switched while the list was loading.
+          return meta && !slotPickRef.current[slot] ? pickSlotModel(slot, meta) : undefined;
+        }),
+      );
+      setModelsRestored(true);
+    })();
+  }, [handleUpdateExterior, pickSlotModel]);
+
+  const exteriorBuildingSettings = state.exterior.building;
+  useEffect(() => {
+    if (!modelsRestored) return;
+    saveModelChoice(
+      sanitizeModelChoice(
+        {
+          replacements: slotReplacements,
+          history: slotHistory,
+          tweaks: modelTweaks,
+          exteriorBuilding: exteriorBuildingSettings,
+        },
+        (id) => assets.some((a) => a.id === id),
+      ),
+    );
+  }, [modelsRestored, assets, slotReplacements, slotHistory, modelTweaks, exteriorBuildingSettings]);
+
+  // Credits and material edits, written once the user pauses.
+  const savedMetasRef = useRef(new Map<string, ImportedAssetMeta>());
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      for (const a of assets) {
+        const prev = savedMetasRef.current.get(a.id);
+        savedMetasRef.current.set(a.id, a);
+        if (prev && prev !== a) void updateModelMeta(a);
+      }
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [assets]);
+
+  const candleModelId = slotReplacements.candle;
+  const candleFlameOffset = useMemo(
+    () => flameOffsetFor(modelTweaks, candleModelId),
+    [modelTweaks, candleModelId],
+  );
+  const handleAdjustCandleFlame = useCallback(
+    (patch: Partial<CandleFlameOffset> | null) => {
+      if (!candleModelId) return;
+      setModelTweaks((prev) => ({
+        ...prev,
+        flames: {
+          ...prev.flames,
+          [candleModelId]: resolveCandleFlameOffset(
+            patch === null ? undefined : { ...prev.flames[candleModelId], ...patch },
+          ),
+        },
+      }));
+    },
+    [candleModelId],
+  );
+
+  const slotAdjustments = useMemo(
+    () => activeSlotAdjustments(modelTweaks, slotReplacements),
+    [modelTweaks, slotReplacements],
+  );
+  const handleAdjustSlot = useCallback(
+    (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => {
+      const assetId = slotReplacements[slot];
+      if (!assetId) return;
+      setModelTweaks((prev) => ({
+        ...prev,
+        slots: {
+          ...prev.slots,
+          [tweakKey(slot, assetId)]: resolveSlotAdjustment(
+            patch === null ? undefined : { ...slotAdjustmentFor(prev, slot, assetId), ...patch },
+          ),
+        },
+      }));
+    },
+    [slotReplacements],
   );
 
   const handlePaperImageError = useCallback((msg: string) => {
@@ -830,6 +1035,21 @@ export default function App() {
   const handleTriggerMagicBurnAction = useCallback((action: MagicBurnAction) => {
     engineApiRef.current?.triggerMagicBurnAction(action);
   }, []);
+
+  const handleTriggerMagicFlash = useCallback(() => {
+    engineApiRef.current?.triggerMagicFlash();
+  }, []);
+
+  const handleTriggerThunder = useCallback(() => {
+    engineApiRef.current?.triggerThunder();
+  }, []);
+
+  const handleUpdateWeather = useCallback(
+    (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => {
+      setState((prev) => ({ ...prev, weather: patchWeather(prev.weather, patch) }));
+    },
+    [],
+  );
 
   const handlePlayMagicBurn = useCallback(() => {
     engineApiRef.current?.playMagicBurn();
@@ -967,6 +1187,8 @@ export default function App() {
         state={state}
         placedInstances={placedInstances}
         slotReplacements={slotReplacements}
+        slotAdjustments={slotAdjustments}
+        candleFlameOffset={candleFlameOffset}
         isPanelOpen={isPanelOpen}
         onTogglePanel={() => setIsPanelOpen((o) => !o)}
         onSelectCameraMode={handleSelectCameraMode}
@@ -987,6 +1209,8 @@ export default function App() {
         onUpdateScene={(patch) =>
           setState((prev) => ({ ...prev, scene: { ...prev.scene, ...patch } }))
         }
+        onUpdatePosters={(posters) => setState((prev) => ({ ...prev, posters }))}
+        onFocusPoster={(id) => engineApiRef.current?.focusOnPoster(id)}
         onUpdateSchoolProps={(patch) =>
           setState((prev) => ({
             ...prev,
@@ -1049,6 +1273,7 @@ export default function App() {
         }
         magicBurnRuntime={magicBurnRuntime}
         onTriggerMagicBurnAction={handleTriggerMagicBurnAction}
+        onTriggerMagicFlash={handleTriggerMagicFlash}
         onPlayMagicBurn={handlePlayMagicBurn}
         onPauseMagicBurn={handlePauseMagicBurn}
         onReplayMagicBurn={handleReplayMagicBurn}
@@ -1068,6 +1293,8 @@ export default function App() {
           }))
         }
         onSelectTimeOfDay={handleSelectTimeOfDay}
+        onUpdateWeather={handleUpdateWeather}
+        onTriggerThunder={handleTriggerThunder}
         customTrees={customTrees}
         isImportingTree={isImportingTree}
         treeImportError={treeImportError}
@@ -1081,6 +1308,7 @@ export default function App() {
         selectedInstanceId={selectedInstanceId}
         isImportingAsset={isImportingAsset}
         assetImportError={assetImportError}
+        assetImportProgress={assetImportProgress}
         onImportModelFiles={handleImportModelFiles}
         onSelectAsset={setSelectedAssetId}
         onUpdateAssetMeta={handleUpdateAssetMeta}
@@ -1094,6 +1322,12 @@ export default function App() {
         onFocusInstance={handleFocusInstance}
         onRemoveInstance={handleRemoveInstance}
         onReplaceSlot={handleReplaceSlot}
+        loadingSlots={loadingSlots}
+        slotHistory={slotHistory}
+        slotAdjustments={slotAdjustments}
+        onAdjustSlot={handleAdjustSlot}
+        candleFlameOffset={candleFlameOffset}
+        onAdjustCandleFlame={handleAdjustCandleFlame}
         skyboxAssets={skyboxAssets}
         isSkyboxLoading={isSkyboxLoading}
         skyboxError={skyboxError}

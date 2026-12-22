@@ -34,6 +34,7 @@ export const DEFAULT_TIME_OF_DAY_SKYBOX_MAP: TimeOfDaySkyboxMap = {
   evening: null,
   night: null,
   midnight: null,
+  makai: null,
 };
 
 export const DEFAULT_SKYBOX_SETTINGS: SkyboxSettings = {
@@ -274,6 +275,7 @@ export function clampSkyboxSettings(
         evening: patch.timeOfDayAssets.evening ?? null,
         night: patch.timeOfDayAssets.night ?? null,
         midnight: patch.timeOfDayAssets.midnight ?? null,
+        makai: patch.timeOfDayAssets.makai ?? null,
       }
     : prev.timeOfDayAssets;
 
@@ -320,6 +322,10 @@ export function resolveActiveSkyboxAssetId(
   timeOfDay: TimeOfDay,
 ): string | null {
   if (skybox.backgroundMode !== 'skybox') return null;
+  // 魔界 always shows its own sky (red gradient, black moon, clouds), whatever is assigned.
+  // Display only: the saved assignments and background settings are left untouched, so the
+  // assigned skybox comes back as soon as another time of day is selected.
+  if (timeOfDay === 'makai') return null;
   return skybox.timeOfDayAssets[timeOfDay] ?? null;
 }
 
@@ -332,6 +338,7 @@ export function assignSkyboxToAllTimes(
     evening: assetId,
     night: assetId,
     midnight: assetId,
+    makai: assetId,
   };
 }
 
@@ -345,6 +352,7 @@ export function removeAssetFromTimeSlots(
     evening: map.evening === assetId ? null : map.evening,
     night: map.night === assetId ? null : map.night,
     midnight: map.midnight === assetId ? null : map.midnight,
+    makai: map.makai === assetId ? null : map.makai,
   };
 }
 

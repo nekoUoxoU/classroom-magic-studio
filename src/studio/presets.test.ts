@@ -26,8 +26,8 @@ test('default studio state starts in overhead mode facing the ritual desk', () =
   assert.ok(Math.abs(pose.position[2] - RITUAL_DESK_POS.z) < 0.1);
 });
 
-test('all five time-of-day presets exist with distinct lighting and sky colors', () => {
-  assert.deepEqual(TIME_OF_DAY_ORDER, ['morning', 'day', 'evening', 'night', 'midnight']);
+test('all six time-of-day presets (魔界 last) exist with distinct lighting and sky colors', () => {
+  assert.deepEqual(TIME_OF_DAY_ORDER, ['morning', 'day', 'evening', 'night', 'midnight', 'makai']);
   const skyColors = new Set<string>();
   for (const tod of TIME_OF_DAY_ORDER) {
     const preset = getEnvironmentPreset(tod);
@@ -36,8 +36,31 @@ test('all five time-of-day presets exist with distinct lighting and sky colors',
     assert.ok(preset.skyTopColor.startsWith('#'));
     skyColors.add(preset.skyTopColor);
   }
-  assert.equal(skyColors.size, 5);
+  assert.equal(skyColors.size, 6);
   assert.ok(TIME_OF_DAY_PRESETS.day.sunIntensity > TIME_OF_DAY_PRESETS.midnight.sunIntensity);
+});
+
+test('魔界 lights the room like night (red sky does not brighten the classroom)', () => {
+  const night = TIME_OF_DAY_PRESETS.night;
+  const makai = TIME_OF_DAY_PRESETS.makai;
+  assert.equal(makai.labelJa, '魔界');
+  for (const key of ['sunIntensity', 'hemiIntensity', 'windowFillIntensity', 'ambientIntensity', 'volumetricIntensity'] as const) {
+    assert.ok(makai[key] <= night[key] * 1.1, `${key}: ${makai[key]} vs night ${night[key]}`);
+  }
+  assert.equal(makai.sunDiscIntensity, 0); // the ordinary sun / moon disc is replaced by the black moon
+  assert.equal(makai.defaultCeilingLightsOn, false);
+});
+
+test('the existing five presets keep their values', () => {
+  const p = TIME_OF_DAY_PRESETS;
+  assert.deepEqual(
+    [p.morning.skyTopColor, p.day.skyTopColor, p.evening.skyTopColor, p.night.skyTopColor, p.midnight.skyTopColor],
+    ['#5c89c4', '#3176c9', '#2d3561', '#091124', '#02040a'],
+  );
+  assert.deepEqual(
+    [p.night.sunIntensity, p.night.hemiIntensity, p.night.windowFillIntensity, p.night.ambientIntensity],
+    [0.95, 0.13, 0.12, 0.05],
+  );
 });
 
 test('camera mode poses cover all 4 shooting modes cleanly', () => {
@@ -103,3 +126,24 @@ test('computeClassroomDeskGrid generates exactly 35 desks and chairs inside clas
   }
 });
 
+
+test('camera filter ①: off by default (no change to the frame); values clamped; older settings work', async () => {
+  const { resolveCameraVignette } = await import('./presets');
+  const def = resolveCameraVignette(DEFAULT_STUDIO_STATE.camera);
+  assert.equal(def.opacity, 0);
+  const on = resolveCameraVignette({ ...DEFAULT_STUDIO_STATE.camera, filterVignetteEnabled: true });
+  assert.equal(on.opacity, 0.75);
+  assert.equal(on.circle, false);
+  const old = resolveCameraVignette({ filterVignetteEnabled: true });
+  assert.deepEqual(old, { opacity: 0.75, radius: 0.45, softness: 0.7, circle: false, pierce: 0.8 });
+  const wild = resolveCameraVignette({
+    filterVignetteEnabled: true,
+    filterVignetteOpacity: 5,
+    filterVignetteRadius: -1,
+    filterVignetteSoftness: Number.NaN,
+    filterVignetteShape: 'circle',
+    filterVignettePierce: 3,
+  });
+  assert.deepEqual(wild, { opacity: 1, radius: 0, softness: 0.7, circle: true, pierce: 1 });
+  assert.equal(on.pierce, 0.8);
+});

@@ -145,6 +145,7 @@ test('resolveActiveSkyboxAssetId handles time-of-day mapping and procedural fall
       evening: 'asset-evening',
       night: null,
       midnight: 'asset-midnight',
+      makai: 'asset-makai',
     },
   });
 
@@ -152,6 +153,10 @@ test('resolveActiveSkyboxAssetId handles time-of-day mapping and procedural fall
   assert.equal(resolveActiveSkyboxAssetId(settings, 'day'), null); // falls back to procedural
   assert.equal(resolveActiveSkyboxAssetId(settings, 'evening'), 'asset-evening');
   assert.equal(resolveActiveSkyboxAssetId(settings, 'night'), null);
+  // 魔界 always shows its own sky, even with an assignment (display only: the map is kept).
+  assert.equal(resolveActiveSkyboxAssetId(settings, 'makai'), null);
+  assert.equal(settings.timeOfDayAssets.makai, 'asset-makai');
+  assert.equal(resolveActiveSkyboxAssetId(settings, 'midnight'), 'asset-midnight');
 
   const procedural = clampSkyboxSettings(settings, { backgroundMode: 'procedural' });
   assert.equal(resolveActiveSkyboxAssetId(procedural, 'morning'), null);
@@ -159,8 +164,24 @@ test('resolveActiveSkyboxAssetId handles time-of-day mapping and procedural fall
   const allSame = assignSkyboxToAllTimes('asset-all');
   assert.equal(allSame.day, 'asset-all');
   assert.equal(allSame.midnight, 'asset-all');
+  assert.equal(allSame.makai, 'asset-all');
+  assert.equal(resolveActiveSkyboxAssetId({ ...settings, timeOfDayAssets: allSame }, 'makai'), null);
+  assert.equal(resolveActiveSkyboxAssetId({ ...settings, timeOfDayAssets: allSame }, 'night'), 'asset-all');
 
   const cleared = removeAssetFromTimeSlots(allSame, 'asset-all');
   assert.equal(cleared.morning, null);
   assert.equal(cleared.evening, null);
+  assert.equal(cleared.makai, null);
+});
+
+test('older saved skybox settings without a 魔界 slot still load (makai = null)', () => {
+  const olderSaved = {
+    backgroundMode: 'skybox',
+    timeOfDayAssets: { morning: 'a', day: 'b', evening: null, night: 'c', midnight: null },
+  } as unknown as Partial<typeof DEFAULT_SKYBOX_SETTINGS>;
+  const loaded = clampSkyboxSettings(DEFAULT_SKYBOX_SETTINGS, olderSaved);
+  assert.equal(loaded.timeOfDayAssets.makai, null);
+  assert.equal(loaded.timeOfDayAssets.night, 'c');
+  assert.equal(resolveActiveSkyboxAssetId(loaded, 'makai'), null);
+  assert.equal(resolveActiveSkyboxAssetId(loaded, 'night'), 'c');
 });

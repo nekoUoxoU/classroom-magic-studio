@@ -1,9 +1,26 @@
+import { resolveMagicBurnColorId } from './magicBurnPalette';
 import { DESK_DIMENSIONS, clamp } from './presets';
+import { sanitizeCircleLightIntensity } from './magicLight';
+import { sanitizeFlashSize, sanitizeFlashStrength, sanitizeSparkAmount } from './magicSparks';
+import { clampSpinSettings } from './magicSpin';
+import {
+  PAPER_IMAGE_OFFSET_LIMIT,
+  PAPER_IMAGE_SCALE_MAX,
+  PAPER_IMAGE_SCALE_MIN,
+  PAPER_WHITE_KEY_SOFTNESS_MAX,
+  PAPER_WHITE_KEY_THRESHOLD_MAX,
+} from './paperImage';
 import type {
   MagicBurnDirection,
   MagicSettings,
+  MagicSpinAfterAppear,
   PaperEdgeStyle,
+  PaperImageFit,
 } from './types';
+
+const VALID_PAPER_IMAGE_FITS: ReadonlySet<PaperImageFit> = new Set(['cover', 'contain']);
+
+const VALID_SPIN_AFTER_APPEAR: ReadonlySet<MagicSpinAfterAppear> = new Set(['continue', 'stop']);
 
 const VALID_BURN_DIRECTIONS: ReadonlySet<MagicBurnDirection> = new Set([
   'left-to-right',
@@ -33,7 +50,7 @@ export const PAPER_EDGE_STYLES: Array<{
   labelJa: string;
   descJa: string;
 }> = [
-  { id: 'normal', labelJa: '通常', descJa: '整った裁断縁' },
+  { id: 'normal', labelJa: '通常', descJa: '軽く摩耗した自然な縁' },
   { id: 'deckle', labelJa: '毛羽立ち', descJa: '手漉き繊維の凹凸' },
   { id: 'torn', labelJa: '破れ', descJa: '欠け・裂けのある古紙' },
   { id: 'charred', labelJa: '焦げ', descJa: '焼け焦げて反った縁' },
@@ -127,6 +144,38 @@ export function computePaperCurlLift(
 }
 
 /**
+ * Gentle cockling of the sheet near its edges (meters, >= 0): a soft, uneven wave that lifts
+ * parts of the rim a little. Zero over the central area so the magic circle stays flat.
+ */
+export function computePaperEdgeUndulation(nx: number, nz: number, paperCurl: number): number {
+  const curl = clamp(paperCurl, 0, 1);
+  if (curl <= 0.001) return 0;
+  const ax = Math.min(1, Math.abs(nx));
+  const az = Math.min(1, Math.abs(nz));
+  const ramp = (a: number, start: number) => {
+    const t = Math.max(0, Math.min(1, (a - start) / (1 - start)));
+    return t * t * (3 - 2 * t);
+  };
+  const edge = Math.max(ramp(ax, 0.6), ramp(az, 0.55));
+  if (edge <= 0) return 0;
+  const wave =
+    (0.5 + 0.5 * Math.sin(nx * 7.3 + 1.1 + 0.8 * Math.sin(nz * 3.1))) *
+    (0.55 + 0.45 * Math.sin(nz * 6.1 - 0.7 + 0.6 * Math.cos(nx * 2.3)));
+  const sideBias = 0.6 + 0.4 * Math.sin(nx * 2.1 + nz * 1.3 + 0.4);
+  return Math.pow(edge, 1.6) * wave * sideBias * curl * 0.0026;
+}
+
+/** Height of the sheet's underside above the desk (curl of corners + edge cockling). */
+export function computePaperSheetLift(
+  nx: number,
+  nz: number,
+  paperCurl: number,
+  edgeStyle: PaperEdgeStyle,
+): number {
+  return computePaperCurlLift(nx, nz, paperCurl, edgeStyle) + computePaperEdgeUndulation(nx, nz, paperCurl);
+}
+
+/**
  * Computes subtle 3D perimeter silhouette irregularity (in meters) along the edge of the paper
  * for deckle, torn, and charred paper edge styles. Zero in the interior.
  */
@@ -189,6 +238,8 @@ export function computeCandleCornerPlacements(
   paperThickness: number,
   paperCurl: number,
   edgeStyle: PaperEdgeStyle,
+  /** Optional: whether paper exists at normalized (nx, nz) (custom image transparency). */
+  hasPaperAt?: (nx: number, nz: number) => boolean,
 ): Array<{ x: number; yOffset: number; z: number }> {
   const { width, depth } = computePaperDimensions(paperSize);
   const halfW = width / 2;
@@ -214,7 +265,10 @@ export function computeCandleCornerPlacements(
     }
     const nx = x / halfW;
     const nz = z / halfD;
-    const lift = computePaperCurlLift(nx, nz, paperCurl, edgeStyle);
+    if (hasPaperAt && !hasPaperAt(nx, nz)) {
+      return { x, yOffset: 0, z };
+    }
+    const lift = computePaperSheetLift(nx, nz, paperCurl, edgeStyle);
     return {
       x,
       yOffset: lift + paperThickness,
@@ -231,6 +285,12 @@ export function clampMagicSettings(
     patch.burnDirection && VALID_BURN_DIRECTIONS.has(patch.burnDirection)
       ? patch.burnDirection
       : prev.burnDirection;
+  // Missing spin values (settings from before these options) fall back to the defaults.
+  const spin = clampSpinSettings({
+    spinSpeedDegPerSec: patch.spinSpeedDegPerSec ?? prev.spinSpeedDegPerSec,
+    spinEaseInSec: patch.spinEaseInSec ?? prev.spinEaseInSec,
+    spinEaseOutSec: patch.spinEaseOutSec ?? prev.spinEaseOutSec,
+  });
 
   return {
     ...prev,
@@ -240,6 +300,19 @@ export function clampMagicSettings(
     paperThickness: clamp(patch.paperThickness ?? prev.paperThickness, 0.0008, 0.006),
     paperCurl: clamp(patch.paperCurl ?? prev.paperCurl, 0, 1),
     paperSize: clamp(patch.paperSize ?? prev.paperSize, 0.65, 1.3),
+    paperImageFit:
+      patch.paperImageFit && VALID_PAPER_IMAGE_FITS.has(patch.paperImageFit)
+        ? patch.paperImageFit
+        : prev.paperImageFit,
+    paperImageScaleX: clamp(patch.paperImageScaleX ?? prev.paperImageScaleX, PAPER_IMAGE_SCALE_MIN, PAPER_IMAGE_SCALE_MAX),
+    paperImageScaleY: clamp(patch.paperImageScaleY ?? prev.paperImageScaleY, PAPER_IMAGE_SCALE_MIN, PAPER_IMAGE_SCALE_MAX),
+    paperImageAspectLocked: Boolean(patch.paperImageAspectLocked ?? prev.paperImageAspectLocked),
+    paperImageOffsetX: clamp(patch.paperImageOffsetX ?? prev.paperImageOffsetX, -PAPER_IMAGE_OFFSET_LIMIT, PAPER_IMAGE_OFFSET_LIMIT),
+    paperImageOffsetY: clamp(patch.paperImageOffsetY ?? prev.paperImageOffsetY, -PAPER_IMAGE_OFFSET_LIMIT, PAPER_IMAGE_OFFSET_LIMIT),
+    paperWhiteKeyEnabled: Boolean(patch.paperWhiteKeyEnabled ?? prev.paperWhiteKeyEnabled),
+    paperWhiteKeyThreshold: clamp(patch.paperWhiteKeyThreshold ?? prev.paperWhiteKeyThreshold, 0, PAPER_WHITE_KEY_THRESHOLD_MAX),
+    paperWhiteKeySoftness: clamp(patch.paperWhiteKeySoftness ?? prev.paperWhiteKeySoftness, 0, PAPER_WHITE_KEY_SOFTNESS_MAX),
+    paperWhiteKeyEdgeOnly: Boolean(patch.paperWhiteKeyEdgeOnly ?? prev.paperWhiteKeyEdgeOnly),
     circleScale: clamp(patch.circleScale ?? prev.circleScale, 0.35, 1.25),
     circleOffsetX: clamp(patch.circleOffsetX ?? prev.circleOffsetX, -0.45, 0.45),
     circleOffsetY: clamp(patch.circleOffsetY ?? prev.circleOffsetY, -0.45, 0.45),
@@ -247,11 +320,27 @@ export function clampMagicSettings(
     circleOpacity: clamp(patch.circleOpacity ?? prev.circleOpacity, 0, 1),
     glowIntensity: clamp(patch.glowIntensity ?? prev.glowIntensity, 0, 2.5),
     burnDirection: nextDir,
+    spinAfterAppear:
+      patch.spinAfterAppear && VALID_SPIN_AFTER_APPEAR.has(patch.spinAfterAppear)
+        ? patch.spinAfterAppear
+        : prev.spinAfterAppear,
+    spinSpeedDegPerSec: spin.speedDegPerSec,
+    spinEaseInSec: spin.easeInSec,
+    spinEaseOutSec: spin.easeOutSec,
     burnSpeed: clamp(patch.burnSpeed ?? prev.burnSpeed, 0.25, 2.5),
     burnEdgeWidth: clamp(patch.burnEdgeWidth ?? prev.burnEdgeWidth, 0.02, 0.22),
     burnIrregularity: clamp(patch.burnIrregularity ?? prev.burnIrregularity, 0, 1),
     burnGlowEnabled: Boolean(patch.burnGlowEnabled ?? prev.burnGlowEnabled),
     circleGlowEnabled: Boolean(patch.circleGlowEnabled ?? prev.circleGlowEnabled),
+    burnColor: resolveMagicBurnColorId(patch.burnColor ?? prev.burnColor),
+    spinOnAppear: (patch.spinOnAppear ?? prev.spinOnAppear) !== false,
+    // Missing values (settings from before these options) fall back to the defaults.
+    circleLightEnabled: Boolean(patch.circleLightEnabled ?? prev.circleLightEnabled ?? true),
+    circleLightIntensity: sanitizeCircleLightIntensity(patch.circleLightIntensity ?? prev.circleLightIntensity),
+    circleLightShadows: Boolean(patch.circleLightShadows ?? prev.circleLightShadows ?? true),
+    flashStrength: sanitizeFlashStrength(patch.flashStrength ?? prev.flashStrength),
+    sparkAmount: sanitizeSparkAmount(patch.sparkAmount ?? prev.sparkAmount),
+    flashSize: sanitizeFlashSize(patch.flashSize ?? prev.flashSize),
   };
 }
 

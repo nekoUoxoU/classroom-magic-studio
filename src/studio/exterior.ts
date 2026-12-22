@@ -4,8 +4,11 @@ import {
   TIME_OF_DAY_PRESETS,
   clamp,
 } from './presets';
+import { patchMakaiSky, type MakaiSkyPatch } from './makaiSky';
 import type {
   ExteriorAtmosphereSettings,
+  ExteriorBuildingSettings,
+  ExteriorMountainSettings,
   ExteriorSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
@@ -115,6 +118,17 @@ export const EXTERIOR_TIME_MOODS: Record<TimeOfDay, ExteriorTimeMood> = {
     ridgeColor: '#0e1422',
     groundTint: '#1b211e',
   },
+  makai: {
+    // Cloud colours here are the fallback; the drawn 魔界 clouds use exterior.makai.clouds.
+    cloudBaseColor: '#1e1b1c',
+    cloudLitColor: '#3a3638',
+    starAmount: 0.0,
+    sunDiscSize: 1.0,
+    hazeColor: TIME_OF_DAY_PRESETS.makai.fogColor,
+    hazeStrength: TIME_OF_DAY_PRESETS.makai.fogDensity,
+    ridgeColor: '#1c0a0a',
+    groundTint: '#1e1310',
+  },
 };
 
 export const DEFAULT_EXTERIOR_SETTINGS: ExteriorSettings =
@@ -146,6 +160,9 @@ export function clampExteriorSettings(
     trees?: Partial<ExteriorTreeSettings>;
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
+    building?: Partial<ExteriorBuildingSettings>;
+    mountains?: Partial<ExteriorMountainSettings>;
+    makai?: MakaiSkyPatch;
   },
 ): ExteriorSettings {
   const nextSky: ExteriorSkySettings = {
@@ -199,6 +216,69 @@ export function clampExteriorSettings(
     trees: nextTrees,
     wind: nextWind,
     atmosphere: nextAtmosphere,
+    building: clampExteriorBuilding({ ...resolveExteriorBuilding(prev.building), ...patch.building }),
+    mountains: resolveExteriorMountains({ ...resolveExteriorMountains(prev.mountains), ...patch.mountains }),
+    makai: patchMakaiSky(prev.makai, patch.makai),
+  };
+}
+
+/** Allowed range of the mountain height (1 = the original ridges). */
+export const MOUNTAIN_HEIGHT_RANGE = { min: 0.5, max: 2.0 } as const;
+
+/** Above this height the 魔界 moon's lower edge or the evening sun can drop behind the far ridge. */
+export const MOUNTAIN_HEIGHT_SKY_HINT = 1.5;
+
+export const EXTERIOR_MOUNTAIN_DEFAULTS: ExteriorMountainSettings = { heightScale: 1 };
+
+/** Mountain settings from (possibly older or broken) data; missing or invalid values = 100%. */
+export function resolveExteriorMountains(
+  m: Partial<ExteriorMountainSettings> | undefined,
+): ExteriorMountainSettings {
+  const v = m?.heightScale;
+  const heightScale =
+    typeof v === 'number' && Number.isFinite(v)
+      ? clamp(v, MOUNTAIN_HEIGHT_RANGE.min, MOUNTAIN_HEIGHT_RANGE.max)
+      : EXTERIOR_MOUNTAIN_DEFAULTS.heightScale;
+  return { heightScale };
+}
+
+/** Ground level outside the windows (the classroom is on the 2nd floor). */
+export const EXTERIOR_GROUND_Y = -3.8;
+
+/**
+ * Vertical placement of one ridge layer (a plane of height `maxHeight` whose upper half carries the
+ * ridge line). Scaling happens around the ground, so the foot stays buried and only the visible
+ * height above the ground grows or shrinks. scale 1 = the original position.
+ */
+export function ridgeLayerPlacement(
+  maxHeight: number,
+  heightScale: number,
+): { centerY: number; scaleY: number } {
+  return { centerY: EXTERIOR_GROUND_Y + maxHeight * 0.34 * heightScale, scaleY: heightScale };
+}
+
+export const EXTERIOR_BUILDING_DEFAULTS: ExteriorBuildingSettings = {
+  rotationDeg: 0,
+  scale: 1,
+  offsetX: 0,
+  offsetZ: 0,
+  offsetY: 0,
+};
+
+export function resolveExteriorBuilding(
+  b: Partial<ExteriorBuildingSettings> | undefined,
+): ExteriorBuildingSettings {
+  return clampExteriorBuilding({ ...EXTERIOR_BUILDING_DEFAULTS, ...b });
+}
+
+export function clampExteriorBuilding(b: ExteriorBuildingSettings): ExteriorBuildingSettings {
+  const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  return {
+    rotationDeg: ((Math.round(num(b.rotationDeg, 0)) % 360) + 360) % 360,
+    scale: clamp(num(b.scale, 1), 0.25, 4),
+    offsetX: clamp(num(b.offsetX, 0), -25, 20),
+    offsetZ: clamp(num(b.offsetZ, 0), -30, 30),
+    offsetY: clamp(num(b.offsetY, 0), -5, 10),
   };
 }
 

@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DEFAULT_SLOT_REPLACEMENTS } from './assets';
+import {
+  activeSlotAdjustments,
+  addToHistory,
+  emptyModelChoice,
+  flameOffsetFor,
+  sanitizeModelChoice,
+  slotAdjustmentFor,
+  tweakKey,
+} from './modelChoice';
+import { splitModelSelection } from './modelFiles';
+
+test('each model keeps its own tweaks; the built-in object has none', () => {
+  const tweaks = {
+    slots: { [tweakKey('studentDesk', 'a')]: { rotationDeg: 180, scale: 1.5, offsetY: 0 } },
+    flames: { c: { x: 0, y: 0.05, z: 0 } },
+  };
+  assert.equal(slotAdjustmentFor(tweaks, 'studentDesk', 'a').scale, 1.5);
+  assert.equal(slotAdjustmentFor(tweaks, 'studentDesk', 'b').scale, 1);
+  assert.equal(slotAdjustmentFor(tweaks, 'studentChair', 'a').scale, 1);
+  assert.equal(slotAdjustmentFor(tweaks, 'studentDesk', null).rotationDeg, 0);
+  assert.equal(flameOffsetFor(tweaks, 'c').y, 0.05);
+  assert.equal(flameOffsetFor(tweaks, null).y, 0);
+  const active = activeSlotAdjustments(tweaks, { ...DEFAULT_SLOT_REPLACEMENTS, studentDesk: 'a' });
+  assert.equal(active.studentDesk?.rotationDeg, 180);
+  assert.equal(active.studentChair?.scale, 1);
+});
+
+test('history lists each used model once per object', () => {
+  const h = addToHistory(addToHistory(addToHistory({}, 'candle', 'a'), 'candle', 'b'), 'candle', 'a');
+  assert.deepEqual(h, { candle: ['a', 'b'] });
+});
+
+test('saved choice drops deleted models and malformed values', () => {
+  const choice = {
+    replacements: { studentDesk: 'a', candle: 'gone', nope: 'a' },
+    history: { studentDesk: ['a', 'gone'], candle: ['gone'], window: 'a' },
+    tweaks: {
+      slots: { 'studentDesk|a': { scale: 99 }, 'studentDesk|gone': { scale: 2 }, 'nope|a': {} },
+      flames: { a: { y: 'x' }, gone: {} },
+    },
+  };
+  const got = sanitizeModelChoice(choice, (id) => id === 'a');
+  assert.equal(got.replacements.studentDesk, 'a');
+  assert.equal(got.replacements.candle, null);
+  assert.deepEqual(got.history, { studentDesk: ['a'] });
+  assert.deepEqual(got.tweaks.slots, { 'studentDesk|a': { rotationDeg: 0, scale: 3, offsetY: 0 } });
+  assert.deepEqual(got.tweaks.flames, { a: { x: 0, y: 0, z: 0 } });
+  assert.deepEqual(sanitizeModelChoice(JSON.parse(JSON.stringify(got)), () => true), got);
+  for (const raw of [null, 1, [], {}]) assert.deepEqual(sanitizeModelChoice(raw, () => true), emptyModelChoice());
+});
+
+test('picking several models at once gives one import per model', () => {
+  const names = (list: string[]) => splitModelSelection(list, (n) => n);
+  assert.deepEqual(names(['a.glb', 'b.GLB', 'c.zip']), [['a.glb'], ['b.GLB'], ['c.zip']]);
+  // loose textures go with every glTF / FBX, which ignore the ones they do not use
+  assert.deepEqual(names(['a.fbx', 'b.fbx', 't.png']), [['a.fbx', 't.png'], ['b.fbx', 't.png']]);
+  // the same model in several formats is imported once, GLB first
+  assert.deepEqual(names(['x/desk.fbx', 'x/desk.glb', 'x/t.png']), [['x/desk.glb', 'x/t.png']]);
+  // a single model or nothing usable is passed on unchanged
+  assert.deepEqual(names(['a.gltf', 'a.bin', 't.png']), [['a.gltf', 'a.bin', 't.png']]);
+  assert.deepEqual(names(['readme.txt']), [['readme.txt']]);
+});

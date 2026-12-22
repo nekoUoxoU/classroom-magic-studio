@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { installCurtainAoDeformation } from './curtainAoNormalPass';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -93,6 +94,31 @@ class SceneBeautyPass extends Pass {
  * and additive candle flames do not pollute the depth/normal buffer.
  */
 class SafeGTAOPass extends GTAOPass {
+  /** AO is computed at this fraction of the frame size (0.5 = half resolution). */
+  private resolutionScale = 1;
+  private fullWidth = 1;
+  private fullHeight = 1;
+
+  public override setSize(width: number, height: number): void {
+    this.fullWidth = width;
+    this.fullHeight = height;
+    super.setSize(
+      Math.max(1, Math.round(width * this.resolutionScale)),
+      Math.max(1, Math.round(height * this.resolutionScale)),
+    );
+  }
+
+  /**
+   * Half / full resolution AO. The denoise radius is in AO pixels, so it is halved too, to
+   * keep the same blur on screen (no extra softening).
+   */
+  public setResolutionScale(scale: number): void {
+    if (scale === this.resolutionScale) return;
+    this.resolutionScale = scale;
+    this.pdMaterial.uniforms.radius.value = 8 * scale;
+    this.setSize(this.fullWidth, this.fullHeight);
+  }
+
   public _overrideVisibility(): void {
     const cache = (this as unknown as { _visibilityCache: THREE.Object3D[] })
       ._visibilityCache;
@@ -137,6 +163,13 @@ class VolumetricScatteringPass extends Pass {
   public elapsedSec = 0;
   public sunDir = new THREE.Vector3(-1, 0.25, 0).normalize();
   public shadowsActive = true;
+  /** Light shafts are computed at this fraction of the frame size, then added on top. */
+  private resolutionScale = 1;
+  private fullWidth = 1;
+  private fullHeight = 1;
+  private readonly scatterRT: THREE.WebGLRenderTarget;
+  private readonly compositeMaterial: THREE.ShaderMaterial;
+  private readonly compositeQuad: FullScreenQuad;
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -165,6 +198,7 @@ class VolumetricScatteringPass extends Pass {
         uVolDensity: { value: 1.0 },
         uSteps: { value: 20.0 },
         uTime: { value: 0.0 },
+        uScatterOnly: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -190,6 +224,8 @@ class VolumetricScatteringPass extends Pass {
         uniform float uVolDensity;
         uniform float uSteps;
         uniform float uTime;
+        // 1: write only the shafts (low-resolution target); 0: base + shafts in one go.
+        uniform float uScatterOnly;
 
         float interleavedGradientNoise(vec2 pos) {
           return fract(52.9829189 * fract(dot(pos, vec2(0.06711056, 0.00583715))));
@@ -213,7 +249,7 @@ class VolumetricScatteringPass extends Pass {
         }
 
         void main() {
-          vec4 base = texture2D(tDiffuse, vUv);
+          vec4 base = uScatterOnly > 0.5 ? vec4(0.0) : texture2D(tDiffuse, vUv);
           if (uVolIntensity <= 0.001) {
             gl_FragColor = base;
             return;
@@ -247,6 +283,7 @@ class VolumetricScatteringPass extends Pass {
             gl_FragColor = base;
             return;
           }
+
 
           float cosTheta = dot(rayDir, normalize(uSunDir));
           float phase = 0.11 + henyeyGreenstein(cosTheta, 0.62) * 1.85;
@@ -283,7 +320,7 @@ class VolumetricScatteringPass extends Pass {
           float scatter = (accum / uSteps) * pathWeight * phase * uVolIntensity * (0.5 + 0.45 * uVolDensity);
           scatter = scatter / (1.0 + scatter * 0.85);
 
-          gl_FragColor = vec4(base.rgb + uVolColor * scatter, base.a);
+          gl_FragColor = vec4(base.rgb + uVolColor * scatter, uScatterOnly > 0.5 ? 1.0 : base.a);
         }
       `,
       depthTest: false,
@@ -291,6 +328,57 @@ class VolumetricScatteringPass extends Pass {
     });
 
     this.fsQuad = new FullScreenQuad(this.material);
+
+    this.scatterRT = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      depthBuffer: false,
+    });
+    // Adds the (bilinearly upscaled) shafts to the full-resolution image.
+    this.compositeMaterial = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, tScatter: { value: null } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tScatter;
+        void main() {
+          vec4 base = texture2D(tDiffuse, vUv);
+          gl_FragColor = vec4(base.rgb + texture2D(tScatter, vUv).rgb, base.a);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.compositeQuad = new FullScreenQuad(this.compositeMaterial);
+  }
+
+  public override setSize(width: number, height: number): void {
+    this.fullWidth = width;
+    this.fullHeight = height;
+    this.scatterRT.setSize(
+      Math.max(1, Math.round(width * this.resolutionScale)),
+      Math.max(1, Math.round(height * this.resolutionScale)),
+    );
+  }
+
+  public setResolutionScale(scale: number): void {
+    if (scale === this.resolutionScale) return;
+    this.resolutionScale = scale;
+    this.setSize(this.fullWidth, this.fullHeight);
+  }
+
+  public override dispose(): void {
+    this.material.dispose();
+    this.fsQuad.dispose();
+    this.scatterRT.dispose();
+    this.compositeMaterial.dispose();
+    this.compositeQuad.dispose();
   }
 
   public override render(
@@ -334,6 +422,24 @@ class VolumetricScatteringPass extends Pass {
     u.uSteps.value = this.steps;
     u.uTime.value = this.elapsedSec;
 
+    if (this.resolutionScale < 1) {
+      // Shafts alone at low resolution, then added to the full-resolution image.
+      u.uScatterOnly.value = 1;
+      renderer.setRenderTarget(this.scatterRT);
+      this.fsQuad.render(renderer);
+      u.uScatterOnly.value = 0;
+      this.compositeMaterial.uniforms.tDiffuse.value = readBuffer.texture;
+      this.compositeMaterial.uniforms.tScatter.value = this.scatterRT.texture;
+      if (this.renderToScreen) {
+        renderer.setRenderTarget(null);
+      } else {
+        renderer.setRenderTarget(writeBuffer);
+        if (this.clear) renderer.clear();
+      }
+      this.compositeQuad.render(renderer);
+      return;
+    }
+
     if (this.renderToScreen) {
       renderer.setRenderTarget(null);
       this.fsQuad.render(renderer);
@@ -343,11 +449,6 @@ class VolumetricScatteringPass extends Pass {
       this.fsQuad.render(renderer);
     }
   }
-
-  public override dispose(): void {
-    this.material.dispose();
-    this.fsQuad.dispose();
-  }
 }
 
 const ColorGradingShader = {
@@ -356,6 +457,7 @@ const ColorGradingShader = {
     uContrast: { value: 1.06 },
     uColorTone: { value: 0.08 },
     uVignette: { value: 0.09 },
+    uRedTint: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -370,6 +472,7 @@ const ColorGradingShader = {
     uniform float uContrast;
     uniform float uColorTone;
     uniform float uVignette;
+    uniform float uRedTint;
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
@@ -384,10 +487,67 @@ const ColorGradingShader = {
       float midWeight = 0.35 + 0.65 * (1.0 - abs(lum * 2.0 - 1.0));
       col = clamp(col + toneShift * midWeight, 0.0, 1.0);
 
+      // 魔界: pull the whole frame towards a dark, blood-red monochrome (0 = off, exactly as before)
+      if (uRedTint > 0.0) {
+        float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        // Deep, dark blood red (little green/blue) ...
+        vec3 red = clamp(vec3(l2 * 1.3 + col.r * 0.15, l2 * 0.24, l2 * 0.19), 0.0, 1.0);
+        // ... but bright highlights (sparks, flame, flashes, moon rim) keep their own colour.
+        float keep = smoothstep(0.55, 0.95, max(max(col.r, col.g), col.b));
+        col = mix(col, red, clamp(uRedTint, 0.0, 1.0) * (1.0 - keep));
+      }
+
       float d = distance(vUv, vec2(0.5));
       float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
       col *= vig;
 
+      gl_FragColor = vec4(col, tex.a);
+    }
+  `,
+};
+
+/**
+ * Camera filter ①: multiply with black towards the edges, applied to the HDR image before
+ * bloom. Bright light (candle flames and what they light strongly) is protected by
+ * `uFilterPierce`, and bloom then spreads it over the darkened edge, so candle light seems
+ * to shine through the filter.
+ */
+const CameraFilterShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uFilterOpacity: { value: 0.0 },
+    uFilterRadius: { value: 0.45 },
+    uFilterSoft: { value: 0.7 },
+    uFilterRound: { value: 0.0 },
+    uFilterPierce: { value: 0.8 },
+    uViewAspect: { value: 1.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    varying vec2 vUv;
+    uniform sampler2D tDiffuse;
+    uniform float uFilterOpacity;
+    uniform float uFilterRadius;
+    uniform float uFilterSoft;
+    uniform float uFilterRound;
+    uniform float uFilterPierce;
+    uniform float uViewAspect;
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      vec2 fp = (vUv - 0.5) * 2.0;
+      fp.x *= mix(1.0, uViewAspect, uFilterRound);
+      float fm = smoothstep(uFilterRadius, uFilterRadius + uFilterSoft, length(fp));
+      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float keep = uFilterPierce * smoothstep(0.7, 2.6, lum);
+      col *= 1.0 - uFilterOpacity * fm * (1.0 - keep);
       gl_FragColor = vec4(col, tex.a);
     }
   `,
@@ -398,10 +558,15 @@ export class PostProcessPipeline {
   private readonly beautyPass: SceneBeautyPass;
   private readonly gtaoPass: SafeGTAOPass;
   private readonly volumetricPass: VolumetricScatteringPass;
+  private readonly filterPass: ShaderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
   private readonly gradingPass: ShaderPass;
 
+  private readonly viewCamera: THREE.PerspectiveCamera;
+  private cameraFilter = { opacity: 0, radius: 0.45, softness: 0.7, circle: false, pierce: 0.8 };
+  /** Multiplier on the light-shaft strength (curtain gap light); 1 = as set. */
+  public volumetricBoost = 1;
   private lastAoRadius = -1;
   private lastAoSamples = -1;
 
@@ -417,6 +582,7 @@ export class PostProcessPipeline {
     const rtW = Math.max(1, Math.floor(width * pixelRatio));
     const rtH = Math.max(1, Math.floor(height * pixelRatio));
 
+    this.viewCamera = camera;
     const composerRT = new THREE.WebGLRenderTarget(rtW, rtH, {
       type: THREE.HalfFloatType,
       depthBuffer: false,
@@ -427,6 +593,8 @@ export class PostProcessPipeline {
     this.composer.addPass(this.beautyPass);
 
     this.gtaoPass = new SafeGTAOPass(scene, camera, rtW, rtH);
+    // Wind-swayed curtains enter the AO depth/normal buffer with their deformed shape
+    installCurtainAoDeformation(this.gtaoPass);
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.blendIntensity = 0.95;
     this.composer.addPass(this.gtaoPass);
@@ -437,6 +605,10 @@ export class PostProcessPipeline {
       sunLight,
     );
     this.composer.addPass(this.volumetricPass);
+
+    this.filterPass = new ShaderPass(CameraFilterShader);
+    this.filterPass.enabled = false;
+    this.composer.addPass(this.filterPass);
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(rtW, rtH),
@@ -451,6 +623,32 @@ export class PostProcessPipeline {
 
     this.gradingPass = new ShaderPass(ColorGradingShader);
     this.composer.addPass(this.gradingPass);
+  }
+
+  /**
+   * Light-weight mode: AO and light shafts at half resolution (both are soft, low-frequency
+   * effects; bloom and everything else stay at full resolution).
+   */
+  public setHalfResolutionEffects(on: boolean): void {
+    const scale = on ? 0.5 : 1;
+    this.gtaoPass.setResolutionScale(scale);
+    this.volumetricPass.setResolutionScale(scale);
+  }
+
+  /** Camera filter ① (edge vignette); applied with the next syncSettings. */
+  /** 魔界 room tint (0 = none). Applied in the final grading pass, i.e. the live view and snapshots. */
+  public setRedTint(amount: number): void {
+    this.gradingPass.uniforms.uRedTint.value = Math.max(0, Math.min(1, amount));
+  }
+
+  public setCameraFilter(filter: {
+    opacity: number;
+    radius: number;
+    softness: number;
+    circle: boolean;
+    pierce: number;
+  }): void {
+    this.cameraFilter = filter;
   }
 
   public syncSettings(
@@ -481,7 +679,8 @@ export class PostProcessPipeline {
 
     this.volumetricPass.enabled =
       lighting.volumetricEnabled && lighting.volumetricIntensity > 0.005;
-    this.volumetricPass.volumetricIntensity = lighting.volumetricIntensity;
+    // Gap light: closed blackout curtains strengthen the shafts a little (capped, never blown out)
+    this.volumetricPass.volumetricIntensity = Math.min(2.4, lighting.volumetricIntensity * this.volumetricBoost);
     this.volumetricPass.volumetricDensity = lighting.volumetricDensity;
     this.volumetricPass.volumetricColor.set(lighting.volumetricColor);
     this.volumetricPass.steps = qCfg.volumetricSteps;
@@ -500,6 +699,15 @@ export class PostProcessPipeline {
     this.gradingPass.enabled = true;
     this.gradingPass.uniforms.uContrast.value = lighting.contrast;
     this.gradingPass.uniforms.uColorTone.value = lighting.colorTone;
+    const filter = this.cameraFilter;
+    const fu = this.filterPass.uniforms;
+    this.filterPass.enabled = filter.opacity > 0;
+    fu.uFilterOpacity.value = filter.opacity;
+    fu.uFilterRadius.value = filter.radius;
+    fu.uFilterSoft.value = filter.softness;
+    fu.uFilterRound.value = filter.circle ? 1 : 0;
+    fu.uFilterPierce.value = filter.pierce;
+    fu.uViewAspect.value = this.viewCamera.aspect;
   }
 
   public setSize(width: number, height: number, pixelRatio: number): void {
@@ -515,6 +723,7 @@ export class PostProcessPipeline {
     this.beautyPass.dispose();
     this.gtaoPass.dispose();
     this.volumetricPass.dispose();
+    this.filterPass.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();
     this.gradingPass.dispose();

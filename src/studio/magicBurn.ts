@@ -23,7 +23,18 @@ export const MAGIC_BURN_DIRECTIONS: Array<{
   { id: 'right-to-left', labelJa: '右から左', shortDesc: '右端から左端へ進行', shaderCode: 1 },
   { id: 'top-to-bottom', labelJa: '上から下', shortDesc: '上端から下端へ進行', shaderCode: 2 },
   { id: 'bottom-to-top', labelJa: '下から上', shortDesc: '下端から上端へ進行', shaderCode: 3 },
+  { id: 'center-out', labelJa: '中心から外へ', shortDesc: '魔法陣の中心から外側へ燃え広がる', shaderCode: 4 },
 ];
+
+/**
+ * Radius (in paper heights) the 'center-out' burn front travels: from the circle centre to the
+ * circle's outer edge. The circle image is drawn with its longer side = circleScale paper
+ * heights, so this is half of that. Anything beyond it (corners of a non-circular image) is
+ * revealed as the front leaves the circle at the end of the appear.
+ */
+export function computeCenterOutBurnRadius(settings: { circleScale: number }): number {
+  return Math.max(0.05, clamp(settings.circleScale, 0.35, 1.25) * 0.5);
+}
 
 export function directionToShaderCode(direction: MagicBurnDirection): number {
   switch (direction) {
@@ -117,6 +128,11 @@ export function replayMagicBurn(
   };
 }
 
+/** Real-time length of a full appear / disappear transition at the given burnSpeed. */
+export function computeMagicBurnDurationSec(burnSpeed: number): number {
+  return MAGIC_BURN_BASE_DURATION_SEC / clamp(burnSpeed, 0.25, 2.5);
+}
+
 /**
  * Steps the Burn Away animation forward by dt seconds at burnSpeed multiplier.
  */
@@ -128,8 +144,7 @@ export function stepMagicBurn(
   if (prev.status !== 'playing' || dt <= 0) {
     return prev;
   }
-  const safeSpeed = clamp(burnSpeed, 0.25, 2.5);
-  const duration = MAGIC_BURN_BASE_DURATION_SEC / safeSpeed;
+  const duration = computeMagicBurnDurationSec(burnSpeed);
   const nextProgress = Math.min(1, prev.progress + dt / duration);
   if (nextProgress >= 1) {
     return {

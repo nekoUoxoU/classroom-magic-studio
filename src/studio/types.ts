@@ -1,4 +1,10 @@
-export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight';
+import type { MagicBurnColorId } from './magicBurnPalette';
+import type { CurtainColorId } from './curtainLight';
+import type { AssetZone, ModelFormat } from './modelFiles';
+import type { MakaiSkySettings } from './makaiSky';
+import type { WeatherSettings } from './weather';
+/** 'makai' (魔界) is a sixth, otherworldly "time": red sky, black moon, night-level light. */
+export type TimeOfDay = 'morning' | 'day' | 'evening' | 'night' | 'midnight' | 'makai';
 
 export type CameraMode = 'overhead' | 'angle' | 'closeup' | 'free';
 
@@ -21,7 +27,8 @@ export type ReplacementSlot =
   | 'candle'
   | 'chalkboard'
   | 'window'
-  | 'curtain';
+  | 'curtain'
+  | 'exteriorBuilding';
 
 export interface AssetStats {
   triangles: number;
@@ -49,9 +56,13 @@ export interface AssetMaterialOverride {
 export interface ImportedAssetMeta {
   id: string;
   name: string;
-  format: 'glb' | 'gltf';
+  format: ModelFormat;
   fileSizeBytes: number;
   previewUrl: string | null;
+  /** Textures the model referenced but that were not among the selected files. */
+  missingTextures?: string[];
+  /** Applied file-unit → metre factor (FBX in cm = 0.01). */
+  unitScale?: number;
   author: string;
   license: string;
   notes: string;
@@ -72,9 +83,27 @@ export interface PlacedAssetInstance {
   label: string;
   transform: AssetTransform;
   visible: boolean;
+  /** 'exterior' = building outside the window wall (no shadows, kept clear of the wall). Missing = interior. */
+  zone?: AssetZone;
 }
 
 export type SlotReplacementMap = Record<ReplacementSlot, string | null>;
+
+/** User tweaks on top of the automatic fit of a replacement model (applied to every copy). */
+export interface SlotAdjustment {
+  rotationDeg: number; // around Y, 0-359
+  scale: number; // multiplier on the automatic fit, 0.25-3
+  offsetY: number; // m, -0.5..0.5
+}
+
+export type SlotAdjustmentMap = Partial<Record<ReplacementSlot, SlotAdjustment>>;
+
+/** Where the flame sits on a replacement candle model, relative to the automatic spot (top centre of the model). Metres. */
+export interface CandleFlameOffset {
+  x: number; // left / right, -0.05..0.05
+  y: number; // height, -0.15..0.15
+  z: number; // front / back, -0.05..0.05
+}
 
 export interface Vec3Tuple {
   0: number;
@@ -95,9 +124,42 @@ export interface SceneSettings {
   showOtherDesks: boolean;
   showCurtains: boolean;
   curtainOpenness: number; // 0 (closed) to 1 (open)
+  /** Number of window-side curtain panels (1-8, one or two per window). Optional: missing = 8; older 2-12 are clamped. */
+  curtainCount?: number;
+  /** No longer used (panel widths follow the windows); kept so older settings still load. */
+  curtainWidth?: number;
+  /** Curtain colour. Optional: missing = 'linen' (the former colour). */
+  curtainColor?: CurtainColorId;
+  /** 遮光率 0..1: cloth look, sun shadow and room daylight. Optional: missing = 0.45 (the former look). */
+  curtainBlackout?: number;
+  /** Gaps left when closed (cm): between a window's two panels, at the frame edges, under the hem. 0 = sealed. */
+  curtainGapCenterCm?: number;
+  curtainGapEdgeCm?: number;
+  curtainGapHemCm?: number;
+  /** Extra light-shaft strength while closed curtains darken the room (0-2, default 1). */
+  curtainGapLightBoost?: number;
   chalkboardNotesVisible: boolean;
   showRitualChair: boolean;
+  /** Ritual set (desk, paper, candles, chair) offset left/right in metres (-0.5 to 0.5). Optional: older settings stay at 0. */
+  ritualOffsetX?: number;
+  /** Ritual set offset front/back in metres (-0.4 to 0.4). Optional: older settings stay at 0. */
+  ritualOffsetZ?: number;
+  /**
+   * Desk the ritual props (paper + 4 candles) sit on, without moving any desk or chair:
+   * the ritual desk (default) or one of its four grid neighbours. Optional: older settings
+   * stay on the ritual desk.
+   */
+  ritualPropsDesk?: RitualPropsDeskChoice;
+  /**
+   * Show the ritual props (paper / magic circle + 4 candles) wherever they are placed.
+   * Hiding them keeps their placement and the burn / spin progress. Optional: older
+   * settings show them.
+   */
+  showRitualProps?: boolean;
 }
+
+/** Where the ritual props sit: the ritual desk or the neighbouring desk in that direction. */
+export type RitualPropsDeskChoice = 'ritual' | 'front' | 'back' | 'window' | 'corridor';
 
 export type WindStrengthPreset = 'weak' | 'medium' | 'strong';
 
@@ -105,7 +167,8 @@ export interface WindowSettings {
   isOpen: boolean;
   openness: number; // 0 (closed) to 1 (fully open)
   animationSpeed: number; // 0.25 to 3.0
-  individualOpenness: [number, number, number, number, number] | null;
+  /** Per-window openness of the 4 windows (front to back); null = all follow `openness`. */
+  individualOpenness: [number, number, number, number] | null;
 }
 
 export interface CurtainWindSettings {
@@ -124,6 +187,10 @@ export interface SchoolPropsSettings {
   showRearBulletinBoard: boolean;
   showCleaningLocker: boolean;
   showOpenStorageShelf: boolean;
+  /** Plain side chalkboard on the corridor wall, front of the middle pillar. Optional: missing = shown. */
+  showCorridorChalkboard?: boolean;
+  /** Green bulletin board on the corridor wall, behind the middle pillar. Optional: missing = shown. */
+  showCorridorBulletinBoard?: boolean;
   // 教室の小物・生活感
   showClutterMaster: boolean;
   showStudentBelongings: boolean;
@@ -137,10 +204,31 @@ export interface CameraSettings {
   fov: number; // 20 - 85
   damping: number; // 0.02 - 0.2
   activeBookmarkId: string | null;
+  /**
+   * Camera filter ①: the frame is multiplied with black towards its edges, clear towards
+   * the centre (live preview / snapshots only, never the magic-circle PNG export).
+   */
+  filterVignetteEnabled?: boolean;
+  /** Darkness at the edges, 0 (none) - 1 (black). */
+  filterVignetteOpacity?: number;
+  /** Size of the clear centre (0 = none, 1 = reaches the frame's edge midpoints). */
+  filterVignetteRadius?: number;
+  /** Width of the soft transition. */
+  filterVignetteSoftness?: number;
+  /** 'ellipse' follows the frame's aspect; 'circle' is round. */
+  filterVignetteShape?: 'ellipse' | 'circle';
+  /** How much bright light (candle flames) shines through the filter, 0 (none) - 1. */
+  filterVignettePierce?: number;
 }
 
 export interface LightingSettings {
   qualityPreset: QualityPreset;
+  /**
+   * Light-weight rendering (default on; missing = on): dynamic resolution while the camera
+   * moves / the frame rate drops, half-resolution AO and light shafts, unlit lights skipped.
+   * Snapshots and exports always render at full quality.
+   */
+  performanceBoost?: boolean;
   // Classroom ceiling lights
   ceilingLightsOn: boolean;
   ceilingIntensity: number; // 0 - 2.4
@@ -183,13 +271,16 @@ export interface CandleSettings {
   flameScale: number; // 0.5 - 1.5
   transitionAnimationEnabled: boolean;
   smokeEnabled: boolean;
-  igniteDurationSec: number; // 0.25 - 1.80 (default ~0.70s)
+  igniteDurationSec: number; // 0.10 - 1.80 (default 0.24s)
   extinguishDurationSec: number; // 0.20 - 1.50 (default ~0.50s)
   smokeDensity: number; // 0.1 - 2.0 (default 1.0)
   smokeDurationSec: number; // 1.0 - 5.0 (default 2.5s)
 }
 
 export type PaperEdgeStyle = 'normal' | 'deckle' | 'torn' | 'charred';
+
+/** How the custom paper image is fitted to the sheet before scaling. */
+export type PaperImageFit = 'cover' | 'contain';
 
 export type MagicBurnDirection =
   | 'left-to-right'
@@ -199,6 +290,9 @@ export type MagicBurnDirection =
   | 'center-out';
 
 export type MagicBurnAction = 'appear' | 'disappear';
+
+/** What the magic circle's spin does once the appear animation has completed. */
+export type MagicSpinAfterAppear = 'continue' | 'stop';
 
 export type MagicBurnPlaybackStatus = 'idle' | 'playing' | 'paused' | 'completed';
 
@@ -214,6 +308,20 @@ export interface MagicSettings {
   paperCurl: number; // 0 - 1.0 (corner & edge lift)
   paperSize: number; // 0.65 - 1.30 uniform scale preserving 14:9
 
+  // Custom paper image placement. Transparent parts of the image (and the area outside it)
+  // have no paper at all.
+  paperImageFit: PaperImageFit; // 'cover' fills the sheet (previous behaviour), 'contain' shows the whole image
+  paperImageScaleX: number; // 0.2 - 3.0 (equal X / Y keeps the image's aspect ratio)
+  paperImageScaleY: number; // 0.2 - 3.0
+  paperImageAspectLocked: boolean;
+  paperImageOffsetX: number; // -0.5 - 0.5 of the sheet width
+  paperImageOffsetY: number; // -0.5 - 0.5 of the sheet depth
+  // White background removal for images without transparency
+  paperWhiteKeyEnabled: boolean;
+  paperWhiteKeyThreshold: number; // 0 - 0.6 (distance from pure white still treated as background)
+  paperWhiteKeySoftness: number; // 0 - 0.3 (soft boundary ramp)
+  paperWhiteKeyEdgeOnly: boolean; // only white connected to the image border (keeps enclosed white text)
+
   // Magic circle overlay settings (independent layer)
   visible: boolean;
   customImageUrl: string | null;
@@ -227,6 +335,14 @@ export interface MagicSettings {
   glowIntensity: number; // 0 - 2.5
   glowColor: string;
   animationEnabled: boolean;
+  /** 'continue': keep spinning after appear completes; 'stop': hold the angle reached at completion. */
+  spinAfterAppear: MagicSpinAfterAppear;
+  /** Spin speed in degrees per second, clockwise (0 - 180, default 45). 0 = no spin. */
+  spinSpeedDegPerSec: number;
+  /** Ease-in time when the spin starts, seconds (0 - 3, default 0.8). 0 = constant speed from the start. */
+  spinEaseInSec: number;
+  /** Ease-out time when the spin stops, seconds (0 - 3, default 0.8). 0 = instant stop. */
+  spinEaseOutSec: number;
 
   // Burn Away appear / disappear transition settings
   burnDirection: MagicBurnDirection;
@@ -235,6 +351,22 @@ export interface MagicSettings {
   burnIrregularity: number; // 0.0 - 1.0
   burnGlowEnabled: boolean;
   circleGlowEnabled: boolean;
+  /** Colour of the appear and disappear burn (front, afterglow, char). Optional: older settings use the original red-orange. */
+  burnColor?: MagicBurnColorId;
+  /** Spin while the appear animation plays (default on). Off: no spin until the appear completes. */
+  spinOnAppear?: boolean;
+
+  // Magic circle light on its surroundings (a real light at the circle centre)
+  /** Steady light on the surroundings, following the glow / appear / burn. Default off. */
+  circleLightEnabled: boolean;
+  circleLightIntensity: number; // 0 - 3 (default 1)
+  /** The circle light (steady and flash) casts shadows (candles etc.). */
+  circleLightShadows: boolean;
+
+  // "発動" button: centre flash + sparks (runtime only; these are only its strengths)
+  flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
+  sparkAmount: number; // 0 - 2 (default 1 = 72 sparks per press)
+  flashSize: number; // 0.3 - 2.5 (default 1): size of the flash glow on the paper
 }
 
 export interface EnvironmentSettings {
@@ -326,11 +458,93 @@ export interface SkyboxSettings {
   envRotationDeg: number; // 0 - 360
 }
 
+/** Distant mountain ridges seen through the windows. */
+export interface ExteriorMountainSettings {
+  /** Height of both ridge layers, measured from the ground (0.5-2.0, 1 = the original height). */
+  heightScale: number;
+}
+
+/** Placement tweaks for an imported model that replaces the building outside the windows. */
+export interface ExteriorBuildingSettings {
+  rotationDeg: number; // 0-359, around Y
+  scale: number; // multiplier on the automatic fit (0.25-4)
+  offsetX: number; // m, + = towards the classroom (kept clear of the wall)
+  offsetZ: number; // m, along the window wall
+  offsetY: number; // m
+}
+
 export interface ExteriorSettings {
   sky: ExteriorSkySettings;
   trees: ExteriorTreeSettings;
   wind: ExteriorWindSettings;
   atmosphere: ExteriorAtmosphereSettings;
+  /** Optional: older settings use the defaults. */
+  building?: ExteriorBuildingSettings;
+  /** Mountain ridges. Optional: missing = the original height (100%). */
+  mountains?: ExteriorMountainSettings;
+  /** 魔界 sky, moon and clouds (used only while 魔界 is selected). Optional: missing = defaults. */
+  makai?: MakaiSkySettings;
+}
+
+// ---------------------------------------------------------------------------
+// Posters (掲示物) that can be added, moved and removed
+// ---------------------------------------------------------------------------
+
+export type PosterKind =
+  | 'kofuneMap'
+  | 'schoolMap'
+  | 'yearCalendar'
+  | 'annualEvents'
+  | 'trafficSafety'
+  | 'colorPoster';
+
+/** Wall areas posters can go on (see studio/posters/layout.ts for their sizes). */
+export type PosterSurfaceId =
+  | 'corridorBoard'
+  | 'rearWallLeft'
+  | 'rearAboveShelf'
+  | 'rearBoard'
+  | 'frontLeftBoard'
+  | 'frontRightBoard';
+
+export type PosterPinStyle =
+  | 'pushpinRed'
+  | 'pushpinBlue'
+  | 'pushpinYellow'
+  | 'pushpinGreen'
+  | 'magnet'
+  | 'tape';
+
+/** 'auto' = 標準 on phones/tablets, 高 otherwise. */
+export type PosterQuality = 'auto' | 'high' | 'standard';
+
+/** Where an image poster's picture comes from. Missing = the built-in default image. */
+export type PosterImageSource =
+  | { type: 'builtin' }
+  | { type: 'uploaded'; id: string; name: string; width: number; height: number };
+
+export interface PlacedPoster {
+  id: string;
+  kind: PosterKind;
+  /** Design number for kinds with several designs (カラフルなポスター). */
+  variant: number;
+  surface: PosterSurfaceId;
+  /** Centre offset from the surface centre in metres: + = to the viewer's right / up. */
+  du: number;
+  dv: number;
+  /** Size multiplier on the kind's paper size (0.5-1.5). */
+  scale: number;
+  /** Small tilt in degrees (-5..5). */
+  rotationDeg: number;
+  pin: PosterPinStyle;
+  visible: boolean;
+  /** Image posters only (小船町の地図). */
+  image?: PosterImageSource;
+}
+
+export interface PosterSettings {
+  items: PlacedPoster[];
+  quality: PosterQuality;
 }
 
 export interface StudioState {
@@ -345,6 +559,10 @@ export interface StudioState {
   environment: EnvironmentSettings;
   exterior: ExteriorSettings;
   skybox: SkyboxSettings;
+  /** Posters added on the walls and boards. Optional: missing = the default layout. */
+  posters?: PosterSettings;
+  /** Weather (independent of the time of day). Optional: missing = no weather. */
+  weather?: WeatherSettings;
 }
 
 export interface TimeOfDayPreset {

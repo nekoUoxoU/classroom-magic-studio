@@ -1,0 +1,46 @@
+name: Previews (GitHub Pages)
+
+# Rebuilds the preview site (main + every open PR) and publishes it to the
+# gh-pages branch. Pages must be set to "Deploy from a branch: gh-pages / (root)".
+on:
+  push:
+    branches-ignore: [gh-pages]
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: pages-previews
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build previews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT_DIR: ${{ runner.temp }}/site
+        run: .github/scripts/build-previews.sh
+      - name: Publish to gh-pages
+        env:
+          SITE: ${{ runner.temp }}/site
+        run: |
+          cd "$SITE"
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Update previews (${GITHUB_SHA::7})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages

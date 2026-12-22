@@ -4,7 +4,9 @@ import {
   DESK_DIMENSIONS,
   RITUAL_DESK_POS,
   computeClassroomDeskGrid,
+  computeStudentDeskPose,
 } from '../studio/presets';
+import { RITUAL_CHAIR_LOCAL_POS, RITUAL_CHAIR_ROTATION_Y } from '../studio/ritualPlacement';
 import { computeCandleCornerPlacements } from '../studio/magic';
 import {
   type CandleLifecycleRuntime,
@@ -13,11 +15,29 @@ import {
 import {
   WINDOW_BAY_CENTERS_Z,
   WINDOW_GEOMETRY_SPEC,
+  WINDOW_BAY_CENTER_Y,
+  WINDOW_PIER_SPECS,
 } from '../studio/windAndWindow';
+import { computeWallPillarSpecs } from '../studio/wallPillars';
+import { buildCorridorWallBoards, type CorridorWallRig } from './corridorWallBuilder';
+import {
+  CURTAIN_COUNT_DEFAULT,
+  CURTAIN_GAP_DEFAULTS_CM,
+  CURTAIN_PANEL_CENTER_Y,
+  CURTAIN_TRACK_OFFSET_X,
+  CURTAIN_WALL_OFFSET_X,
+  CURTAIN_PANEL_HEIGHT,
+  computeCurtainLayoutKey,
+  computeCurtainPanelSpecs,
+  curtainGapsFromCm,
+  type CurtainGaps,
+  type CurtainPanelSpec,
+} from '../studio/curtainLayout';
 import {
   buildCurtainPanelMesh,
   createCurtainMaterials,
   type CurtainSunUniforms,
+  type CurtainClothUniforms,
   type CurtainWindUniforms,
 } from './curtainRig';
 import { RitualPaperRig } from './RitualPaperRig';
@@ -49,6 +69,7 @@ export interface CandleRig {
   customBodyAnchor: THREE.Group;
   waxMaterial: THREE.MeshStandardMaterial;
   flameGroup: THREE.Group;
+  flameScalePivot: THREE.Group;
   innerFlame: THREE.Mesh;
   outerFlame: THREE.Mesh;
   outerMaterial: THREE.ShaderMaterial;
@@ -78,17 +99,37 @@ export interface ClassroomRig {
   root: THREE.Group;
   otherDesksGroup: THREE.Group;
   ritualDeskGroup: THREE.Group;
+  /**
+   * Parent of ritualPropsGroup (paper + candles). It sits at the origin of whichever desk the
+   * props are on: the ritual desk by default, or a student desk holder. Position / rotation
+   * stay 0 for now; a future on-desk nudge would set them here.
+   */
+  ritualPropsMount: THREE.Group;
   ritualPropsGroup: THREE.Group;
   ritualChairGroup: THREE.Group;
+  /** Holder group (floor origin, per-desk shift / tilt) of the student desk at (col, row); null for the ritual desk. */
+  getDeskHolder: (col: number, row: number) => THREE.Group | null;
+  /** Holder group of the student chair belonging to the desk at (col, row); null for the ritual desk. */
+  getChairHolder: (col: number, row: number) => THREE.Group | null;
   curtainsGroup: THREE.Group;
   curtainPanels: THREE.Object3D[];
   curtainSlots: SlotAnchor[];
   curtainSunUniforms: CurtainSunUniforms;
   curtainWindUniforms: CurtainWindUniforms;
+  curtainClothUniforms: CurtainClothUniforms;
+  curtainMaterial: THREE.MeshPhysicalMaterial;
+  /**
+   * Rebuilds the default curtain panels for a new count / gaps (1-8 panels on the 4 windows).
+   * curtainPanels / curtainSlots are updated in place; custom curtain assets must be re-applied.
+   */
+  rebuildCurtainPanels: (count: number, gaps: CurtainGaps) => void;
+  /** Layout the curtain panels are currently built with (key + one spec per panel). */
+  curtainLayout: { key: string; specs: CurtainPanelSpec[] };
   windowBays: WindowBayRig[];
   windowSlots: SlotAnchor[];
   schoolProps: SchoolPropsRig;
   rearEquipment: RearEquipmentRig;
+  corridorWall: CorridorWallRig;
   clutter: ClassroomClutterRig;
   chalkboardSlot: SlotAnchor;
   deskSlots: SlotAnchor[];
@@ -369,6 +410,14 @@ export function buildClassroomScene(
   );
   root.add(rearEquipment.root);
 
+  // Corridor wall boards: plain side chalkboard (front half) & green bulletin board (rear half)
+  const corridorWall = buildCorridorWallBoards(textures, maxAnisotropy, track, {
+    trimWoodMat,
+    aluminumFrameMat,
+    darkMetalMat,
+  });
+  root.add(corridorWall.root);
+
   // Classroom Clutter & Lived-in Student Props (Desk side bags, umbrella stand, trash cans, spare chairs, etc.)
   const clutter = buildClassroomClutter(track, {
     wainscotWoodMat,
@@ -401,16 +450,31 @@ export function buildClassroomScene(
       opacity: 0.65,
     }),
   );
+  // White painted door leaf (frame + lower panel). A calm off-white a shade below the wall
+  // plaster (#e6e1d6, roughness 0.88) with a similar matte finish, so the door sits in the wall
+  // instead of glowing, while the small tone step keeps its outline and panel readable.
+  const doorWhiteMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xdedad0,
+      roughness: 0.8,
+      metalness: 0.0,
+      envMapIntensity: 0.85,
+    }),
+  );
   for (const dz of [-4.5, 4.5]) {
     const doorGroup = new THREE.Group();
     doorGroup.position.set(halfW - 0.02, 0, dz);
 
-    const frame = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 2.24, 1.28)), trimWoodMat);
+    const frame = new THREE.Mesh(track(new THREE.BoxGeometry(0.08, 2.24, 1.28)), doorWhiteMat);
     frame.position.set(0, 1.12, 0);
+    // Receive the same sun shadow as the surrounding wall; without it the light door leaf is
+    // lit by the full evening sun and glows while the wall around it is in shade.
+    frame.receiveShadow = true;
     doorGroup.add(frame);
 
-    const panel = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 1.0, 1.14)), wainscotWoodMat);
+    const panel = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 1.0, 1.14)), doorWhiteMat);
     panel.position.set(-0.02, 0.52, 0);
+    panel.receiveShadow = true;
     doorGroup.add(panel);
 
     const doorGlass = new THREE.Mesh(track(new THREE.BoxGeometry(0.03, 1.05, 1.02)), frostedGlassMat);
@@ -457,23 +521,22 @@ export function buildClassroomScene(
   upperWinWall.receiveShadow = true;
   windowWallGroup.add(upperWinWall);
 
-  // Structural piers between 5 window bays (6 piers)
-  const pierPositions = [-5.75, -3.45, -1.15, 1.15, 3.45, 5.75];
-  const pierGeo = track(new THREE.BoxGeometry(0.22, 1.76, 0.34));
-  for (const pz of pierPositions) {
-    const pier = new THREE.Mesh(pierGeo, wallPlasterMat);
-    pier.position.set(winWallX - 0.09, 1.81, pz);
+  // Structural piers around the 4 window bays: the two end piers and the wide centre pier. The two
+  // windows on each side of the centre meet frame to frame; each pier meets the bay frames.
+  for (const pierSpec of WINDOW_PIER_SPECS) {
+    const pier = new THREE.Mesh(track(new THREE.BoxGeometry(0.22, 1.76, pierSpec.width)), wallPlasterMat);
+    pier.position.set(winWallX - 0.09, 1.81, pierSpec.z);
     pier.castShadow = true;
     pier.receiveShadow = true;
     windowWallGroup.add(pier);
   }
 
-  // 5 Window Bays with Aluminum Outer Frames, Upper Fixed Transom & Dual-Track Sliding Sashes
+  // 4 Window Bays with Aluminum Outer Frames, Upper Fixed Transom & Dual-Track Sliding Sashes
   const windowGlassMaterials: THREE.MeshPhysicalMaterial[] = [];
   const bayCenters = WINDOW_BAY_CENTERS_Z;
   const bayWidth = WINDOW_GEOMETRY_SPEC.bayWidth;
   const bayHeight = WINDOW_GEOMETRY_SPEC.bayHeight;
-  const bayCenterY = 1.8;
+  const bayCenterY = WINDOW_BAY_CENTER_Y;
 
   const glassMat = track(
     new THREE.MeshPhysicalMaterial({
@@ -658,12 +721,13 @@ export function buildClassroomScene(
     track(new THREE.BoxGeometry(0.04, 0.03, roomD - 0.6)),
     aluminumFrameMat,
   );
-  curtainTrack.position.set(winWallX + 0.14, 2.71, 0);
+  curtainTrack.position.set(winWallX + CURTAIN_TRACK_OFFSET_X, 2.71, 0);
   curtainsGroup.add(curtainTrack);
 
   const curtainMats = createCurtainMaterials(textures);
   track(curtainMats.material);
   track(curtainMats.depthMaterial);
+  track(curtainMats.aoNormalMaterial);
 
   const runnerGeo = track(new THREE.BoxGeometry(0.012, 0.02, 0.012));
   const runnerMat = track(
@@ -676,60 +740,109 @@ export function buildClassroomScene(
 
   const curtainPanels: THREE.Object3D[] = [];
   const curtainSlots: SlotAnchor[] = [];
-  const curtainPositions = [-5.75, -3.45, -1.15, 1.15, 3.45, 5.75];
-  for (let idx = 0; idx < curtainPositions.length; idx++) {
-    const pz = curtainPositions[idx];
-    const slotWrapper = new THREE.Group();
-    slotWrapper.rotation.y = Math.PI / 2;
-    slotWrapper.position.set(winWallX + 0.15, 1.77, pz);
-    slotWrapper.userData.baseZ = pz;
+  // Panel geometries are owned here (not in `disposables`) so a rebuild can free them
+  const curtainPanelGeometries: THREE.BufferGeometry[] = [];
+  const curtainLayout: { key: string; specs: CurtainPanelSpec[] } = { key: '', specs: [] };
 
-    const defaultWrap = new THREE.Group();
-    const { panelMesh, geometry, hookXs } = buildCurtainPanelMesh(
-      idx,
-      textures,
-      _isSoftwareGl,
-      {
-        material: curtainMats.material,
-        depthMaterial: curtainMats.depthMaterial,
-      },
-    );
-    track(geometry);
-    defaultWrap.add(panelMesh);
+  const buildCurtainPanels = (count: number, gaps: CurtainGaps): void => {
+    for (const panel of curtainPanels) curtainsGroup.remove(panel);
+    for (const geo of curtainPanelGeometries) geo.dispose();
+    curtainPanels.length = 0;
+    curtainSlots.length = 0;
+    curtainPanelGeometries.length = 0;
 
-    for (const hx of hookXs) {
-      const runner = new THREE.Mesh(runnerGeo, runnerMat);
-      runner.position.set(hx, 1.85 * 0.5 + 0.004, 0.006);
-      defaultWrap.add(runner);
+    // Panels are assigned to the 4 windows (1 or 2 per window); each keeps its own closed width.
+    const specs = computeCurtainPanelSpecs(count, gaps);
+    curtainLayout.key = computeCurtainLayoutKey(count, gaps);
+    curtainLayout.specs = specs;
+
+    for (const spec of specs) {
+      const slotWrapper = new THREE.Group();
+      slotWrapper.rotation.y = Math.PI / 2;
+      slotWrapper.position.set(winWallX + CURTAIN_WALL_OFFSET_X + spec.depthOffset, CURTAIN_PANEL_CENTER_Y, spec.fixedEdgeZ);
+      slotWrapper.userData.curtainSpec = spec;
+
+      const defaultWrap = new THREE.Group();
+      const { panelMesh, geometry, hookXs } = buildCurtainPanelMesh(
+        spec.index,
+        textures,
+        _isSoftwareGl,
+        {
+          material: curtainMats.material,
+          depthMaterial: curtainMats.depthMaterial,
+          aoNormalMaterial: curtainMats.aoNormalMaterial,
+        },
+        spec.width,
+      );
+      // Each panel keeps its own geometry: it carries the panel's wind slot and gust seed
+      curtainPanelGeometries.push(geometry);
+      defaultWrap.add(panelMesh);
+
+      for (const hx of hookXs) {
+        const runner = new THREE.Mesh(runnerGeo, runnerMat);
+        runner.position.set(hx, CURTAIN_PANEL_HEIGHT * 0.5 + 0.004, 0.006);
+        defaultWrap.add(runner);
+      }
+
+      const customCurtainAnchor = new THREE.Group();
+      // Bottom-center of curtain panel
+      customCurtainAnchor.position.y = -CURTAIN_PANEL_HEIGHT / 2;
+
+      slotWrapper.add(defaultWrap);
+      slotWrapper.add(customCurtainAnchor);
+      curtainPanels.push(slotWrapper);
+      curtainSlots.push({
+        defaultGroup: defaultWrap,
+        customAnchor: customCurtainAnchor,
+        baseZ: spec.fixedEdgeZ,
+      });
+      curtainsGroup.add(slotWrapper);
     }
-
-    const customCurtainAnchor = new THREE.Group();
-    // Bottom-center of curtain panel is at -1.85/2
-    customCurtainAnchor.position.y = -1.85 / 2;
-
-    slotWrapper.add(defaultWrap);
-    slotWrapper.add(customCurtainAnchor);
-    curtainPanels.push(slotWrapper);
-    curtainSlots.push({
-      defaultGroup: defaultWrap,
-      customAnchor: customCurtainAnchor,
-      baseZ: pz,
-    });
-    curtainsGroup.add(slotWrapper);
-  }
+  };
+  buildCurtainPanels(CURTAIN_COUNT_DEFAULT, curtainGapsFromCm(CURTAIN_GAP_DEFAULTS_CM));
   root.add(curtainsGroup);
+
+  // =========================================================================
+  // 3b. STRUCTURAL WALL PILLARS (3 on the window wall, 3 on the corridor wall)
+  // =========================================================================
+  // Floor-to-ceiling plaster pilasters in both corners and the middle of each long wall,
+  // let 1cm into the wall and meeting the ceiling beams. Layout lives in studio/wallPillars.
+  const wallPillarsGroup = new THREE.Group();
+  wallPillarsGroup.name = 'WallPillarsGroup';
+  for (const pillarSpec of computeWallPillarSpecs()) {
+    for (const seg of pillarSpec.segments) {
+      const pillar = new THREE.Mesh(
+        track(
+          new THREE.BoxGeometry(seg.xMax - seg.xMin, seg.yMax - seg.yMin, seg.zMax - seg.zMin),
+        ),
+        wallPlasterMat,
+      );
+      pillar.name = `WallPillar_${pillarSpec.id}`;
+      pillar.position.set(
+        (seg.xMin + seg.xMax) / 2,
+        (seg.yMin + seg.yMax) / 2,
+        (seg.zMin + seg.zMax) / 2,
+      );
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      wallPillarsGroup.add(pillar);
+    }
+  }
+  root.add(wallPillarsGroup);
 
   // =========================================================================
   // 4. FRONT CHALKBOARD, PLATFORM, CLOCK & TEACHER PODIUM
   // =========================================================================
   const frontSet = new THREE.Group();
 
-  // Raised wooden platform
+  // Raised wooden platform. Deepened from 1.25m to 1.60m toward the room: the chalkboard-side
+  // edge stays at -halfD + 0.055 and the front edge moves to -halfD + 1.655, so there is
+  // room for a teacher between the chalkboard and the desk. Width and height unchanged.
   const platformMesh = new THREE.Mesh(
-    track(new THREE.BoxGeometry(4.4, 0.12, 1.25)),
+    track(new THREE.BoxGeometry(4.4, 0.12, 1.6)),
     wainscotWoodMat,
   );
-  platformMesh.position.set(0, 0.06, -halfD + 0.68);
+  platformMesh.position.set(0, 0.06, -halfD + 0.855);
   platformMesh.receiveShadow = true;
   platformMesh.castShadow = true;
   frontSet.add(platformMesh);
@@ -1041,8 +1154,12 @@ export function buildClassroomScene(
   otherDesksGroup.name = 'OtherDesksGroup';
 
   // Teacher's Desk on Front Platform
+  // Placed so its 0.65m-deep top leaves 0.84m to the chalk tray (front face z = -halfD + 0.15)
+  // for the teacher to stand, while its front edge (-halfD + 1.64) stays 1.5cm inside the
+  // platform's front edge (-halfD + 1.655), so it sits fully on the 0.12m platform. About
+  // 1.07m remains to the front row of student desks (front edge z = -3.69).
   const teacherDesk = new THREE.Group();
-  teacherDesk.position.set(0, 0.12, -halfD + 0.68);
+  teacherDesk.position.set(0, 0.12, -halfD + 1.315);
   const tTop = new THREE.Mesh(track(new THREE.BoxGeometry(1.2, 0.03, 0.65)), trimWoodMat);
   tTop.position.y = 0.74;
   tTop.castShadow = true;
@@ -1064,11 +1181,18 @@ export function buildClassroomScene(
 
   const deskSlots: SlotAnchor[] = [];
   const chairSlots: SlotAnchor[] = [];
+  const deskHolders = new Map<string, THREE.Group>();
+  const chairHolders = new Map<string, THREE.Group>();
+  const deskHolderKey = (col: number, row: number) => `${col},${row}`;
 
   const ritualChairGroup = new THREE.Group();
   ritualChairGroup.name = 'RitualChairGroup';
-  ritualChairGroup.position.set(RITUAL_DESK_POS.x + 0.04, 0, RITUAL_DESK_POS.z + 0.44);
-  ritualChairGroup.rotation.y = -0.14;
+  ritualChairGroup.position.set(
+    RITUAL_DESK_POS.x + RITUAL_CHAIR_LOCAL_POS.x,
+    0,
+    RITUAL_DESK_POS.z + RITUAL_CHAIR_LOCAL_POS.z,
+  );
+  ritualChairGroup.rotation.y = RITUAL_CHAIR_ROTATION_Y;
   const ritualDefaultChair = createSchoolChair();
   const ritualCustomChair = new THREE.Group();
   ritualChairGroup.add(ritualDefaultChair);
@@ -1092,27 +1216,37 @@ export function buildClassroomScene(
         isRitual: true,
       });
     } else {
-      const jitterX = ((spot.row * 7 + spot.col * 13) % 5 - 2) * 0.008;
-      const jitterRot = ((spot.row * 3 + spot.col * 5) % 5 - 2) * 0.008;
+      const deskPose = computeStudentDeskPose(spot.col, spot.row);
+      const jitterX = deskPose.jitterX;
 
       const deskHolder = new THREE.Group();
-      deskHolder.position.set(spot.x + jitterX, 0, spot.z);
-      deskHolder.rotation.y = jitterRot;
+      deskHolder.name = `StudentDeskHolder_c${spot.col}_r${spot.row}`;
+      deskHolder.userData.deskCol = spot.col;
+      deskHolder.userData.deskRow = spot.row;
+      deskHolder.position.set(deskPose.x, 0, deskPose.z);
+      deskHolder.rotation.y = deskPose.rotationY;
+      deskHolder.userData.basePosition = [deskHolder.position.x, 0, deskHolder.position.z];
       const desk = createSchoolDesk(false);
       const customDesk = new THREE.Group();
       deskHolder.add(desk);
       deskHolder.add(customDesk);
       otherDesksGroup.add(deskHolder);
+      deskHolders.set(deskHolderKey(spot.col, spot.row), deskHolder);
       deskSlots.push({ defaultGroup: desk, customAnchor: customDesk });
 
       const chairHolder = new THREE.Group();
       chairHolder.position.set(spot.x + jitterX * 1.5, 0, spot.chairZ + ((spot.row + spot.col) % 3) * 0.015);
       chairHolder.rotation.y = (((spot.row + spot.col * 2) % 5) - 2) * 0.035;
+      chairHolder.userData.basePosition = [chairHolder.position.x, 0, chairHolder.position.z];
       const chair = createSchoolChair();
       const customChair = new THREE.Group();
       chairHolder.add(chair);
       chairHolder.add(customChair);
+      chairHolder.name = `StudentChairHolder_c${spot.col}_r${spot.row}`;
+      chairHolder.userData.deskCol = spot.col;
+      chairHolder.userData.deskRow = spot.row;
       otherDesksGroup.add(chairHolder);
+      chairHolders.set(deskHolderKey(spot.col, spot.row), chairHolder);
       chairSlots.push({ defaultGroup: chair, customAnchor: customChair });
     }
   }
@@ -1123,9 +1257,12 @@ export function buildClassroomScene(
   // 7. RITUAL PROPS ON THE RITUAL DESK: 14:9 PARCHMENT PAPER + MAGIC CIRCLE + 4 CANDLES
   // =========================================================================
   const deskTopY = dH; // 0.74m
+  const ritualPropsMount = new THREE.Group();
+  ritualPropsMount.name = 'RitualPropsMount';
+  ritualDeskGroup.add(ritualPropsMount);
   const ritualPropsGroup = new THREE.Group();
   ritualPropsGroup.name = 'RitualPropsGroup';
-  ritualDeskGroup.add(ritualPropsGroup);
+  ritualPropsMount.add(ritualPropsGroup);
 
   const fallbackCircleCanvas = createFallbackMagicCircleCanvas();
   const ritualPaperRig = track(
@@ -1137,6 +1274,8 @@ export function buildClassroomScene(
     ),
   );
   ritualPaperRig.attachTo(ritualPropsGroup);
+  // The circle light's candle shadows also fall on the (ritual) desk top.
+  ritualPaperRig.addCandleShadowReceiver(deskWoodMat, 'desk-wood');
   const { paperMesh, paperMaterial, magicCircleMesh, magicCircleMaterial } = ritualPaperRig;
 
   // 4 Corner Candles seated on 14:9 parchment corners
@@ -1178,12 +1317,16 @@ export function buildClassroomScene(
     saucer.receiveShadow = true;
     defaultBodyGroup.add(saucer);
 
-    // 2. Wax pillar (slightly translucent warm wax feel)
+    // 2. Wax pillar (slightly translucent warm wax feel, with a glossy sheen on top)
     const waxMat = track(
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: 0xf3ead8,
-        roughness: 0.56,
+        roughness: 0.28,
         metalness: 0.02,
+        ior: 1.7,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.5,
         emissive: new THREE.Color(0xff9b3d),
         emissiveIntensity: 0.08,
       }),
@@ -1224,6 +1367,7 @@ export function buildClassroomScene(
       customBodyAnchor,
       waxMaterial: waxMat,
       flameGroup: flameBundle.flameGroup,
+      flameScalePivot: flameBundle.flameScalePivot,
       innerFlame: flameBundle.innerFlame,
       outerFlame: flameBundle.outerFlame,
       outerMaterial: flameBundle.outerMaterial,
@@ -1248,17 +1392,25 @@ export function buildClassroomScene(
     root,
     otherDesksGroup,
     ritualDeskGroup,
+    ritualPropsMount,
     ritualPropsGroup,
     ritualChairGroup,
+    getDeskHolder: (col: number, row: number) => deskHolders.get(deskHolderKey(col, row)) ?? null,
+    getChairHolder: (col: number, row: number) => chairHolders.get(deskHolderKey(col, row)) ?? null,
     curtainsGroup,
     curtainPanels,
     curtainSlots,
     curtainSunUniforms: curtainMats.sunUniforms,
     curtainWindUniforms: curtainMats.windUniforms,
+    curtainClothUniforms: curtainMats.clothUniforms,
+    curtainMaterial: curtainMats.material,
+    rebuildCurtainPanels: buildCurtainPanels,
+    curtainLayout,
     windowBays,
     windowSlots,
     schoolProps,
     rearEquipment,
+    corridorWall,
     clutter,
     chalkboardSlot,
     deskSlots,
@@ -1277,6 +1429,7 @@ export function buildClassroomScene(
       for (const d of disposables) {
         d.dispose();
       }
+      for (const geo of curtainPanelGeometries) geo.dispose();
     },
   };
 }

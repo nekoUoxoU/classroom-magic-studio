@@ -1,5 +1,7 @@
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
+import { DEFAULT_WEATHER_SETTINGS } from './weather';
+import { DEFAULT_MAKAI_SKY } from './makaiSky';
 import type {
   CameraBookmark,
   CameraMode,
@@ -9,7 +11,11 @@ import type {
   TimeOfDayPreset,
 } from './types';
 
-export const DEFAULT_MAGIC_CIRCLE_URL = '/assets/aistudio/1796964289273_d0fbbbba.jpg';
+// Resolve against Vite's base so the app also works when served from a
+// sub-path (e.g. the GitHub Pages previews under /<repo>/pr-12/).
+const BASE_URL = ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/').replace(/\/?$/, '/');
+
+export const DEFAULT_MAGIC_CIRCLE_URL = `${BASE_URL}assets/aistudio/1796964289273_d0fbbbba.jpg`;
 
 // Single source of truth for classroom & ritual desk world coordinates (meters)
 export const CLASSROOM_DIMENSIONS = {
@@ -43,6 +49,25 @@ export interface ClassroomDeskSpot {
   z: number;
   isRitual: boolean;
   chairZ: number;
+}
+
+/**
+ * Floor pose of the student desk at (col, row): the grid spot plus the small, fixed per-desk
+ * X shift and Y rotation that keep the rows from looking machine-placed. The classroom desks,
+ * the bags hanging on them and the ritual props moved onto a desk all use this one formula.
+ */
+export function computeStudentDeskPose(
+  col: number,
+  row: number,
+): { x: number; z: number; jitterX: number; rotationY: number } {
+  const jitterX = ((row * 7 + col * 13) % 5 - 2) * 0.008;
+  const rotationY = ((row * 3 + col * 5) % 5 - 2) * 0.008;
+  return {
+    x: CLASSROOM_DESK_COLUMNS[col] + jitterX,
+    z: CLASSROOM_DESK_ROWS[row],
+    jitterX,
+    rotationY,
+  };
 }
 
 export function computeClassroomDeskGrid(): ClassroomDeskSpot[] {
@@ -80,6 +105,7 @@ export const TIME_OF_DAY_ORDER: TimeOfDay[] = [
   'evening',
   'night',
   'midnight',
+  'makai',
 ];
 
 export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
@@ -183,7 +209,7 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     fogColor: '#111b2e',
     fogDensity: 0.018,
     sunColor: '#7ea6e0',
-    sunIntensity: 1.25,
+    sunIntensity: 0.95,
     sunElevationDeg: 28,
     sunAzimuthDeg: -6,
     sunPosition: [-15.7, 10.4, -1.6],
@@ -191,11 +217,11 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     volumetricIntensity: 0.42,
     hemiSkyColor: '#2a4270',
     hemiGroundColor: '#16151d',
-    hemiIntensity: 0.18,
+    hemiIntensity: 0.13,
     windowFillColor: '#4c71ab',
-    windowFillIntensity: 0.16,
+    windowFillIntensity: 0.12,
     ambientColor: '#243452',
-    ambientIntensity: 0.07,
+    ambientIntensity: 0.05,
     shadowDarknessNote: '青白い月明かりと深い闇の輪郭',
     defaultCeilingLightsOn: false,
   },
@@ -228,6 +254,38 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     shadowDarknessNote: '蝋燭の炎が際立つ極限の暗闇',
     defaultCeilingLightsOn: false,
   },
+  makai: {
+    id: 'makai',
+    labelJa: '魔界',
+    labelEn: 'Makai',
+    timeHint: '—',
+    // Sky colours are the UI swatch / defaults; the drawn sky uses exterior.makai (makaiSky.ts).
+    skyTopColor: '#3a0608',
+    skyHorizonColor: '#d0532c',
+    skyBottomColor: '#4a140c',
+    // The ordinary sun / moon disc is hidden in 魔界: the black moon replaces it.
+    sunDiscColor: '#ff5a3a',
+    sunDiscIntensity: 0,
+    fogColor: '#2a0b09',
+    fogDensity: 0.016,
+    // Room light: midnight-level darkness so sparks stand out, only the colours lean to a dull red.
+    sunColor: '#c03a28',
+    sunIntensity: 0.48,
+    sunElevationDeg: 14,
+    sunAzimuthDeg: 14,
+    sunPosition: [-17.5, 5.2, 4.2],
+    volumetricColor: '#a02818',
+    volumetricIntensity: 0.22,
+    hemiSkyColor: '#7a1a12',
+    hemiGroundColor: '#1a0606',
+    hemiIntensity: 0.08,
+    windowFillColor: '#a02818',
+    windowFillIntensity: 0.075,
+    ambientColor: '#3a0e0a',
+    ambientIntensity: 0.03,
+    shadowDarknessNote: '赤黒い空と黒い月、深夜並みに暗い赤い教室（火の粉が映える）',
+    defaultCeilingLightsOn: false,
+  },
 };
 
 export const CAMERA_MODE_LABELS: Record<
@@ -245,8 +303,19 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     showOtherDesks: true,
     showCurtains: true,
     curtainOpenness: 0.72,
+    curtainCount: 8,
+    curtainColor: 'linen',
+    curtainBlackout: 0.45,
+    curtainGapCenterCm: 1.5,
+    curtainGapEdgeCm: 1.0,
+    curtainGapHemCm: 3.0,
+    curtainGapLightBoost: 1,
     chalkboardNotesVisible: true,
     showRitualChair: true,
+    ritualPropsDesk: 'ritual',
+    showRitualProps: true,
+    ritualOffsetX: 0,
+    ritualOffsetZ: 0,
   },
   schoolProps: DEFAULT_SCHOOL_PROPS_SETTINGS,
   windows: {
@@ -266,6 +335,12 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     fov: 40,
     damping: 0.08,
     activeBookmarkId: null,
+    filterVignetteEnabled: false,
+    filterVignetteOpacity: 0.75,
+    filterVignetteRadius: 0.45,
+    filterVignetteSoftness: 0.7,
+    filterVignetteShape: 'ellipse',
+    filterVignettePierce: 0.8,
   },
   lighting: {
     qualityPreset: 'HIGH',
@@ -297,14 +372,14 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   candles: {
     lit: true,
     individualLit: [true, true, true, true],
-    intensity: 1.0,
+    intensity: 0.25,
     flickerSpeed: 1.0,
     warmth: 0.72,
     waxColor: '#f3ead8',
     flameScale: 1.0,
     transitionAnimationEnabled: true,
     smokeEnabled: true,
-    igniteDurationSec: 0.4,
+    igniteDurationSec: 0.24,
     extinguishDurationSec: 0.18,
     smokeDensity: 1.0,
     smokeDurationSec: 2.5,
@@ -312,13 +387,23 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   magic: {
     paperTextureUrl: null,
     paperTextureName: null,
-    paperTint: '#e6d3ad',
+    paperTint: '#c9b08a',
     paperAging: 0.62,
     paperRoughness: 0.86,
     paperThickness: 0.0024,
     paperEdgeStyle: 'normal',
     paperCurl: 0.38,
     paperSize: 1.0,
+    paperImageFit: 'cover',
+    paperImageScaleX: 1.0,
+    paperImageScaleY: 1.0,
+    paperImageAspectLocked: true,
+    paperImageOffsetX: 0.0,
+    paperImageOffsetY: 0.0,
+    paperWhiteKeyEnabled: false,
+    paperWhiteKeyThreshold: 0.12,
+    paperWhiteKeySoftness: 0.08,
+    paperWhiteKeyEdgeOnly: true,
     visible: true,
     customImageUrl: null,
     customImageName: null,
@@ -331,12 +416,24 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     glowIntensity: 0.12,
     glowColor: '#ffb347',
     animationEnabled: true,
+    spinAfterAppear: 'continue',
+    spinSpeedDegPerSec: 45,
+    spinEaseInSec: 0.8,
+    spinEaseOutSec: 0.8,
     burnDirection: 'left-to-right',
     burnSpeed: 1.0,
     burnEdgeWidth: 0.09,
     burnIrregularity: 0.55,
     burnGlowEnabled: true,
     circleGlowEnabled: true,
+    burnColor: 'redOrange',
+    spinOnAppear: true,
+    circleLightEnabled: true,
+    circleLightIntensity: 1,
+    circleLightShadows: true,
+    flashStrength: 1,
+    sparkAmount: 1,
+    flashSize: 1,
   },
   environment: {
     timeOfDay: 'evening',
@@ -372,8 +469,12 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       hazeColorOverride: null,
       farVisibility: 0.95,
     },
+    building: { rotationDeg: 0, scale: 1, offsetX: 0, offsetZ: 0, offsetY: 0 },
+    mountains: { heightScale: 1 },
+    makai: DEFAULT_MAKAI_SKY,
   },
   skybox: DEFAULT_SKYBOX_SETTINGS,
+  weather: DEFAULT_WEATHER_SETTINGS,
 };
 
 export function clamp(value: number, min: number, max: number): number {
@@ -389,12 +490,17 @@ export function getEnvironmentPreset(timeOfDay: TimeOfDay): TimeOfDayPreset {
   return TIME_OF_DAY_PRESETS[timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
 }
 
+/**
+ * Camera pose for a framing mode. `ritualOffset` is the ritual set's (already clamped)
+ * X / Z offset, so the ritual-desk framings follow the set when it is moved.
+ */
 export function computeCameraPoseForMode(
   mode: CameraMode,
   fov = 40,
+  ritualOffset: { x: number; z: number } = { x: 0, z: 0 },
 ): CameraPose {
-  const rx = RITUAL_DESK_POS.x;
-  const rz = RITUAL_DESK_POS.z;
+  const rx = RITUAL_DESK_POS.x + ritualOffset.x;
+  const rz = RITUAL_DESK_POS.z + ritualOffset.z;
   const topY = DESK_DIMENSIONS.height;
 
   switch (mode) {
@@ -489,4 +595,32 @@ export const DEFAULT_BOOKMARKS: CameraBookmark[] = [
     fov: 50,
     createdAt: 4,
   },
+  {
+    id: 'preset-corridor-wall',
+    name: '廊下側の壁（黒板・掲示板）',
+    position: [-3.3, 1.62, 0.1],
+    target: [4.9, 1.55, 0],
+    fov: 50,
+    createdAt: 5,
+  },
 ];
+
+/** Camera filter ① (edge vignette) values for the shader, from (possibly older) settings. */
+export function resolveCameraVignette(camera: {
+  filterVignetteEnabled?: boolean;
+  filterVignetteOpacity?: number;
+  filterVignetteRadius?: number;
+  filterVignetteSoftness?: number;
+  filterVignetteShape?: 'ellipse' | 'circle';
+  filterVignettePierce?: number;
+}): { opacity: number; radius: number; softness: number; circle: boolean; pierce: number } {
+  const num = (v: number | undefined, def: number, lo: number, hi: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : def;
+  return {
+    opacity: camera.filterVignetteEnabled ? num(camera.filterVignetteOpacity, 0.75, 0, 1) : 0,
+    radius: num(camera.filterVignetteRadius, 0.45, 0, 1.2),
+    softness: num(camera.filterVignetteSoftness, 0.7, 0.02, 1.5),
+    circle: camera.filterVignetteShape === 'circle',
+    pierce: num(camera.filterVignettePierce, 0.8, 0, 1),
+  };
+}

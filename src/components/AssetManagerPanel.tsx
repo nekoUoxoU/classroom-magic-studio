@@ -15,11 +15,36 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
+  ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
+  CANDLE_FLAME_OFFSET_LIMITS,
+  resolveCandleFlameOffset,
+  resolveSlotAdjustment,
   evaluateAssetBudget,
   formatBytes,
 } from '../studio/assets';
+import type { SlotModelHistory } from '../studio/modelChoice';
 import { DESK_DIMENSIONS } from '../studio/presets';
+import {
+  EXTERIOR_POSITION_RANGE,
+  EXTERIOR_SCALE_RANGE,
+  MODEL_FILE_ACCEPT,
+  type ModelUnitMode,
+} from '../studio/modelFiles';
+import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
+
+const LOAD_STAGE_LABEL: Record<ModelLoadProgress['stage'], string> = {
+  unzip: 'ZIPを展開中',
+  parse: 'モデルを解析中',
+  textures: 'テクスチャを読み込み中',
+  finish: '仕上げ中',
+};
+
+const UNIT_MODE_OPTIONS: Array<{ id: ModelUnitMode; label: string }> = [
+  { id: 'auto', label: '自動' },
+  { id: 'm', label: 'm' },
+  { id: 'cm', label: 'cm' },
+];
 import type {
   AssetMaterialOverride,
   AssetTransform,
@@ -27,6 +52,10 @@ import type {
   PlacedAssetInstance,
   ReplacementSlot,
   SlotReplacementMap,
+  ExteriorBuildingSettings,
+  SlotAdjustment,
+  CandleFlameOffset,
+  SlotAdjustmentMap,
 } from '../studio/types';
 
 interface AssetManagerPanelProps {
@@ -37,7 +66,8 @@ interface AssetManagerPanelProps {
   selectedInstanceId: string | null;
   isImporting: boolean;
   importError: string | null;
-  onImportFiles: (files: FileList | File[]) => void;
+  importProgress?: ModelLoadProgress | null;
+  onImportFiles: (files: FileList | File[], options?: { unitMode: ModelUnitMode }) => void;
   onSelectAsset: (assetId: string | null) => void;
   onUpdateAssetMeta: (
     assetId: string,
@@ -49,7 +79,7 @@ interface AssetManagerPanelProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
@@ -59,6 +89,14 @@ interface AssetManagerPanelProps {
   onFocusInstance: (instanceId: string) => void;
   onRemoveInstance: (instanceId: string) => void;
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  loadingSlots?: Partial<Record<ReplacementSlot, string>>;
+  slotHistory?: SlotModelHistory;
+  exteriorBuilding?: ExteriorBuildingSettings;
+  onUpdateExteriorBuilding?: (patch: Partial<ExteriorBuildingSettings>) => void;
+  slotAdjustments?: SlotAdjustmentMap;
+  onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
+  candleFlameOffset?: CandleFlameOffset;
+  onAdjustCandleFlame?: (patch: Partial<CandleFlameOffset> | null) => void;
 }
 
 const SLOT_ORDER: ReplacementSlot[] = [
@@ -68,6 +106,7 @@ const SLOT_ORDER: ReplacementSlot[] = [
   'chalkboard',
   'window',
   'curtain',
+  'exteriorBuilding',
 ];
 
 interface MiniSliderProps {
@@ -121,6 +160,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   selectedInstanceId,
   isImporting,
   importError,
+  importProgress = null,
   onImportFiles,
   onSelectAsset,
   onUpdateAssetMeta,
@@ -134,16 +174,27 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onFocusInstance,
   onRemoveInstance,
   onReplaceSlot,
+  loadingSlots,
+  slotHistory,
+  exteriorBuilding,
+  onUpdateExteriorBuilding,
+  slotAdjustments,
+  onAdjustSlot,
+  candleFlameOffset,
+  onAdjustCandleFlame,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [unitMode, setUnitMode] = useState<ModelUnitMode>('auto');
 
   const selectedInstance =
     placedInstances.find((i) => i.id === selectedInstanceId) ?? null;
+  const exterior = selectedInstance?.zone === 'exterior';
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      onImportFiles(e.target.files);
+      onImportFiles(e.target.files, { unitMode });
     }
     e.target.value = '';
   };
@@ -152,7 +203,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
     e.preventDefault();
     setDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      onImportFiles(e.dataTransfer.files);
+      onImportFiles(e.dataTransfer.files, { unitMode });
     }
   };
 
@@ -183,7 +234,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
             <PackagePlus className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
-            <span>3Dモデル読み込み (GLB / glTF)</span>
+            <span>3Dモデル読み込み (GLB / glTF / FBX)</span>
           </h3>
           <span className="text-[10px] text-zinc-400 font-mono-tabular">
             {assets.length} 件登録
@@ -194,10 +245,24 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp"
+          accept={MODEL_FILE_ACCEPT}
           onChange={handleFileChange}
           className="hidden"
-          aria-label="GLBまたはglTFモデルファイルを選択"
+          aria-label="GLB・glTF・FBX・ZIPのモデルファイルを選択"
+        />
+        <input
+          ref={(el) => {
+            folderInputRef.current = el;
+            if (el) {
+              el.setAttribute('webkitdirectory', '');
+              el.setAttribute('directory', '');
+            }
+          }}
+          type="file"
+          multiple
+          onChange={handleFileChange}
+          className="hidden"
+          aria-label="モデルとテクスチャが入ったフォルダを選択"
         />
 
         <div
@@ -225,11 +290,54 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
               <Upload className="w-3.5 h-3.5" aria-hidden="true" />
             )}
             <span>
-              {isImporting ? 'モデルを読み込み中...' : 'GLB / glTF をアップロード'}
+              {isImporting ? 'モデルを読み込み中...' : 'ファイルを選ぶ（GLB / glTF / FBX / ZIP）'}
             </span>
           </button>
+          <button
+            type="button"
+            disabled={isImporting}
+            onClick={() => folderInputRef.current?.click()}
+            className="w-full mt-1.5 px-3 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded-md disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            フォルダごと選ぶ（テクスチャ込み）
+          </button>
+          {isImporting && importProgress && (
+            <div className="mt-2 space-y-1" aria-live="polite">
+              <div className="flex justify-between text-[10px] text-zinc-300">
+                <span>{LOAD_STAGE_LABEL[importProgress.stage]}</span>
+                <span className="font-mono-tabular">
+                  {importProgress.ratio === null ? '' : `${Math.round(importProgress.ratio * 100)}%`}
+                </span>
+              </div>
+              <div className="h-1 rounded bg-white/10 overflow-hidden">
+                <div
+                  className={`h-full bg-[#e5a93c] transition-[width] ${importProgress.ratio === null ? 'w-1/3 animate-pulse' : ''}`}
+                  style={importProgress.ratio === null ? undefined : { width: `${Math.round(importProgress.ratio * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+          <div className="mt-2 flex items-center justify-center gap-1.5 text-[10px] text-zinc-400">
+            <span>FBXの単位</span>
+            {UNIT_MODE_OPTIONS.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                aria-pressed={unitMode === o.id}
+                onClick={() => setUnitMode(o.id)}
+                className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                  unitMode === o.id
+                    ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                    : 'border-white/10 text-zinc-300 bg-[#12151c]'
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
           <p className="text-[10px] text-zinc-400 mt-2 leading-relaxed">
-            .glb 推奨（.gltf は .bin・テクスチャと同時選択可）
+            .glb 推奨。.gltf・.fbx はテクスチャ（.png/.jpg/.tga など）と一緒に選ぶか、フォルダごと・ZIPで読み込めます。Draco圧縮にも対応。
+            読み込んだモデルはこのブラウザの中だけに保存され、次に開いたときも使えます（外部には送信されません）。複数のモデルをまとめて選べます。
           </p>
         </div>
 
@@ -305,7 +413,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                           onClick={() => onRemoveAsset(asset.id)}
                           aria-label={`モデル「${asset.name}」を削除`}
                           className="p-1 text-zinc-400 hover:text-rose-400 rounded transition-colors cursor-pointer shrink-0"
-                          title="モデルを削除（置換スロットも標準に戻ります）"
+                          title="モデルをこのブラウザから削除（置換スロットも標準に戻ります）"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -329,8 +437,19 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     </div>
                   )}
 
+                  {asset.missingTextures && asset.missingTextures.length > 0 && (
+                    <div className="flex items-start gap-1.5 text-[10px] text-amber-300 bg-amber-950/35 border border-amber-500/30 rounded px-2 py-1">
+                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="break-all">
+                        見つからないテクスチャ {asset.missingTextures.length} 件（白で表示）:{' '}
+                        {asset.missingTextures.slice(0, 6).join(', ')}
+                        {asset.missingTextures.length > 6 ? ' ほか' : ''}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Placement + Material/License Expand Controls */}
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => onPlaceInstance(asset.id, 'floor')}
@@ -344,6 +463,14 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                       className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
                     >
                       机上に配置
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlaceInstance(asset.id, 'exterior')}
+                      title="窓の外（校舎の外側）に建物として配置。壁を突き抜けない位置に自動で調整します"
+                      className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      屋外に建物として配置
                     </button>
                     <button
                       type="button"
@@ -515,7 +642,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
             <span>既存オブジェクトの置き換え</span>
           </h3>
           <p className="text-[10px] text-zinc-400 mt-1">
-            置き換え後も配置・カメラ・照明・蝋燭の炎と光はそのまま機能します
+            一度使ったモデルはボタンで標準と切り替えられます。向きや大きさの調整はモデルごとに覚えます。
           </p>
         </div>
 
@@ -523,6 +650,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
           {SLOT_ORDER.map((slot) => {
             const info = REPLACEMENT_SLOT_INFO[slot];
             const currentId = slotReplacements[slot] ?? '';
+            const loadingId = loadingSlots?.[slot];
+            const shownId = loadingId ?? currentId;
+            const usedModels = (slotHistory?.[slot] ?? []).flatMap((id) => assets.find((a) => a.id === id) ?? []);
             return (
               <div
                 key={slot}
@@ -546,9 +676,30 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   )}
                 </div>
 
+                {usedModels.length > 0 && (
+                  <div className="flex flex-wrap gap-1" role="group" aria-label={`${info.labelJa}のモデル`}>
+                    {[{ id: '', name: '標準' }, ...usedModels].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={shownId === m.id}
+                        onClick={() => onReplaceSlot(slot, m.id || null)}
+                        className={`flex items-center gap-1 px-2 py-1 text-[11px] rounded border cursor-pointer ${
+                          shownId === m.id
+                            ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                            : 'border-white/10 text-zinc-300 bg-[#12151c] hover:bg-[#222836]'
+                        }`}
+                      >
+                        {loadingId === m.id && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
+                        {m.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <select
                   id={`slot-select-${slot}`}
-                  value={currentId}
+                  value={shownId}
                   disabled={assets.length === 0 && !currentId}
                   onChange={(e) =>
                     onReplaceSlot(slot, e.target.value ? e.target.value : null)
@@ -563,6 +714,207 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   ))}
                 </select>
                 <p className="text-[10px] text-zinc-400">{info.hint}</p>
+                {currentId && onAdjustSlot && ADJUSTABLE_SLOTS.includes(slot) && (() => {
+                  const adj = resolveSlotAdjustment(slotAdjustments?.[slot]);
+                  return (
+                    <div className="pt-1.5 border-t border-white/8 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] text-zinc-300">向き</span>
+                        <div className="flex gap-1">
+                          {[0, 90, 180, 270].map((deg) => (
+                            <button
+                              key={deg}
+                              type="button"
+                              aria-pressed={adj.rotationDeg === deg}
+                              onClick={() => onAdjustSlot(slot, { rotationDeg: deg })}
+                              className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${
+                                adj.rotationDeg === deg
+                                  ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                                  : 'border-white/10 text-zinc-300 bg-[#12151c]'
+                              }`}
+                            >
+                              {deg}°
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <MiniSlider
+                        id={`slot-rot-${slot}`}
+                        label="回転（細かく）"
+                        valueText={`${adj.rotationDeg}°`}
+                        value={adj.rotationDeg}
+                        min={0}
+                        max={359}
+                        step={1}
+                        onChange={(v) => onAdjustSlot(slot, { rotationDeg: v })}
+                      />
+                      <MiniSlider
+                        id={`slot-scale-${slot}`}
+                        label="大きさ"
+                        valueText={`${adj.scale.toFixed(2)}x`}
+                        value={adj.scale}
+                        min={0.25}
+                        max={3}
+                        step={0.01}
+                        onChange={(v) => onAdjustSlot(slot, { scale: v })}
+                      />
+                      <MiniSlider
+                        id={`slot-y-${slot}`}
+                        label="高さ"
+                        valueText={`${adj.offsetY >= 0 ? '+' : ''}${(adj.offsetY * 100).toFixed(0)} cm`}
+                        value={adj.offsetY}
+                        min={-0.5}
+                        max={0.5}
+                        step={0.01}
+                        onChange={(v) => onAdjustSlot(slot, { offsetY: v })}
+                      />
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] text-zinc-500">
+                          {slot === 'studentDesk'
+                            ? '全部の机に同じ調整が入ります。儀式セットは机の天板に乗ったままです。'
+                            : '置き換えた全部のモデルに同じ調整が入ります。'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onAdjustSlot(slot, null)}
+                          className="text-[10px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          調整を戻す
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {slot === 'candle' && currentId && onAdjustCandleFlame && (() => {
+                  const f = resolveCandleFlameOffset(candleFlameOffset);
+                  const h = CANDLE_FLAME_OFFSET_LIMITS.horizontal;
+                  const v = CANDLE_FLAME_OFFSET_LIMITS.vertical;
+                  const cm = (m: number) => `${m >= 0 ? '+' : ''}${(m * 100).toFixed(1)} cm`;
+                  return (
+                    <div className="pt-1.5 border-t border-white/8 space-y-1">
+                      <span className="text-[11px] text-zinc-300">炎の位置</span>
+                      <MiniSlider
+                        id="candle-flame-y"
+                        label="高さ（上下）"
+                        valueText={cm(f.y)}
+                        value={f.y}
+                        min={-v}
+                        max={v}
+                        step={0.001}
+                        onChange={(val) => onAdjustCandleFlame({ y: val })}
+                      />
+                      <MiniSlider
+                        id="candle-flame-x"
+                        label="左右"
+                        valueText={cm(f.x)}
+                        value={f.x}
+                        min={-h}
+                        max={h}
+                        step={0.001}
+                        onChange={(val) => onAdjustCandleFlame({ x: val })}
+                      />
+                      <MiniSlider
+                        id="candle-flame-z"
+                        label="前後"
+                        valueText={cm(f.z)}
+                        value={f.z}
+                        min={-h}
+                        max={h}
+                        step={0.001}
+                        onChange={(val) => onAdjustCandleFlame({ z: val })}
+                      />
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] text-zinc-500">
+                          4本すべての炎・光・煙が一緒に動きます。0 は自動の位置（モデルの上端）です。炎の大きさは「CANDLES」タブの「炎のサイズ」で変えられます。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onAdjustCandleFlame(null)}
+                          className="text-[10px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          位置を戻す
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {slot === 'exteriorBuilding' && currentId && exteriorBuilding && onUpdateExteriorBuilding && (
+                  <div className="pt-1.5 border-t border-white/8 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] text-zinc-300">向き</span>
+                      <div className="flex gap-1">
+                        {[0, 90, 180, 270].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            aria-pressed={exteriorBuilding.rotationDeg === deg}
+                            onClick={() => onUpdateExteriorBuilding({ rotationDeg: deg })}
+                            className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${
+                              exteriorBuilding.rotationDeg === deg
+                                ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                                : 'border-white/10 text-zinc-300 bg-[#12151c]'
+                            }`}
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <MiniSlider
+                      id="ext-building-rot"
+                      label="回転（細かく）"
+                      valueText={`${exteriorBuilding.rotationDeg}°`}
+                      value={exteriorBuilding.rotationDeg}
+                      min={0}
+                      max={359}
+                      step={1}
+                      onChange={(v) => onUpdateExteriorBuilding({ rotationDeg: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-scale"
+                      label="大きさ"
+                      valueText={`${exteriorBuilding.scale.toFixed(2)}x`}
+                      value={exteriorBuilding.scale}
+                      min={0.25}
+                      max={4}
+                      step={0.05}
+                      onChange={(v) => onUpdateExteriorBuilding({ scale: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-x"
+                      label="窓からの距離（+で近く）"
+                      valueText={`${exteriorBuilding.offsetX.toFixed(1)} m`}
+                      value={exteriorBuilding.offsetX}
+                      min={-25}
+                      max={20}
+                      step={0.1}
+                      onChange={(v) => onUpdateExteriorBuilding({ offsetX: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-z"
+                      label="左右の位置"
+                      valueText={`${exteriorBuilding.offsetZ.toFixed(1)} m`}
+                      value={exteriorBuilding.offsetZ}
+                      min={-30}
+                      max={30}
+                      step={0.1}
+                      onChange={(v) => onUpdateExteriorBuilding({ offsetZ: v })}
+                    />
+                    <MiniSlider
+                      id="ext-building-y"
+                      label="高さ"
+                      valueText={`${exteriorBuilding.offsetY.toFixed(1)} m`}
+                      value={exteriorBuilding.offsetY}
+                      min={-5}
+                      max={10}
+                      step={0.1}
+                      onChange={(v) => onUpdateExteriorBuilding({ offsetY: v })}
+                    />
+                    <p className="text-[10px] text-zinc-500">
+                      近づけても窓側の壁から0.3m以上外に留まります。
+                    </p>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -582,7 +934,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
 
         {placedInstances.length === 0 ? (
           <p className="text-[11px] text-zinc-400">
-            モデル一覧の「床に配置」または「机上に配置」から追加できます。
+            モデル一覧の「床に配置」「机上に配置」「屋外に建物として配置」から追加できます。
           </p>
         ) : (
           <div className="space-y-2">
@@ -603,6 +955,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     className="flex-1 min-w-0 text-left cursor-pointer"
                   >
                     <div className="text-[11px] font-medium text-zinc-100 truncate">
+                      {inst.zone === 'exterior' && (
+                        <span className="mr-1 px-1 rounded bg-sky-900/60 text-sky-200 text-[9px]">屋外</span>
+                      )}
                       {inst.label}
                     </div>
                     <div className="text-[10px] text-zinc-400 font-mono-tabular">
@@ -656,6 +1011,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   <span className="text-[11px] font-semibold text-zinc-100 truncate">
                     位置・回転・サイズ調整
                   </span>
+                  {selectedInstance.zone !== 'exterior' && (
                   <div className="flex gap-1 shrink-0">
                     <button
                       type="button"
@@ -674,16 +1030,22 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                       机面
                     </button>
                   </div>
+                  )}
                 </div>
+                {selectedInstance.zone === 'exterior' && (
+                  <p className="text-[10px] text-zinc-400 leading-relaxed">
+                    窓側の壁から0.3m以上外に置かれます（回転・サイズを変えても壁を突き抜けません）。地面の高さは -3.8m です。
+                  </p>
+                )}
 
                 <MiniSlider
                   id="inst-pos-x"
                   label="位置 X (左右)"
                   valueText={`${selectedInstance.transform.position[0].toFixed(2)} m`}
                   value={selectedInstance.transform.position[0]}
-                  min={-4.0}
-                  max={4.0}
-                  step={0.02}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.x[0] : -4.0}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.x[1] : 4.0}
+                  step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 0, v)}
                 />
                 <MiniSlider
@@ -691,9 +1053,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   label="位置 Y (高さ)"
                   valueText={`${selectedInstance.transform.position[1].toFixed(2)} m`}
                   value={selectedInstance.transform.position[1]}
-                  min={0}
-                  max={2.8}
-                  step={0.02}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.y[0] : 0}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.y[1] : 2.8}
+                  step={exterior ? 0.05 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 1, v)}
                 />
                 <MiniSlider
@@ -701,9 +1063,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   label="位置 Z (前後)"
                   valueText={`${selectedInstance.transform.position[2].toFixed(2)} m`}
                   value={selectedInstance.transform.position[2]}
-                  min={-4.8}
-                  max={4.8}
-                  step={0.02}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.z[0] : -4.8}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.z[1] : 4.8}
+                  step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 2, v)}
                 />
 
@@ -746,9 +1108,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     label="サイズ (Scale)"
                     valueText={`${selectedInstance.transform.scale.toFixed(2)}x`}
                     value={selectedInstance.transform.scale}
-                    min={0.02}
-                    max={5.0}
-                    step={0.02}
+                    min={exterior ? EXTERIOR_SCALE_RANGE[0] : 0.02}
+                    max={exterior ? EXTERIOR_SCALE_RANGE[1] : 5.0}
+                    step={exterior ? 0.05 : 0.02}
                     onChange={(v) =>
                       onUpdateInstanceTransform(selectedInstance.id, { scale: v })
                     }

@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import type { ModelUnitMode } from '../studio/modelFiles';
+import { resolveExteriorBuilding } from '../studio/exterior';
+import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
 import {
   Bookmark,
   Flame,
@@ -19,10 +22,39 @@ import {
 import {
   WIND_STRENGTH_PRESETS,
   WINDOW_BAY_COUNT,
+  normalizeIndividualOpenness,
   getTargetBayOpenness,
   matchWindStrengthPreset,
 } from '../studio/windAndWindow';
 import { CANDLE_CORNER_LABELS, setSingleCandleLit } from '../studio/candles';
+import {
+  CURTAIN_COUNT_MAX,
+  CURTAIN_COUNT_MIN,
+  CURTAIN_GAP_CENTER_MAX_CM,
+  CURTAIN_GAP_EDGE_MAX_CM,
+  CURTAIN_GAP_HEM_MAX_CM,
+  clampCurtainCount,
+  clampCurtainGapsCm,
+  computeCurtainsPerWindow,
+} from '../studio/curtainLayout';
+import {
+  CURTAIN_COLORS,
+  CURTAIN_COLOR_IDS,
+  clampCurtainBlackout,
+  resolveCurtainColorId,
+} from '../studio/curtainLight';
+import {
+  RITUAL_OFFSET_LIMIT_X,
+  RITUAL_OFFSET_LIMIT_Z,
+  getRitualOffset,
+  isRitualOffsetZero,
+} from '../studio/ritualPlacement';
+import {
+  RITUAL_PROPS_DESK_LABELS,
+  getNeighbourDeskCell,
+  getRitualPropsDesk,
+} from '../studio/ritualProps';
+import type { RitualPropsDeskChoice } from '../studio/types';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
@@ -41,6 +73,8 @@ import type {
   CurtainWindSettings,
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorMountainSettings,
+  ExteriorBuildingSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
@@ -50,7 +84,11 @@ import type {
   PlacedAssetInstance,
   QualityPreset,
   ReplacementSlot,
+  SlotAdjustment,
+  CandleFlameOffset,
+  SlotAdjustmentMap,
   SchoolPropsSettings,
+  PosterSettings,
   SkyboxAssetMeta,
   SkyboxSettings,
   SlotReplacementMap,
@@ -59,8 +97,14 @@ import type {
   WindStrengthPreset,
   WindowSettings,
 } from '../studio/types';
+import type { SlotModelHistory } from '../studio/modelChoice';
 import { AssetManagerPanel } from './AssetManagerPanel';
 import { ExteriorPanel } from './ExteriorPanel';
+import { PosterPanel } from './PosterPanel';
+import { resolvePosterSettings } from '../studio/posters/settings';
+import { WeatherPanel } from './WeatherPanel';
+import type { ThunderSettings, WeatherType } from '../studio/weather';
+import type { MakaiSkyPatch } from '../studio/makaiSky';
 import { MagicPaperPanel } from './MagicPaperPanel';
 import { SkyboxPanel } from './SkyboxPanel';
 
@@ -73,6 +117,8 @@ interface StudioInspectorProps {
   onChangeTab: (tab: InspectorTab) => void;
   onUpdateScene: (patch: Partial<StudioState['scene']>) => void;
   onUpdateSchoolProps: (patch: Partial<SchoolPropsSettings>) => void;
+  onUpdatePosters: (next: PosterSettings) => void;
+  onFocusPoster: (id: string) => void;
   onUpdateWindows: (patch: Partial<WindowSettings>) => void;
   onUpdateCurtainWind: (patch: Partial<CurtainWindSettings>) => void;
   onUpdateCamera: (patch: Partial<StudioState['camera']>) => void;
@@ -93,6 +139,7 @@ interface StudioInspectorProps {
   onUpdateMagic: (patch: Partial<StudioState['magic']>) => void;
   magicBurnRuntime: MagicBurnRuntimeState;
   onTriggerMagicBurnAction: (action: MagicBurnAction) => void;
+  onTriggerMagicFlash: () => void;
   onPlayMagicBurn: () => void;
   onPauseMagicBurn: () => void;
   onReplayMagicBurn: () => void;
@@ -104,6 +151,8 @@ interface StudioInspectorProps {
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
+  onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
+  onTriggerThunder: () => void;
   // Exterior props
   customTrees: CustomTreeAssetMeta[];
   isImportingTree: boolean;
@@ -113,6 +162,9 @@ interface StudioInspectorProps {
     trees?: Partial<ExteriorTreeSettings>;
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
+    building?: Partial<ExteriorBuildingSettings>;
+    mountains?: Partial<ExteriorMountainSettings>;
+    makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
   onRemoveCustomTree: (treeId: string) => void;
@@ -124,7 +176,8 @@ interface StudioInspectorProps {
   selectedInstanceId: string | null;
   isImportingAsset: boolean;
   assetImportError: string | null;
-  onImportModelFiles: (files: FileList | File[]) => void;
+  assetImportProgress?: ModelLoadProgress | null;
+  onImportModelFiles: (files: FileList | File[], options?: { unitMode: ModelUnitMode }) => void;
   onSelectAsset: (assetId: string | null) => void;
   onUpdateAssetMeta: (
     assetId: string,
@@ -136,7 +189,7 @@ interface StudioInspectorProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
@@ -146,6 +199,12 @@ interface StudioInspectorProps {
   onFocusInstance: (instanceId: string) => void;
   onRemoveInstance: (instanceId: string) => void;
   onReplaceSlot: (slot: ReplacementSlot, assetId: string | null) => void;
+  loadingSlots?: Partial<Record<ReplacementSlot, string>>;
+  slotHistory?: SlotModelHistory;
+  slotAdjustments?: SlotAdjustmentMap;
+  onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
+  candleFlameOffset?: CandleFlameOffset;
+  onAdjustCandleFlame?: (patch: Partial<CandleFlameOffset> | null) => void;
   // Skybox & HDRI props
   skyboxAssets: SkyboxAssetMeta[];
   isSkyboxLoading: boolean;
@@ -180,7 +239,7 @@ const TAB_SUBTITLES: Record<InspectorTab, string> = {
   ENVIRONMENT: '時間帯・窓外の自然光',
   EXTERIOR: '空・雲・窓外の樹木・風・空気遠近感',
   SKYBOX: '外部 Skybox・HDRI 背景・環境光 (IBL)',
-  'ASSET MANAGER': 'GLB/glTF 外部モデル管理・置き換え',
+  'ASSET MANAGER': 'GLB/glTF/FBX 外部モデル・屋外の建物',
 };
 
 const SUN_COLOR_SWATCHES = [
@@ -318,6 +377,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onChangeTab,
   onUpdateScene,
   onUpdateSchoolProps,
+  onUpdatePosters,
+  onFocusPoster,
   onUpdateWindows,
   onUpdateCurtainWind,
   onUpdateCamera,
@@ -338,6 +399,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onUpdateMagic,
   magicBurnRuntime,
   onTriggerMagicBurnAction,
+  onTriggerMagicFlash,
   onPlayMagicBurn,
   onPauseMagicBurn,
   onReplayMagicBurn,
@@ -346,6 +408,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onErrorNotice,
   onUpdateEnvironment,
   onSelectTimeOfDay,
+  onUpdateWeather,
+  onTriggerThunder,
   customTrees,
   isImportingTree,
   treeImportError,
@@ -359,6 +423,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   selectedInstanceId,
   isImportingAsset,
   assetImportError,
+  assetImportProgress = null,
   onImportModelFiles,
   onSelectAsset,
   onUpdateAssetMeta,
@@ -372,6 +437,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onFocusInstance,
   onRemoveInstance,
   onReplaceSlot,
+  loadingSlots,
+  slotHistory,
+  slotAdjustments,
+  onAdjustSlot,
+  candleFlameOffset,
+  onAdjustCandleFlame,
   skyboxAssets,
   isSkyboxLoading,
   skyboxError,
@@ -387,6 +458,23 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   const [showIndividualWindows, setShowIndividualWindows] = useState(false);
 
   if (!isOpen) return null;
+
+  // Missing curtain values (older settings) show as the defaults (8 panels, linen, 45%)
+  const curtainCount = clampCurtainCount(state.scene.curtainCount);
+  const curtainsPerWindow = computeCurtainsPerWindow(curtainCount);
+  const curtainColor = resolveCurtainColorId(state.scene.curtainColor);
+  const curtainBlackout = clampCurtainBlackout(state.scene.curtainBlackout);
+  const curtainGapsCm = clampCurtainGapsCm(
+    state.scene.curtainGapCenterCm,
+    state.scene.curtainGapEdgeCm,
+    state.scene.curtainGapHemCm,
+  );
+  const curtainGapBoost = Number.isFinite(state.scene.curtainGapLightBoost)
+    ? (state.scene.curtainGapLightBoost as number)
+    : 1;
+  // Missing offsets (older settings) show as the original position
+  const ritualOffset = getRitualOffset(state.scene);
+  const ritualPropsDesk = getRitualPropsDesk(state.scene);
 
   const handleBookmarkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,8 +559,16 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <ToggleRow
                   id="toggle-ritual-chair"
                   label="儀式用机の椅子を表示"
+                  description="儀式セットが置かれている机の椅子に適用されます"
                   checked={state.scene.showRitualChair}
                   onChange={(v) => onUpdateScene({ showRitualChair: v })}
+                />
+                <ToggleRow
+                  id="toggle-ritual-props"
+                  label="儀式セット（紙と蝋燭）を表示"
+                  description="非表示にしても置き場所や出現・燃焼の進み具合はそのままです"
+                  checked={state.scene.showRitualProps !== false}
+                  onChange={(v) => onUpdateScene({ showRitualProps: v })}
                 />
                 <ToggleRow
                   id="toggle-chalkboard-notes"
@@ -481,6 +577,100 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   onChange={(v) => onUpdateScene({ chalkboardNotesVisible: v })}
                 />
               </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <h3 className="text-xs font-semibold text-zinc-200">儀式セットの位置</h3>
+              <p className="text-[11px] text-zinc-400">
+                机・魔法陣の紙・蝋燭・椅子を一緒に移動します（周囲の机と重ならない範囲）。
+              </p>
+              <SliderRow
+                id="slider-ritual-offset-x"
+                label="左右（窓側 − / 廊下側 +）"
+                valueText={`${ritualOffset.x >= 0 ? '+' : ''}${ritualOffset.x.toFixed(2)} m`}
+                value={ritualOffset.x}
+                min={-RITUAL_OFFSET_LIMIT_X}
+                max={RITUAL_OFFSET_LIMIT_X}
+                step={0.01}
+                onChange={(v) => onUpdateScene({ ritualOffsetX: v })}
+              />
+              <SliderRow
+                id="slider-ritual-offset-z"
+                label="前後（黒板側 − / 後方 +）"
+                valueText={`${ritualOffset.z >= 0 ? '+' : ''}${ritualOffset.z.toFixed(2)} m`}
+                value={ritualOffset.z}
+                min={-RITUAL_OFFSET_LIMIT_Z}
+                max={RITUAL_OFFSET_LIMIT_Z}
+                step={0.01}
+                onChange={(v) => onUpdateScene({ ritualOffsetZ: v })}
+              />
+              {!isRitualOffsetZero(ritualOffset) && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateScene({ ritualOffsetX: 0, ritualOffsetZ: 0 })}
+                  className="text-[11px] text-zinc-300 hover:text-white underline underline-offset-2 cursor-pointer"
+                >
+                  元の位置へ戻す
+                </button>
+              )}
+              {ritualPropsDesk !== 'ritual' && (
+                <p className="text-[10px] text-amber-300/80">
+                  紙と蝋燭がある{RITUAL_PROPS_DESK_LABELS[ritualPropsDesk]}の机と椅子を、紙と蝋燭ごと動かします。
+                </p>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <h3 className="text-xs font-semibold text-zinc-200">紙と蝋燭だけを隣の机へ</h3>
+              <p className="text-[11px] text-zinc-400">
+                魔法陣の紙と4本の蝋燭を、並びを保ったまま隣の机の上へ移します。机と椅子は動きません。
+              </p>
+              <div
+                className="grid grid-cols-3 gap-1.5 max-w-[260px] mx-auto"
+                role="group"
+                aria-label="紙と蝋燭を置く机"
+              >
+                {(
+                  [
+                    null,
+                    'front',
+                    null,
+                    'window',
+                    'ritual',
+                    'corridor',
+                    null,
+                    'back',
+                    null,
+                  ] as Array<RitualPropsDeskChoice | null>
+                ).map((choice, i) => {
+                  if (!choice) return <div key={`gap-${i}`} />;
+                  const active = ritualPropsDesk === choice;
+                  const available = choice === 'ritual' || getNeighbourDeskCell(choice) !== null;
+                  const label = choice === 'ritual' ? '儀式机に戻す' : RITUAL_PROPS_DESK_LABELS[choice];
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      id={`btn-ritual-props-desk-${choice}`}
+                      aria-pressed={active}
+                      disabled={!available}
+                      onClick={() => onUpdateScene({ ritualPropsDesk: choice })}
+                      className={`py-1.5 px-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        active
+                          ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                          : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-zinc-500 text-center">
+                {ritualPropsDesk === 'ritual'
+                  ? '現在: 儀式机の上'
+                  : `現在: ${RITUAL_PROPS_DESK_LABELS[ritualPropsDesk]}の机の上`}
+              </p>
             </div>
 
             <div className="pt-2 border-t border-white/10">
@@ -561,6 +751,38 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 />
               </div>
             </div>
+
+            <div className="pt-2 border-t border-white/10">
+              <h3 className="text-xs font-semibold text-zinc-200 mb-2">
+                廊下側の壁の学校設備
+              </h3>
+              <div className="divide-y divide-white/8">
+                <ToggleRow
+                  id="toggle-corridor-chalkboard"
+                  label="廊下側の黒板を表示"
+                  description="中央の柱より前側の、何も書いていない黒板"
+                  checked={state.schoolProps.showCorridorChalkboard !== false}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showCorridorChalkboard: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-corridor-bulletin-board"
+                  label="廊下側の掲示板を表示"
+                  description="中央の柱より後ろ側の、緑色の掲示板"
+                  checked={state.schoolProps.showCorridorBulletinBoard !== false}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showCorridorBulletinBoard: v })
+                  }
+                />
+              </div>
+            </div>
+
+            <PosterPanel
+              posters={resolvePosterSettings(state.posters)}
+              onChange={onUpdatePosters}
+              onFocusPoster={onFocusPoster}
+            />
 
             <div className="pt-2 border-t border-white/10">
               <div className="flex items-center justify-between mb-2">
@@ -645,6 +867,120 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.scene.showCurtains}
                 onChange={(v) => onUpdateScene({ curtainOpenness: v })}
               />
+              <SliderRow
+                id="slider-curtain-count"
+                label="カーテンの枚数"
+                valueText={`${curtainCount}枚`}
+                value={curtainCount}
+                min={CURTAIN_COUNT_MIN}
+                max={CURTAIN_COUNT_MAX}
+                step={1}
+                disabled={!state.scene.showCurtains}
+                onChange={(v) => onUpdateScene({ curtainCount: Math.round(v) })}
+              />
+              <p className="text-[11px] text-zinc-400">
+                窓ごとの枚数（黒板側から）: {curtainsPerWindow.map((n) => (n === 0 ? 'なし' : `${n}枚`)).join(' ・ ')}
+                。1〜4枚は1窓に1枚、5〜8枚は1窓に2枚まで、中央の窓から割り当てます。
+              </p>
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-zinc-200">カーテンの色</span>
+                <div className="grid grid-cols-6 gap-1" role="group" aria-label="カーテンの色">
+                  {CURTAIN_COLOR_IDS.map((id) => {
+                    const active = curtainColor === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={!state.scene.showCurtains}
+                        onClick={() => onUpdateScene({ curtainColor: id })}
+                        title={CURTAIN_COLORS[id].labelJa}
+                        className={`flex flex-col items-center gap-1 py-1.5 px-0.5 text-[10px] rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                          active
+                            ? 'bg-[#2a2416] border-[#e5a93c] text-zinc-100'
+                            : 'bg-[#171b24] border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full border border-white/25"
+                          style={{ background: CURTAIN_COLORS[id].color }}
+                          aria-hidden="true"
+                        />
+                        <span className="leading-none whitespace-nowrap">{CURTAIN_COLORS[id].labelJa}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <SliderRow
+                id="slider-curtain-blackout"
+                label="遮光率"
+                valueText={`${Math.round(curtainBlackout * 100)}%`}
+                value={curtainBlackout}
+                min={0}
+                max={1}
+                step={0.01}
+                disabled={!state.scene.showCurtains}
+                onChange={(v) => onUpdateScene({ curtainBlackout: v })}
+              />
+              <p className="text-[11px] text-zinc-400">
+                低いほど光が布を透け、高いほど外光と影をしっかり遮ります（45%が従来のカーテン）。閉めるほど教室全体も暗くなります。
+              </p>
+              <details className="rounded-md border border-white/10 bg-[#141821] px-2.5 py-2">
+                <summary className="text-xs font-medium text-zinc-200 cursor-pointer select-none">
+                  隙間の光
+                </summary>
+                <div className="pt-2 space-y-2">
+                  <SliderRow
+                    id="slider-curtain-gap-center"
+                    label="合わせ目の隙間（2枚の窓）"
+                    valueText={`${curtainGapsCm.center.toFixed(1)} cm`}
+                    value={curtainGapsCm.center}
+                    min={0}
+                    max={CURTAIN_GAP_CENTER_MAX_CM}
+                    step={0.5}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapCenterCm: v })}
+                  />
+                  <SliderRow
+                    id="slider-curtain-gap-edge"
+                    label="窓枠側の隙間"
+                    valueText={`${curtainGapsCm.edge.toFixed(1)} cm`}
+                    value={curtainGapsCm.edge}
+                    min={0}
+                    max={CURTAIN_GAP_EDGE_MAX_CM}
+                    step={0.5}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapEdgeCm: v })}
+                  />
+                  <SliderRow
+                    id="slider-curtain-gap-hem"
+                    label="裾の隙間"
+                    valueText={`${curtainGapsCm.hem.toFixed(1)} cm`}
+                    value={curtainGapsCm.hem}
+                    min={0}
+                    max={CURTAIN_GAP_HEM_MAX_CM}
+                    step={0.5}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapHemCm: v })}
+                  />
+                  <SliderRow
+                    id="slider-curtain-gap-boost"
+                    label="隙間の光の強さ"
+                    valueText={curtainGapBoost.toFixed(2)}
+                    value={curtainGapBoost}
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    disabled={!state.scene.showCurtains}
+                    onChange={(v) => onUpdateScene({ curtainGapLightBoost: v })}
+                  />
+                  <p className="text-[11px] text-zinc-400">
+                    閉めたときに残す隙間です。0にすると窓枠の外まで覆い、隙間からの光は入りません。
+                    光の筋は太陽の向き（時間帯）に沿って差し込みます。
+                  </p>
+                </div>
+              </details>
             </div>
 
             {/* Sliding Classroom Windows */}
@@ -769,19 +1105,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                         max={1}
                         step={0.02}
                         onChange={(v) => {
-                          const base: [number, number, number, number, number] =
-                            state.windows.individualOpenness
-                              ? [...state.windows.individualOpenness]
-                              : [
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                  state.windows.openness,
-                                ];
+                          const base: [number, number, number, number] =
+                            normalizeIndividualOpenness(state.windows.individualOpenness) ?? [
+                              state.windows.openness,
+                              state.windows.openness,
+                              state.windows.openness,
+                              state.windows.openness,
+                            ];
                           base[idx] = v;
-                          const avg =
-                            (base[0] + base[1] + base[2] + base[3] + base[4]) / 5;
+                          const avg = (base[0] + base[1] + base[2] + base[3]) / 4;
                           onUpdateWindows({
                             individualOpenness: base,
                             openness: avg,
@@ -962,6 +1294,70 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               />
             </div>
 
+            {/* Camera filter ①: darken the frame towards its edges (preview / snapshots only) */}
+            <div className="pt-3 border-t border-white/10 space-y-1">
+              <h3 className="text-xs font-semibold text-zinc-200">カメラフィルター①（周辺を暗く）</h3>
+              <ToggleRow
+                id="toggle-camera-filter-vignette"
+                label="フィルター①を使う"
+                description="画面の外側ほど黒く、中心ほど透明になります。魔法陣のPNG書き出しには入りません"
+                checked={state.camera.filterVignetteEnabled === true}
+                onChange={(v) => onUpdateCamera({ filterVignetteEnabled: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-opacity"
+                label="濃さ"
+                valueText={`${Math.round((state.camera.filterVignetteOpacity ?? 0.75) * 100)}%`}
+                value={state.camera.filterVignetteOpacity ?? 0.75}
+                min={0}
+                max={1}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteOpacity: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-radius"
+                label="中心の透明な範囲"
+                valueText={(state.camera.filterVignetteRadius ?? 0.45).toFixed(2)}
+                value={state.camera.filterVignetteRadius ?? 0.45}
+                min={0}
+                max={1.2}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteRadius: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-softness"
+                label="境目のぼかし"
+                valueText={(state.camera.filterVignetteSoftness ?? 0.7).toFixed(2)}
+                value={state.camera.filterVignetteSoftness ?? 0.7}
+                min={0.02}
+                max={1.5}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteSoftness: v })}
+              />
+              <SliderRow
+                id="slider-camera-filter-pierce"
+                label="光の貫通"
+                valueText={`${Math.round((state.camera.filterVignettePierce ?? 0.8) * 100)}%`}
+                value={state.camera.filterVignettePierce ?? 0.8}
+                min={0}
+                max={1}
+                step={0.01}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignettePierce: v })}
+              />
+              <ToggleRow
+                id="toggle-camera-filter-round"
+                label="真円にする"
+                description="オフのときは画面の縦横比に合わせた楕円になります"
+                checked={state.camera.filterVignetteShape === 'circle'}
+                disabled={state.camera.filterVignetteEnabled !== true}
+                onChange={(v) => onUpdateCamera({ filterVignetteShape: v ? 'circle' : 'ellipse' })}
+              />
+            </div>
+
             <div className="pt-3 border-t border-white/10 space-y-3">
               <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
                 <Bookmark className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
@@ -1061,6 +1457,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   );
                 })}
               </div>
+              <ToggleRow
+                id="toggle-performance-boost"
+                label="描画の軽量化"
+                description="カメラ操作中や重いときだけ解像度を下げ（止まると元に戻ります）、陰影（AO）と光の筋を半分の解像度で計算し、明るさ0の照明を計算から外します。スクリーンショットと書き出しは従来の画質のままです"
+                checked={state.lighting.performanceBoost !== false}
+                onChange={(v) => onUpdateLighting({ performanceBoost: v })}
+              />
             </div>
 
             {/* Sunlight */}
@@ -1684,6 +2087,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             burnRuntime={magicBurnRuntime}
             onUpdateMagic={onUpdateMagic}
             onTriggerBurnAction={onTriggerMagicBurnAction}
+            onTriggerFlash={onTriggerMagicFlash}
             onPlayBurn={onPlayMagicBurn}
             onPauseBurn={onPauseMagicBurn}
             onReplayBurn={onReplayMagicBurn}
@@ -1738,6 +2142,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 );
               })}
             </div>
+
+            <WeatherPanel
+              timeOfDay={state.environment.timeOfDay}
+              weather={state.weather}
+              onUpdateWeather={onUpdateWeather}
+              onTriggerThunder={onTriggerThunder}
+            />
 
             <p className="text-[11px] text-zinc-400 px-1">
               演出トーン: {currentTodPreset.shadowDarknessNote}
@@ -1821,7 +2232,10 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             selectedInstanceId={selectedInstanceId}
             isImporting={isImportingAsset}
             importError={assetImportError}
+            importProgress={assetImportProgress}
             onImportFiles={onImportModelFiles}
+            exteriorBuilding={resolveExteriorBuilding(state.exterior.building)}
+            onUpdateExteriorBuilding={(patch) => onUpdateExterior({ building: patch })}
             onSelectAsset={onSelectAsset}
             onUpdateAssetMeta={onUpdateAssetMeta}
             onUpdateAssetMaterial={onUpdateAssetMaterial}
@@ -1834,6 +2248,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onFocusInstance={onFocusInstance}
             onRemoveInstance={onRemoveInstance}
             onReplaceSlot={onReplaceSlot}
+            loadingSlots={loadingSlots}
+            slotHistory={slotHistory}
+            slotAdjustments={slotAdjustments}
+            onAdjustSlot={onAdjustSlot}
+            candleFlameOffset={candleFlameOffset}
+            onAdjustCandleFlame={onAdjustCandleFlame}
           />
         )}
       </div>

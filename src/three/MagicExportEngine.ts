@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { computeCircleSpinPivotUv, computeExportSpinAngle } from '../studio/magicSpin';
 import JSZip from 'jszip';
-import { directionToShaderCode } from '../studio/magicBurn';
+import { computeCenterOutBurnRadius, directionToShaderCode } from '../studio/magicBurn';
+import { resolveMagicBurnPalette } from '../studio/magicBurnPalette';
 import {
   MAGIC_SHEET_ASPECT,
   computeCameraFrustum,
@@ -16,8 +18,10 @@ import type {
 } from '../studio/magicExportTypes';
 import type { MagicSettings } from '../studio/types';
 import {
+  applyMagicBurnPalette,
   attachMagicBurnShader,
   createMagicBurnShaderUniforms,
+  getCircleTextureSpan,
 } from './RitualPaperRig';
 
 export interface MagicExportMaps {
@@ -339,10 +343,19 @@ export class MagicExportEngine {
     const quadMesh = new THREE.Mesh(quadGeo, compMat);
     postScene.add(quadMesh);
 
+    // Circle spin on the appear timeline: the same analytic spin track as the live preview
+    // (ease in, set speed, ease out to rest at the appear completion in 'stop' mode).
+    const spinPivot = computeCircleSpinPivotUv(magicSettings);
+    uniforms.uCircleSpinPivot.value.set(spinPivot.x, spinPivot.y);
+    uniforms.uCircleTexSpan.value = getCircleTextureSpan(maps.circleMap);
+
     const renderAlphaFrame = (progress: number, time: number) => {
+      uniforms.uCircleSpinAngle.value = computeExportSpinAngle(config, magicSettings, time);
       uniforms.uBurnProgress.value = progress;
       uniforms.uBurnAction.value = config.action === 'disappear' ? 1.0 : 0.0;
+      applyMagicBurnPalette(uniforms, resolveMagicBurnPalette(magicSettings.burnColor, config.action));
       uniforms.uBurnDir.value = directionToShaderCode(magicSettings.burnDirection);
+      uniforms.uBurnRadius.value = computeCenterOutBurnRadius(magicSettings);
       uniforms.uBurnEdgeWidth.value = magicSettings.burnEdgeWidth;
       uniforms.uBurnIrregularity.value = magicSettings.burnIrregularity;
       uniforms.uBurnTime.value = time;

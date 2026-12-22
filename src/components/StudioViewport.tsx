@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { LoadModelOptions } from '../three/loaders/modelLoaders';
 import { Camera, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { CAMERA_MODE_LABELS, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
@@ -16,6 +17,8 @@ import type {
   MagicBurnAction,
   PlacedAssetInstance,
   SkyboxAssetMeta,
+  CandleFlameOffset,
+  SlotAdjustmentMap,
   SlotReplacementMap,
   StudioState,
 } from '../studio/types';
@@ -28,6 +31,8 @@ export interface StudioEngineApi {
   captureSnapshot: () => string | null;
   triggerMagicAppear: () => void;
   triggerMagicBurnAction: (action: MagicBurnAction) => void;
+  triggerMagicFlash: () => void;
+  triggerThunder: () => void;
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;
   replayMagicBurn: () => void;
@@ -36,12 +41,16 @@ export interface StudioEngineApi {
     onProgress: (state: MagicExportProgressState) => void,
   ) => Promise<MagicExportProgressState>;
   cancelMagicExport: () => void;
-  importModelFiles: (files: FileList | File[]) => Promise<ImportedAssetMeta>;
+  importModelFiles: (
+    files: FileList | File[],
+    options?: LoadModelOptions,
+  ) => Promise<ImportedAssetMeta>;
   importTreeFiles: (files: FileList | File[]) => Promise<CustomTreeAssetMeta>;
   removeCustomTree: (treeId: string) => void;
   updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
   removeImportedAsset: (assetId: string) => void;
   focusOnInstance: (instanceId: string) => void;
+  focusOnPoster: (posterId: string) => void;
   loadSkyboxFile: (
     file: File,
   ) => Promise<{ meta: SkyboxAssetMeta; buffer: ArrayBuffer | null }>;
@@ -59,6 +68,8 @@ interface StudioViewportProps {
   state: StudioState;
   placedInstances: PlacedAssetInstance[];
   slotReplacements: SlotReplacementMap;
+  slotAdjustments?: SlotAdjustmentMap;
+  candleFlameOffset?: CandleFlameOffset;
   isPanelOpen: boolean;
   onTogglePanel: () => void;
   onSelectCameraMode: (mode: CameraMode) => void;
@@ -75,6 +86,8 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   state,
   placedInstances,
   slotReplacements,
+  slotAdjustments,
+  candleFlameOffset,
   isPanelOpen,
   onTogglePanel,
   onSelectCameraMode,
@@ -127,19 +140,24 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       captureSnapshot: () => engine.captureSnapshot(),
       triggerMagicAppear: () => engine.triggerMagicAppearAnimation(),
       triggerMagicBurnAction: (action) => engine.triggerMagicBurnAction(action),
+      triggerMagicFlash: () => engine.triggerMagicFlash(),
+      triggerThunder: () => {
+        engine.triggerThunderNow();
+      },
       playMagicBurn: () => engine.playMagicBurn(),
       pauseMagicBurn: () => engine.pauseMagicBurn(),
       replayMagicBurn: () => engine.replayMagicBurn(),
       exportMagicAnimation: (config, onProgress) =>
         engine.exportMagicAnimation(config, onProgress),
       cancelMagicExport: () => engine.cancelMagicExport(),
-      importModelFiles: (files) => engine.importModelFiles(files),
+      importModelFiles: (files, options) => engine.importModelFiles(files, options),
       importTreeFiles: (files) => engine.importTreeFiles(files),
       removeCustomTree: (treeId) => engine.removeCustomTree(treeId),
       updateAssetMaterial: (assetId, override) =>
         engine.updateAssetMaterial(assetId, override),
       removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
       focusOnInstance: (instanceId) => engine.focusOnInstance(instanceId),
+      focusOnPoster: (posterId) => engine.focusOnPoster(posterId),
       loadSkyboxFile: (file) => engine.loadSkyboxFile(file),
       loadSkyboxUrl: (url) => engine.loadSkyboxUrl(url),
       restoreSkyboxRecord: (meta, buffer) =>
@@ -164,7 +182,17 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
   useEffect(() => {
     engineRef.current?.syncSlotReplacements(slotReplacements);
+    // Re-apply tweaks after a replacement so new copies get them too.
+    if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);
   }, [slotReplacements]);
+
+  useEffect(() => {
+    engineRef.current?.syncCandleFlameOffset(candleFlameOffset);
+  }, [candleFlameOffset]);
+
+  useEffect(() => {
+    if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);
+  }, [slotAdjustments]);
 
   // Trigger resize when panel collapses/expands
   useEffect(() => {
@@ -281,6 +309,9 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         <span>右ドラッグ: 平行移動</span>
       </div>
 
+      {/* Performance meter (frames per second); tap to hide / show */}
+      <PerfMeter engineRef={engineRef} />
+
       {/* Mobile Compact Camera Mode Strip */}
       <nav
         aria-label="モバイル撮影モード"
@@ -305,5 +336,42 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         })}
       </nav>
     </div>
+  );
+};
+
+/** Small frame-rate readout in the bottom-right corner (never part of any export). */
+const PerfMeter: React.FC<{ engineRef: React.RefObject<StudioEngine | null> }> = ({ engineRef }) => {
+  const [stats, setStats] = useState<{
+    fps: number;
+    frameMs: number;
+    renderScale: number;
+    lightweight: boolean;
+  } | null>(null);
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const s = engineRef.current?.getPerfStats();
+      if (s && s.fps > 0) setStats(s);
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [engineRef]);
+  return (
+    <button
+      type="button"
+      id="perf-meter"
+      title="描画速度と描画解像度（クリックで表示切替）。解像度はカメラ操作中や負荷が高いときだけ下がります（軽量化オン時）"
+      onClick={() => setShown((v) => !v)}
+      className={`absolute bottom-3 right-4 z-10 hidden md:block rounded-md border border-white/8 bg-[#10131a]/88 px-2.5 py-1 font-mono text-[11px] text-zinc-300 cursor-pointer ${
+        shown ? '' : 'opacity-40'
+      }`}
+    >
+      {shown
+        ? stats
+          ? `${stats.fps.toFixed(0)} FPS · ${stats.frameMs.toFixed(1)} ms · ${
+              stats.lightweight ? `解像度 ${Math.round(stats.renderScale * 100)}%` : '軽量化オフ'
+            }`
+          : '-- FPS'
+        : 'FPS'}
+    </button>
   );
 };

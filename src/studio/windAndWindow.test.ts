@@ -1,12 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CURTAIN_PANEL_COUNT,
   WINDOW_BAY_COUNT,
   WINDOW_GEOMETRY_SPEC,
   clampCurtainWindSettings,
   clampWindowSettings,
-  computeCurtainPanelWindowOpenness,
   computeSlidingSashPositions,
   computeWindowWindCoupling,
   getTargetBayOpenness,
@@ -98,20 +96,7 @@ test('stepWindowOpenness converges monotonically and snaps cleanly near target',
   assert.ok(fast > slow);
 });
 
-test('window openness couples properly to adjacent curtain panels and wind multiplier', () => {
-  const onlyCenterOpen = [0, 0, 1, 0, 0];
-  assert.equal(onlyCenterOpen.length, WINDOW_BAY_COUNT);
-
-  const farFront = computeCurtainPanelWindowOpenness(onlyCenterOpen, 0, 0);
-  const centerLeft = computeCurtainPanelWindowOpenness(onlyCenterOpen, 2, 0);
-  const centerRight = computeCurtainPanelWindowOpenness(onlyCenterOpen, 3, 0);
-  const farBack = computeCurtainPanelWindowOpenness(onlyCenterOpen, 5, 0);
-
-  assert.equal(farFront, 0);
-  assert.equal(farBack, 0);
-  assert.ok(centerLeft > 0.7 && centerRight > 0.7);
-  assert.equal(CURTAIN_PANEL_COUNT, 6);
-
+test('wind multiplier rises smoothly from a closed to a fully open window', () => {
   // Coupling increases smoothly from near-still (closed) -> gentle (partial) -> full (open)
   const closedCoupling = computeWindowWindCoupling(0);
   const slightCoupling = computeWindowWindCoupling(0.2);
@@ -125,14 +110,28 @@ test('getTargetBayOpenness respects individual overrides and wind presets match 
   const custom: WindowSettings = {
     ...BASE_WINDOWS,
     openness: 0.2,
-    individualOpenness: [0, 0.4, 0.8, 0.4, 1],
+    individualOpenness: [0, 0.4, 0.8, 1],
   };
+  assert.equal(WINDOW_BAY_COUNT, 4);
   assert.equal(getTargetBayOpenness(custom, 0), 0);
   assert.equal(getTargetBayOpenness(custom, 2), 0.8);
-  assert.equal(getTargetBayOpenness(custom, 4), 1);
+  assert.equal(getTargetBayOpenness(custom, 3), 1);
+  // Out of range falls back to the shared openness
+  assert.equal(getTargetBayOpenness(custom, 4), 0.2);
 
   assert.equal(matchWindStrengthPreset(0.38), 'weak');
   assert.equal(matchWindStrengthPreset(0.85), 'medium');
   assert.equal(matchWindStrengthPreset(1.55), 'strong');
   assert.equal(matchWindStrengthPreset(1.2), null);
+});
+
+test('older 5-window settings load as 4 windows (ends kept, middle three averaged)', () => {
+  const legacy = { ...BASE_WINDOWS, individualOpenness: [0, 0.4, 0.8, 0.4, 1] } as unknown as WindowSettings;
+  const next = clampWindowSettings(legacy, {});
+  assert.deepEqual(next.individualOpenness, [0, (0.4 + 0.8) / 2, (0.8 + 0.4) / 2, 1]);
+  assert.equal(getTargetBayOpenness(legacy, 3), 1);
+  const patched = clampWindowSettings(BASE_WINDOWS, {
+    individualOpenness: [2, -1, 0.5, 0.25] as [number, number, number, number],
+  });
+  assert.deepEqual(patched.individualOpenness, [1, 0, 0.5, 0.25]);
 });

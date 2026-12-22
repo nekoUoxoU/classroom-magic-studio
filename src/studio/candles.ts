@@ -295,16 +295,16 @@ export function stepCandleLifecycle(
 /**
  * Evaluates visual parameters for flame, wick ember, point light, and smoke.
  *
- * Ignite (total ~0.40s):
- *   - 0.00..0.18: Sudden pop-in from void at full flame height (NO growth from 0), brief wick tip pulse
- *   - 0.06..0.85: Intense erratic post-ignition flutter & contour distortion with randomized seed
- *   - 0.85..1.00: Smooth handoff into calm normal candle flicker
+ * Ignite (total ~0.24s):
+ *   - 0.00..0.10: Sudden pop-in from void at full flame height (NO growth from 0), brief wick tip pulse
+ *   - 0.00..0.60: Short outward burst around the wick with contour turbulence, then a slight contraction
+ *   - 0.35..1.00: Quick handoff into calm normal candle flicker
  *
  * Extinguish (total ~0.18s):
- *   - 0.00..0.28: Sudden strong lateral wind hit bends & stretches flame downwind
- *   - 0.12..0.68: Sharp chaotic flutter while elongating downwind & losing blue root
- *   - 0.65..1.00: Final downwind stretch & instant wispy dissolve into air (no slow shrinking)
- *   - Post-1.00: Brief red ember on wick tip (~0.24s) + independent slender wind-drifted smoke
+ *   - 0.00..0.45: Gust hits; the upper flame whips downwind (root stays on the wick) with an overshoot
+ *   - 0.05..0.80: Violent flutter while drawn out long and thin downwind & losing blue root
+ *   - 0.60..1.00: Fizzles out fast: collapses into the wick and tears away from the tip
+ *   - Post-1.00: Brief red ember on wick tip (~0.24s) + independent smoke rising straight up
  */
 export function evaluateCandleVisuals(
   runtime: CandleLifecycleRuntime,
@@ -384,40 +384,40 @@ export function evaluateCandleVisuals(
   const seed = runtime.eventSeed;
 
   if (runtime.phase === 'igniting') {
-    // Brief warm red-orange tip pulse right as ignition sparks (no long sparks/explosion)
-    const tipFlash = Math.sin(smoothstep(0.0, 0.34, p) * Math.PI) * 0.58;
+    // Short pop: the flame appears at full height out of thin air around the wick (never
+    // grows up from the bottom), bursts outward for an instant, then settles quickly.
+    // Scaling is about the wick tip, so the burst visibly comes from the wick.
+    const tipFlash = Math.sin(smoothstep(0.0, 0.3, p) * Math.PI) * 0.58;
     const wickEmberGlow = smoothstep(0.0, 0.05, p) * 1.0 + tipFlash;
 
-    // Sudden full-height flame pop-in from void (NEVER scales up from 0)
-    const flameVisible = p >= 0.02;
-    const flameAlpha = smoothstep(0.02, 0.14, p);
-    const innerCoreAlpha = smoothstep(0.03, 0.17, p);
-    const blueBoost = 0.85 + (1.0 - smoothstep(0.06, 0.42, p)) * 0.42;
+    const flameVisible = p >= 0.01;
+    const flameAlpha = smoothstep(0.0, 0.1, p);
+    const innerCoreAlpha = smoothstep(0.02, 0.18, p);
+    const blueBoost = 1.0 + (1.0 - smoothstep(0.05, 0.5, p)) * 0.4;
 
-    // Intense chaotic flutter right after ignition, decaying smoothly into calm flicker
-    const turbulence =
-      smoothstep(0.02, 0.10, p) * (1.0 - smoothstep(0.24, 0.96, p));
+    // Burst: peaks right after the pop (~p 0.08) and is gone by p 0.6, with a slight
+    // contraction afterwards so it reads as a puff, not a fade.
+    const burst = smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.08, 0.6, p));
+    const rebound = Math.sin(smoothstep(0.42, 0.88, p) * Math.PI);
+    const flameScaleXZ = 1.0 + 0.42 * burst - 0.05 * rebound;
+    const flameScaleY =
+      1.0 + 0.16 * burst - 0.04 * rebound + (seed - 0.5) * 0.06 * burst;
+
+    // Brief contour turbulence during the burst only
+    const turbulence = smoothstep(0.0, 0.06, p) * (1.0 - smoothstep(0.2, 0.8, p));
     const joltDir = seed < 0.5 ? -1 : 1;
     const joltWave =
       Math.sin(p * 24.0 + seed * 19.0) * 0.65 +
       Math.cos(p * 39.0 + seed * 11.0) * 0.35;
+    const windBend = joltDir * 0.005 * joltWave * turbulence;
 
-    const windBend = joltDir * 0.0095 * joltWave * turbulence;
-    const flameScaleY =
-      1.0 +
-      (seed - 0.5) * 0.12 * turbulence +
-      Math.sin(p * 28.0 + seed * 14.0) * 0.08 * turbulence;
-    const flameScaleXZ =
-      1.0 + Math.cos(p * 23.0 + seed * 17.0) * 0.09 * turbulence;
+    const flickerBlend = smoothstep(0.35, 1.0, p);
 
-    const flickerBlend = smoothstep(0.32, 1.0, p);
-
-    // Light snaps immediately with flame appearance and shimmers with post-ignition flutter
-    const lightPulse = 1.0 + joltWave * 0.16 * turbulence;
-    const lightFactor = clamp(smoothstep(0.02, 0.15, p) * lightPulse, 0, 1.25);
-    const haloFactor = clamp(smoothstep(0.02, 0.16, p) * lightPulse, 0, 1.2);
+    // Light snaps on with the flame and flares with the burst
+    const lightFactor = clamp(smoothstep(0.0, 0.08, p) * (1.0 + 0.3 * burst), 0, 1.3);
+    const haloFactor = clamp(smoothstep(0.0, 0.1, p) * (1.0 + 0.35 * burst), 0, 1.35);
     const lightOffsetX = windBend * 1.4;
-    const lightOffsetZ = Math.sin(p * 21.0 + seed * 29.0) * 0.007 * turbulence;
+    const lightOffsetZ = Math.sin(p * 21.0 + seed * 29.0) * 0.004 * turbulence;
 
     return {
       flameVisible,
@@ -446,40 +446,46 @@ export function evaluateCandleVisuals(
   }
 
   // phase === 'extinguishing' (sharp ~0.18s wind blow-out)
-  // 1. Sudden lateral wind bend & elongation
-  const initialGust = smoothstep(0.0, 0.24, p);
-  const finalWhip = smoothstep(0.48, 1.0, p);
+  // 1. Gust hits: the upper flame whips downwind with a brief overshoot (the shader bends
+  //    it as a shape; the root stays on the wick).
+  const gust = smoothstep(0.0, 0.22, p);
+  const whipOvershoot = Math.sin(smoothstep(0.0, 0.45, p) * Math.PI);
   const windBend =
     runtime.windSign *
     runtime.windStrength *
-    (0.019 * initialGust + 0.020 * finalWhip);
+    (0.016 * gust + 0.006 * whipOvershoot + 0.006 * smoothstep(0.45, 0.8, p));
 
-  // 2. Momentary violent flutter + sleek downwind stretch (never slow shrink to 0)
+  // 2. Violent flutter while the flame is drawn out long and thin downwind
   const turbulence =
-    Math.sin(smoothstep(0.04, 0.85, p) * Math.PI) * 1.15 * runtime.windStrength;
-  const windStretch = 1.0 + 0.36 * smoothstep(0.08, 0.88, p);
-  const flameScaleXZ = Math.max(0.66, 1.0 - 0.32 * smoothstep(0.06, 0.82, p));
-  const flameScaleY = 1.0 + 0.10 * smoothstep(0.14, 0.72, p);
+    Math.sin(smoothstep(0.02, 0.8, p) * Math.PI) * 1.25 * runtime.windStrength;
+  const windStretch = 1.0 + 0.4 * smoothstep(0.05, 0.55, p);
   const flickerBlend = 1.0 - smoothstep(0.0, 0.18, p);
+
+  // 3. Then it fizzles out fast: collapses into the wick (scaling is about the wick tip),
+  //    tears away from the tip and cools (no slow shrink, no rigid tilt)
+  const collapse = smoothstep(0.62, 0.97, p);
+  const flameScaleY = (1.0 + 0.1 * smoothstep(0.1, 0.5, p)) * (1.0 - 0.75 * collapse);
+  const flameScaleXZ =
+    Math.max(0.6, 1.0 - 0.3 * smoothstep(0.05, 0.6, p)) * (1.0 - 0.5 * collapse);
 
   // Blue reaction root blows away early as flame tears off the wick
   const blueBoost = 1.0 - smoothstep(0.08, 0.42, p);
-  const innerCoreAlpha = 1.0 - smoothstep(0.14, 0.62, p);
+  const innerCoreAlpha = 1.0 - smoothstep(0.14, 0.6, p);
 
-  // 3. Final stretch & crisp wispy dissolve into air
-  const dissolve = smoothstep(0.56, 1.0, p);
-  const coolShift = smoothstep(0.42, 0.96, p) * 0.62;
-  const flameAlpha = 1.0 - smoothstep(0.64, 0.98, p);
+  const dissolve = smoothstep(0.5, 1.0, p);
+  const coolShift = smoothstep(0.45, 0.95, p) * 0.7;
+  const flameAlpha = 1.0 - smoothstep(0.7, 0.99, p);
   const flameVisible = p < 0.99;
 
   // Wick tip warms slightly as flame departs, handing off to emberActive at unlit
   const wickEmberGlow = 1.0 + smoothstep(0.65, 1.0, p) * 0.25;
 
-  // Point light follows downwind bend and snaps off cleanly with the flame
-  const lightFactor = Math.max(0, 1.0 - smoothstep(0.48, 0.95, p));
-  const haloFactor = Math.max(0, 1.0 - smoothstep(0.46, 0.92, p));
-  const lightOffsetX = windBend * 1.5;
-  const lightOffsetZ = Math.sin(seed * 18.0) * 0.006 * initialGust;
+  // Point light sits mid-flame, where the bend is smaller than at the tip, and snaps off
+  // with the flame
+  const lightFactor = Math.max(0, 1.0 - smoothstep(0.5, 0.92, p));
+  const haloFactor = Math.max(0, 1.0 - smoothstep(0.46, 0.9, p));
+  const lightOffsetX = windBend * 0.5;
+  const lightOffsetZ = Math.sin(seed * 18.0) * 0.004 * gust;
 
   return {
     flameVisible,

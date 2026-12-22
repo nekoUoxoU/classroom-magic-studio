@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {
   BUILTIN_TREE_SPECIES,
   DEFAULT_EXTERIOR_SETTINGS,
+  EXTERIOR_GROUND_Y,
+  MOUNTAIN_HEIGHT_RANGE,
+  resolveExteriorMountains,
+  ridgeLayerPlacement,
   clampExteriorSettings,
   computeEffectiveFogDensity,
   generateTreePlacements,
@@ -80,4 +84,52 @@ test('clampExteriorSettings and computeEffectiveFogDensity enforce valid ranges'
     computeEffectiveFogDensity({ ...clamped.atmosphere, fogEnabled: false }),
     0,
   );
+});
+
+test('mountain height defaults to 100% and older settings without it load at 100%', () => {
+  assert.deepEqual(DEFAULT_EXTERIOR_SETTINGS.mountains, { heightScale: 1 });
+  const { mountains: _omit, ...older } = DEFAULT_EXTERIOR_SETTINGS;
+  assert.equal(resolveExteriorMountains(undefined).heightScale, 1);
+  assert.equal(clampExteriorSettings(older, {}).mountains?.heightScale, 1);
+});
+
+test('mountain height is clamped to 50-200% and broken values fall back to 100%', () => {
+  const clampTo = (v: number) =>
+    clampExteriorSettings(DEFAULT_EXTERIOR_SETTINGS, { mountains: { heightScale: v } }).mountains
+      ?.heightScale;
+  assert.equal(clampTo(0.1), MOUNTAIN_HEIGHT_RANGE.min);
+  assert.equal(clampTo(5), MOUNTAIN_HEIGHT_RANGE.max);
+  assert.equal(clampTo(1.35), 1.35);
+  assert.equal(clampTo(Number.NaN), 1);
+  assert.equal(
+    resolveExteriorMountains({ heightScale: 'tall' as unknown as number }).heightScale,
+    1,
+  );
+});
+
+test('mountain height survives time-of-day changes and other exterior edits', () => {
+  const raised = clampExteriorSettings(DEFAULT_EXTERIOR_SETTINGS, {
+    mountains: { heightScale: 1.6 },
+  });
+  for (const tod of TIME_OF_DAY_ORDER) {
+    assert.equal(getTimeOfDayExteriorPatch(tod, raised).mountains?.heightScale, 1.6);
+  }
+  assert.equal(clampExteriorSettings(raised, { wind: { speed: 2 } }).mountains?.heightScale, 1.6);
+});
+
+test('ridge placement at 100% is the original position and scaling keeps the foot buried', () => {
+  for (const h of [10.5, 16]) {
+    const base = ridgeLayerPlacement(h, 1);
+    assert.equal(base.scaleY, 1);
+    assert.ok(Math.abs(base.centerY - (-3.8 + h * 0.34)) < 1e-9);
+    for (const s of [0.5, 1, 1.5, 2]) {
+      const p = ridgeLayerPlacement(h, s);
+      // The plane spans centre ± h/2 before scaling; its bottom must stay under the ground.
+      assert.ok(p.centerY - (h / 2) * p.scaleY < EXTERIOR_GROUND_Y);
+      // The highest ridge point (profile ≤ 1.05 on the upper half) grows linearly above the ground.
+      const top = p.centerY + (h / 2) * 1.05 * p.scaleY - EXTERIOR_GROUND_Y;
+      const baseTop = base.centerY + (h / 2) * 1.05 - EXTERIOR_GROUND_Y;
+      assert.ok(Math.abs(top - baseTop * s) < 1e-9);
+    }
+  }
 });

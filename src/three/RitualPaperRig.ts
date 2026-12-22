@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import {
   computeCandleCornerPlacements,
-  computePaperCurlLift,
   computePaperDimensions,
-  computePaperEdgePerturbation,
+  computePaperSheetLift,
 } from '../studio/magic';
+import { DESK_DIMENSIONS } from '../studio/presets';
 import {
   type MagicBurnRuntimeState,
+  computeMagicBurnDurationSec,
   createInitialMagicBurnRuntime,
+  computeCenterOutBurnRadius,
   directionToShaderCode,
   evaluateMagicBurnVisibility,
   pauseMagicBurn,
@@ -16,29 +18,97 @@ import {
   stepMagicBurn,
   triggerMagicBurnAction,
 } from '../studio/magicBurn';
+import {
+  MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT,
+  MAGIC_PAPER_UV_ASPECT,
+  advanceCircleSpinTime,
+  computeCircleSpinPivotUv,
+  computeCircleTextureSidePx,
+  computeCircleTextureSpan,
+  computeSpinPlanKey,
+  createCanonicalSpinTrack,
+  evaluateSpinTrack,
+  replanSpinTrack,
+  shouldResetCircleSpin,
+  wrapSpinAngle,
+  type SpinTrack,
+} from '../studio/magicSpin';
 import type {
   MagicBurnAction,
   MagicSettings,
-  PaperEdgeStyle,
 } from '../studio/types';
+import {
+  CIRCLE_LIGHT_COLOR_HEX,
+  CIRCLE_LIGHT_DECAY,
+  CIRCLE_LIGHT_DISTANCE_M,
+  CIRCLE_LIGHT_HEIGHT_M,
+  computeCandleShadowDarkness,
+  computeCircleCentreLocal,
+  CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
+  combineCircleLight,
+  computeAppearLightTarget,
+  computeFlashLightTarget,
+  computeFlashVisualLevel,
+  smoothCircleLight,
+} from '../studio/magicLight';
+import {
+  type FlashState,
+  IDLE_FLASH,
+  computeEmberBrightness,
+  computeEmberSizeFactor,
+  computeHotEmberShare,
+  sanitizeFlashSize,
+  computeSparkBurstCount,
+  countLiveSparks,
+  createSparkPool,
+  emitSparkBurst,
+  evaluateFlash,
+  isSparkAlive,
+  sparkAgeNorm,
+  stepFlash,
+  stepSparks,
+  triggerFlash,
+} from '../studio/magicSparks';
 import type { CandleRig } from './classroomBuilder';
-import { heightCanvasToNormalTexture } from './textures';
+import {
+  MAGIC_BURN_COLOR_DEFAULT,
+  MAGIC_BURN_PALETTES,
+  resolveMagicBurnPalette,
+  type MagicBurnPalette,
+} from '../studio/magicBurnPalette';
 
-const TEX_W = 1120; // Exact 14:9 ratio (1120 / 720 = 14 / 9)
-const TEX_H = 720;
-const SEG_X = 42;
-const SEG_Z = 27;
+const DEFAULT_BURN_PALETTE = MAGIC_BURN_PALETTES[MAGIC_BURN_COLOR_DEFAULT];
+import {
+  type PaperSheetShape,
+  buildPaperContactShadowTexture,
+  buildPaperOverlayGeometry,
+  buildPaperSheetGeometry,
+  generateParchmentMaps,
+  paperMaskHasPaper,
+  rasterizeCustomPaperImage,
+} from './paperSheetBuilder';
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/**
+ * "発動" flash: a glow welling up from the circle centre, built like the candle flame's halo
+ * (soft outer glow + small core). Fixed colours (linear RGB): orange core, red-orange halo;
+ * kept dim so tone mapping never pushes it towards white.
+ */
+const FLASH_CORE_COLOR = new THREE.Color(1.0, 0.26, 0.05);
+const FLASH_HALO_COLOR = new THREE.Color(1.0, 0.15, 0.03);
+/** Candle shadow decals: segments along each strip, max length (m) from the light. */
+const CANDLE_SHADOW_SLOTS = 4;
+/** Saucer of the default candle: radius and rim height (m) (classroomBuilder). */
+const DEFAULT_SAUCER_RADIUS_M = 0.026;
+const DEFAULT_SAUCER_HEIGHT_M = 0.0095;
+/** HDR gain of the embers (keeps the hot core above the bloom threshold only a little). */
+const EMBER_INTENSITY = 1.15;
+/** Radius (m) of the default candle pillar (classroomBuilder). */
+const DEFAULT_CANDLE_RADIUS_M = 0.0135;
+
+/** Contact-shadow margin around the sheet on each side (m). */
+const PAPER_SHADOW_MARGIN = 0.018;
+/** Coalesces paper rebuilds while a slider is dragged (ms). */
+const PAPER_REBUILD_COOLDOWN_MS = 90;
 
 function hexToRgb(hex: string): [number, number, number] {
   const c = new THREE.Color(hex);
@@ -49,419 +119,6 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-/**
- * Builds a watertight 3D subdivided thin sheet with exact 14:9 aspect ratio,
- * physical thickness, organic edge profile (normal/deckle/torn/charred),
- * and smooth corner/edge curl with a grounded flat central belly.
- */
-function buildDeformedPaperGeometry(
-  width: number,
-  depth: number,
-  thickness: number,
-  curl: number,
-  edgeStyle: PaperEdgeStyle,
-): THREE.BufferGeometry {
-  const geom = new THREE.BoxGeometry(1, 1, 1, SEG_X, 1, SEG_Z);
-  const pos = geom.attributes.position;
-  const norm = geom.attributes.normal;
-  const uv = geom.attributes.uv;
-
-  const halfW = width / 2;
-  const halfD = depth / 2;
-
-  for (let i = 0; i < pos.count; i++) {
-    const ux = pos.getX(i); // -0.5 .. 0.5
-    const uy = pos.getY(i); // -0.5 .. 0.5
-    const uz = pos.getZ(i); // -0.5 .. 0.5
-
-    const nx = ux * 2; // -1 .. 1
-    const nz = uz * 2; // -1 .. 1
-
-    const lift = computePaperCurlLift(nx, nz, curl, edgeStyle);
-    const { dx, dz } = computePaperEdgePerturbation(nx, nz, edgeStyle);
-
-    const wx = ux * width + dx;
-    const wz = uz * depth + dz;
-    const wy = uy > 0 ? lift + thickness : lift;
-
-    pos.setXYZ(i, wx, wy, wz);
-
-    // Map side-wall rim UVs cleanly to outer border pixels so edge charring/aging wraps naturally
-    const ny = norm.getY(i);
-    if (Math.abs(ny) < 0.5) {
-      const edgeU = Math.min(0.992, Math.max(0.008, ux + 0.5));
-      const edgeV = Math.min(0.992, Math.max(0.008, 0.5 - uz));
-      uv.setXY(i, edgeU, edgeV);
-    }
-  }
-
-  geom.computeVertexNormals();
-  // Clone uv -> uv1 for optional AO sampling
-  geom.setAttribute('uv1', geom.attributes.uv.clone());
-  return geom;
-}
-
-/**
- * Builds the magic circle overlay mesh matching the exact 3D curl & edge contour
- * of the paper top surface (+0.28mm microscopic clearance + polygonOffset) so the
- * ink never floats like a stiff card above curved corners.
- */
-function buildDeformedMagicOverlayGeometry(
-  width: number,
-  depth: number,
-  thickness: number,
-  curl: number,
-  edgeStyle: PaperEdgeStyle,
-): THREE.BufferGeometry {
-  const geom = new THREE.PlaneGeometry(1, 1, SEG_X, SEG_Z);
-  geom.rotateX(-Math.PI / 2);
-
-  const pos = geom.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const ux = pos.getX(i); // -0.5 .. 0.5
-    const uz = pos.getZ(i); // -0.5 .. 0.5
-
-    const nx = ux * 2;
-    const nz = uz * 2;
-
-    const lift = computePaperCurlLift(nx, nz, curl, edgeStyle);
-    const { dx, dz } = computePaperEdgePerturbation(nx, nz, edgeStyle);
-
-    pos.setXYZ(i, ux * width + dx, lift + thickness + 0.00028, uz * depth + dz);
-  }
-
-  geom.computeVertexNormals();
-  return geom;
-}
-
-function generatePaperPBRMaps(
-  customPaperSource: HTMLImageElement | null,
-  paperTint: string,
-  paperAging: number,
-  paperRoughness: number,
-  edgeStyle: PaperEdgeStyle,
-  maxAnisotropy: number,
-): {
-  map: THREE.CanvasTexture;
-  normalMap: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-  aoMap: THREE.CanvasTexture;
-} {
-  const rand = mulberry32(417791);
-  const w = TEX_W;
-  const h = TEX_H;
-
-  // 1. Albedo Canvas
-  const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = w;
-  colorCanvas.height = h;
-  const cCtx = colorCanvas.getContext('2d')!;
-
-  // 2. Height Canvas (for Normal + Bump)
-  const heightCanvas = document.createElement('canvas');
-  heightCanvas.width = w;
-  heightCanvas.height = h;
-  const hCtx = heightCanvas.getContext('2d')!;
-  hCtx.fillStyle = '#808080';
-  hCtx.fillRect(0, 0, w, h);
-
-  // 3. Roughness Canvas
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = w;
-  roughCanvas.height = h;
-  const rCtx = roughCanvas.getContext('2d')!;
-  const baseRoughByte = Math.round(
-    Math.min(250, Math.max(40, paperRoughness * 238)),
-  );
-  rCtx.fillStyle = `rgb(${baseRoughByte},${baseRoughByte},${baseRoughByte})`;
-  rCtx.fillRect(0, 0, w, h);
-
-  // 4. Self-AO Canvas
-  const aoCanvas = document.createElement('canvas');
-  aoCanvas.width = w;
-  aoCanvas.height = h;
-  const aCtx = aoCanvas.getContext('2d')!;
-  aCtx.fillStyle = '#ffffff';
-  aCtx.fillRect(0, 0, w, h);
-
-  // Base Albedo fill or uploaded custom paper image (cover-cropped cleanly to 14:9)
-  if (customPaperSource) {
-    const srcW = customPaperSource.naturalWidth || customPaperSource.width || w;
-    const srcH = customPaperSource.naturalHeight || customPaperSource.height || h;
-    const srcAspect = srcW / Math.max(1, srcH);
-    const dstAspect = w / h;
-
-    let drawW = w;
-    let drawH = h;
-    let dx = 0;
-    let dy = 0;
-    if (srcAspect > dstAspect) {
-      drawH = h;
-      drawW = h * srcAspect;
-      dx = (w - drawW) / 2;
-    } else {
-      drawW = w;
-      drawH = w / srcAspect;
-      dy = (h - drawH) / 2;
-    }
-
-    cCtx.drawImage(customPaperSource, dx, dy, drawW, drawH);
-
-    // Subtle color tint modulation so paperTint still harmonizes custom textures
-    cCtx.save();
-    cCtx.globalCompositeOperation = 'multiply';
-    cCtx.globalAlpha = 0.55;
-    cCtx.fillStyle = paperTint;
-    cCtx.fillRect(0, 0, w, h);
-    cCtx.restore();
-
-    // Extract gentle tactile height relief from uploaded image luminance
-    hCtx.save();
-    hCtx.globalAlpha = 0.35;
-    hCtx.filter = 'grayscale(100%) contrast(125%)';
-    hCtx.drawImage(customPaperSource, dx, dy, drawW, drawH);
-    hCtx.restore();
-  } else {
-    cCtx.fillStyle = paperTint;
-    cCtx.fillRect(0, 0, w, h);
-  }
-
-  const aging = Math.max(0, Math.min(1, paperAging));
-
-  // Subtle laid-paper horizontal wire lines + soft organic cockling waves in height map
-  for (let y = 0; y < h; y += 6) {
-    const alpha = 0.025 + aging * 0.03;
-    cCtx.fillStyle = `rgba(115, 86, 48, ${alpha})`;
-    cCtx.fillRect(0, y, w, 1);
-
-    hCtx.fillStyle = `rgba(148, 148, 148, 0.22)`;
-    hCtx.fillRect(0, y, w, 1);
-  }
-
-  // Soft large-scale parchment mottling clouds & water rings (uneven tea/age discoloration)
-  const blotchCount = customPaperSource
-    ? Math.round(18 * aging)
-    : 14 + Math.round(44 * aging);
-  for (let i = 0; i < blotchCount; i++) {
-    const px = rand() * w;
-    const py = rand() * h;
-    const rad = 45 + rand() * 145;
-    const g = cCtx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
-    const isLightWash = rand() > 0.62;
-    const strength = (0.04 + rand() * 0.11) * (0.35 + 0.85 * aging);
-    if (isLightWash) {
-      g.addColorStop(0, `rgba(255, 248, 228, ${strength * 0.7})`);
-      g.addColorStop(1, 'rgba(255, 248, 228, 0)');
-    } else {
-      g.addColorStop(0, `rgba(128, 86, 42, ${strength})`);
-      g.addColorStop(0.65, `rgba(112, 74, 34, ${strength * 0.55})`);
-      g.addColorStop(1, 'rgba(112, 74, 34, 0)');
-    }
-    cCtx.fillStyle = g;
-    cCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-
-    // Subtle cockling bump depression/rise
-    const hg = hCtx.createRadialGradient(px, py, 4, px, py, rad * 0.75);
-    const hVal = rand() > 0.5 ? 162 : 98;
-    hg.addColorStop(0, `rgba(${hVal},${hVal},${hVal},0.16)`);
-    hg.addColorStop(1, `rgba(${hVal},${hVal},${hVal},0)`);
-    hCtx.fillStyle = hg;
-    hCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
-  }
-
-  // Aged water stains / ring outlines when aging > 0.15
-  const ringCount = Math.round(aging * 6);
-  for (let i = 0; i < ringCount; i++) {
-    const rx = (0.12 + rand() * 0.76) * w;
-    const ry = (0.12 + rand() * 0.76) * h;
-    const r = 24 + rand() * 58;
-    const rg = cCtx.createRadialGradient(rx, ry, r * 0.68, rx, ry, r);
-    rg.addColorStop(0, 'rgba(110, 74, 34, 0)');
-    rg.addColorStop(0.76, `rgba(110, 74, 34, ${0.06 + aging * 0.1})`);
-    rg.addColorStop(1, 'rgba(110, 74, 34, 0)');
-    cCtx.fillStyle = rg;
-    cCtx.beginPath();
-    cCtx.arc(rx, ry, r, 0, Math.PI * 2);
-    cCtx.fill();
-  }
-
-  // Fine foxing speckles & aging grime spots
-  const foxCount = Math.round((customPaperSource ? 140 : 260) * (0.25 + aging));
-  for (let i = 0; i < foxCount; i++) {
-    const fx = rand() * w;
-    const fy = rand() * h;
-    const fr = 0.8 + rand() * 3.6;
-    const op = (0.04 + rand() * 0.14) * (0.2 + 0.9 * aging);
-    cCtx.fillStyle =
-      rand() > 0.35
-        ? `rgba(104, 66, 28, ${op})`
-        : `rgba(72, 46, 22, ${op * 0.9})`;
-    cCtx.beginPath();
-    cCtx.ellipse(fx, fy, fr, fr * (0.7 + rand() * 0.6), rand() * 3, 0, Math.PI * 2);
-    cCtx.fill();
-
-    // Small matte roughness specks at stain spots
-    rCtx.fillStyle = `rgba(235,235,235,${Math.min(0.45, op * 2.2)})`;
-    rCtx.beginPath();
-    rCtx.arc(fx, fy, fr * 1.4, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  // Dense cellulose fiber strands across albedo, height & roughness
-  const fiberCount = customPaperSource ? 1800 : 3400;
-  const fiberHeightStrength = 0.18 + paperRoughness * 0.36;
-  for (let i = 0; i < fiberCount; i++) {
-    const x = rand() * w;
-    const y = rand() * h;
-    const len = 4 + rand() * 14;
-    const ang = rand() * Math.PI * 2;
-    const x2 = x + Math.cos(ang) * len;
-    const y2 = y + Math.sin(ang) * len;
-
-    if (!customPaperSource || aging > 0.25) {
-      const fOp = customPaperSource ? 0.045 : 0.06 + rand() * 0.11;
-      cCtx.strokeStyle =
-        rand() > 0.48
-          ? `rgba(255, 250, 236, ${fOp})`
-          : `rgba(116, 86, 52, ${fOp * (0.55 + aging * 0.7)})`;
-      cCtx.lineWidth = 0.7 + rand() * 0.9;
-      cCtx.beginPath();
-      cCtx.moveTo(x, y);
-      cCtx.lineTo(x2, y2);
-      cCtx.stroke();
-    }
-
-    const hCol = rand() > 0.5 ? 168 : 90;
-    hCtx.strokeStyle = `rgba(${hCol},${hCol},${hCol},${fiberHeightStrength})`;
-    hCtx.lineWidth = 0.8 + rand() * 0.9;
-    hCtx.beginPath();
-    hCtx.moveTo(x, y);
-    hCtx.lineTo(x2, y2);
-    hCtx.stroke();
-
-    const rCol = rand() > 0.5 ? 245 : Math.max(90, baseRoughByte - 35);
-    rCtx.strokeStyle = `rgba(${rCol},${rCol},${rCol},0.16)`;
-    rCtx.lineWidth = 1.0;
-    rCtx.beginPath();
-    rCtx.moveTo(x, y);
-    rCtx.lineTo(x2, y2);
-    rCtx.stroke();
-  }
-
-  // Edge aging vignette + edgeStyle-specific perimeter wear (deckle / torn / charred)
-  const vignetteStrength = 0.08 + aging * 0.28;
-  const edgeGrad = cCtx.createRadialGradient(
-    w / 2,
-    h / 2,
-    Math.min(w, h) * 0.34,
-    w / 2,
-    h / 2,
-    Math.hypot(w, h) * 0.54,
-  );
-  edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  edgeGrad.addColorStop(1, `rgba(74, 48, 22, ${vignetteStrength})`);
-  cCtx.fillStyle = edgeGrad;
-  cCtx.fillRect(0, 0, w, h);
-
-  // Edge border treatment + AO rim
-  const aoBorder = aCtx.createRadialGradient(
-    w / 2,
-    h / 2,
-    Math.min(w, h) * 0.4,
-    w / 2,
-    h / 2,
-    Math.hypot(w, h) * 0.53,
-  );
-  aoBorder.addColorStop(0, 'rgba(255,255,255,0)');
-  aoBorder.addColorStop(1, `rgba(175,165,155,${0.25 + aging * 0.3})`);
-  aCtx.fillStyle = aoBorder;
-  aCtx.fillRect(0, 0, w, h);
-
-  if (edgeStyle === 'deckle') {
-    cCtx.strokeStyle = 'rgba(246, 236, 212, 0.45)';
-    cCtx.lineWidth = 8;
-    cCtx.strokeRect(4, 4, w - 8, h - 8);
-    rCtx.strokeStyle = 'rgb(248,248,248)';
-    rCtx.lineWidth = 10;
-    rCtx.strokeRect(5, 5, w - 10, h - 10);
-  } else if (edgeStyle === 'torn') {
-    cCtx.strokeStyle = 'rgba(130, 98, 62, 0.36)';
-    cCtx.lineWidth = 7;
-    cCtx.strokeRect(3, 3, w - 6, h - 6);
-    cCtx.strokeStyle = 'rgba(248, 238, 218, 0.45)';
-    cCtx.lineWidth = 3;
-    cCtx.strokeRect(2, 2, w - 4, h - 4);
-  } else if (edgeStyle === 'charred') {
-    // Rich realistic scorched edge gradient: warm amber -> dark sepia -> soot charcoal
-    const drawCharSide = (
-      x0: number,
-      y0: number,
-      x1: number,
-      y1: number,
-      rx: number,
-      ry: number,
-      rw: number,
-      rh: number,
-    ) => {
-      const cg = cCtx.createLinearGradient(x0, y0, x1, y1);
-      cg.addColorStop(0, 'rgba(18, 12, 9, 0.96)');
-      cg.addColorStop(0.28, 'rgba(62, 32, 14, 0.72)');
-      cg.addColorStop(0.62, 'rgba(132, 72, 24, 0.34)');
-      cg.addColorStop(1, 'rgba(132, 72, 24, 0)');
-      cCtx.fillStyle = cg;
-      cCtx.fillRect(rx, ry, rw, rh);
-    };
-    const bw = 42;
-    drawCharSide(0, 0, bw, 0, 0, 0, bw, h);
-    drawCharSide(w, 0, w - bw, 0, w - bw, 0, bw, h);
-    drawCharSide(0, 0, 0, bw, 0, 0, w, bw);
-    drawCharSide(0, h, 0, h - bw, 0, h - bw, w, bw);
-
-    // Charred rim is ultra-matte & slightly bubbled in height
-    rCtx.strokeStyle = 'rgb(252,252,252)';
-    rCtx.lineWidth = 26;
-    rCtx.strokeRect(10, 10, w - 20, h - 20);
-  }
-
-  const map = new THREE.CanvasTexture(colorCanvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.ClampToEdgeWrapping;
-  map.wrapT = THREE.ClampToEdgeWrapping;
-  map.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
-  map.needsUpdate = true;
-
-  const bumpMap = new THREE.CanvasTexture(heightCanvas);
-  bumpMap.wrapS = THREE.ClampToEdgeWrapping;
-  bumpMap.wrapT = THREE.ClampToEdgeWrapping;
-  bumpMap.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
-  bumpMap.needsUpdate = true;
-
-  const normalMap = heightCanvasToNormalTexture(
-    heightCanvas,
-    1.1 + paperRoughness * 1.35,
-    maxAnisotropy,
-    1,
-    1,
-  );
-  normalMap.wrapS = THREE.ClampToEdgeWrapping;
-  normalMap.wrapT = THREE.ClampToEdgeWrapping;
-
-  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
-  roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
-  roughnessMap.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
-  roughnessMap.needsUpdate = true;
-
-  const aoMap = new THREE.CanvasTexture(aoCanvas);
-  aoMap.channel = 1;
-  aoMap.wrapS = THREE.ClampToEdgeWrapping;
-  aoMap.wrapT = THREE.ClampToEdgeWrapping;
-  aoMap.needsUpdate = true;
-
-  return { map, normalMap, bumpMap, roughnessMap, aoMap };
-}
-
 function generateMagicCircleOverlayMaps(
   imageSource: HTMLImageElement | HTMLCanvasElement,
   settings: MagicSettings,
@@ -469,16 +126,9 @@ function generateMagicCircleOverlayMaps(
 ): {
   circleTexture: THREE.CanvasTexture;
   emissiveMaskTexture: THREE.CanvasTexture;
+  /** Side of the square texture in paper heights (uCircleTexSpan). */
+  texSpan: number;
 } {
-  const w = TEX_W;
-  const h = TEX_H;
-
-  const tmpCanvas = document.createElement('canvas');
-  tmpCanvas.width = w;
-  tmpCanvas.height = h;
-  const tCtx = tmpCanvas.getContext('2d')!;
-  tCtx.clearRect(0, 0, w, h);
-
   const srcW =
     'naturalWidth' in imageSource
       ? imageSource.naturalWidth || imageSource.width
@@ -489,9 +139,9 @@ function generateMagicCircleOverlayMaps(
       : imageSource.height;
   const srcAspect = srcW / Math.max(1, srcH);
 
-  // Preserve magic circle's own aspect ratio inside the 14:9 parchment sheet
-  const minDim = Math.min(w, h);
-  const targetDiameter = minDim * settings.circleScale;
+  // Preserve magic circle's own aspect ratio. Size is relative to the sheet height, at the
+  // same pixel density the former 14:9 (1120×720) texture used.
+  const targetDiameter = MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT * settings.circleScale;
   let drawW = targetDiameter;
   let drawH = targetDiameter;
   if (srcAspect > 1) {
@@ -500,8 +150,20 @@ function generateMagicCircleOverlayMaps(
     drawW = targetDiameter * srcAspect;
   }
 
-  const centerX = w * (0.5 + settings.circleOffsetX * 0.8);
-  const centerY = h * (0.5 + settings.circleOffsetY * 0.8);
+  // The circle is baked, centred, into a square texture big enough to hold it at any angle
+  // (static rotation and spin), so nothing is ever cut off. Its placement on the sheet
+  // (offset) and the spin are applied in the shader via uCircleSpinPivot / uCircleSpinAngle.
+  const side = computeCircleTextureSidePx(drawW, drawH);
+  const w = side;
+  const h = side;
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = w;
+  tmpCanvas.height = h;
+  const tCtx = tmpCanvas.getContext('2d')!;
+  tCtx.clearRect(0, 0, w, h);
+
+  const centerX = w / 2;
+  const centerY = h / 2;
   const rotRad = (settings.circleRotationDeg * Math.PI) / 180;
 
   tCtx.save();
@@ -648,7 +310,13 @@ function generateMagicCircleOverlayMaps(
   emissiveMaskTexture.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
   emissiveMaskTexture.needsUpdate = true;
 
-  return { circleTexture, emissiveMaskTexture };
+  return { circleTexture, emissiveMaskTexture, texSpan: computeCircleTextureSpan(side) };
+}
+
+/** Side (in paper heights) of a square circle texture built by generateMagicCircleOverlayMaps. */
+export function getCircleTextureSpan(texture: THREE.Texture): number {
+  const image = texture.image as { width?: number } | null;
+  return computeCircleTextureSpan(image?.width || MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT);
 }
 
 export interface MagicBurnShaderUniforms {
@@ -660,6 +328,37 @@ export interface MagicBurnShaderUniforms {
   uBurnTime: { value: number };
   uBurnGlowEnabled: { value: number };
   uCircleGlowEnabled: { value: number };
+  /** Clockwise spin of the circle's own textures (radians); the burn effect stays in paper space. */
+  uCircleSpinAngle: { value: number };
+  /** Spin pivot (circle centre) in paper UV space. */
+  uCircleSpinPivot: { value: THREE.Vector2 };
+  /** Side of the square circle texture, in paper heights. */
+  uCircleTexSpan: { value: number };
+  /** 'center-out' burn: distance (paper heights) from the circle centre to its outer edge. */
+  uBurnRadius: { value: number };
+  /** "発動" flash at the circle centre (0 = none; the export never sets it). */
+  uFlash: { value: number };
+  uFlashColor: { value: THREE.Color };
+  /** Burn Away colours (studio/magicBurnPalette): char / trail / crest diffuse, deep / mid / core fire. */
+  uBurnCharColor: { value: THREE.Vector3 };
+  uBurnTrailColor: { value: THREE.Vector3 };
+  uBurnCrestColor: { value: THREE.Vector3 };
+  uBurnFireDeep: { value: THREE.Vector3 };
+  uBurnFireMid: { value: THREE.Vector3 };
+  uBurnFireCore: { value: THREE.Vector3 };
+}
+
+/** Writes a burn palette into the burn shader uniforms. */
+export function applyMagicBurnPalette(
+  uniforms: MagicBurnShaderUniforms,
+  palette: MagicBurnPalette,
+): void {
+  uniforms.uBurnCharColor.value.set(...palette.char);
+  uniforms.uBurnTrailColor.value.set(...palette.trail);
+  uniforms.uBurnCrestColor.value.set(...palette.crest);
+  uniforms.uBurnFireDeep.value.set(...palette.deep);
+  uniforms.uBurnFireMid.value.set(...palette.mid);
+  uniforms.uBurnFireCore.value.set(...palette.core);
 }
 
 export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
@@ -672,6 +371,18 @@ export function createMagicBurnShaderUniforms(): MagicBurnShaderUniforms {
     uBurnTime: { value: 0.0 },
     uBurnGlowEnabled: { value: 1.0 },
     uCircleGlowEnabled: { value: 1.0 },
+    uCircleSpinAngle: { value: 0.0 },
+    uCircleSpinPivot: { value: new THREE.Vector2(0.5, 0.5) },
+    uCircleTexSpan: { value: 1.0 },
+    uBurnRadius: { value: 0.45 },
+    uFlash: { value: 0.0 },
+    uFlashColor: { value: new THREE.Color(1.0, 0.3, 0.07) },
+    uBurnCharColor: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.char) },
+    uBurnTrailColor: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.trail) },
+    uBurnCrestColor: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.crest) },
+    uBurnFireDeep: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.deep) },
+    uBurnFireMid: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.mid) },
+    uBurnFireCore: { value: new THREE.Vector3(...DEFAULT_BURN_PALETTE.core) },
   };
 }
 
@@ -684,13 +395,41 @@ export function attachMagicBurnShader(
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
+    // vBurnUv stays in paper space (burn front, flames, sparks). Only the circle's own
+    // textures (ink map + emissive mask) are sampled through circleTexUv: paper UV ->
+    // paper-height units around the circle centre -> clockwise spin -> square circle
+    // texture UV. Affine, so computing it per vertex is exact. The paper normal map keeps
+    // plain paper UVs.
     shader.vertexShader =
-      'varying vec2 vBurnUv;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+      `varying vec2 vBurnUv;
+      uniform float uCircleSpinAngle;
+      uniform vec2 uCircleSpinPivot;
+      uniform float uCircleTexSpan;
+      vec2 circleTexUv(vec2 paperUv) {
+        const float aspect = ${MAGIC_PAPER_UV_ASPECT.toFixed(6)};
+        float c = cos(uCircleSpinAngle);
+        float s = sin(uCircleSpinAngle);
+        vec2 d = (paperUv - uCircleSpinPivot) * vec2(aspect, 1.0);
+        d = vec2(c * d.x - s * d.y, s * d.x + c * d.y);
+        return d / uCircleTexSpan + 0.5;
+      }
+` +
+      shader.vertexShader
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
         vBurnUv = uv;`,
-      );
+        )
+        .replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+        #ifdef USE_MAP
+          vMapUv = circleTexUv(uv);
+        #endif
+        #ifdef USE_EMISSIVEMAP
+          vEmissiveMapUv = circleTexUv(uv);
+        #endif`,
+        );
 
     const burnHeader = /* glsl */ `
       varying vec2 vBurnUv;
@@ -702,6 +441,17 @@ export function attachMagicBurnShader(
       uniform float uBurnTime;
       uniform float uBurnGlowEnabled;
       uniform float uCircleGlowEnabled;
+      uniform float uCircleTexSpan;
+      uniform vec2 uCircleSpinPivot;
+      uniform float uBurnRadius;
+      uniform float uFlash;
+      uniform vec3 uFlashColor;
+      uniform vec3 uBurnCharColor;
+      uniform vec3 uBurnTrailColor;
+      uniform vec3 uBurnCrestColor;
+      uniform vec3 uBurnFireDeep;
+      uniform vec3 uBurnFireMid;
+      uniform vec3 uBurnFireCore;
 
       float burnHash(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -739,7 +489,7 @@ export function attachMagicBurnShader(
       '#include <map_fragment>',
       `#include <map_fragment>
       #ifdef USE_MAP
-      vec2 strokeTexel = vec2(1.0 / 1120.0, 1.0 / 720.0);
+      vec2 strokeTexel = vec2(1.0 / (uCircleTexSpan * ${MAGIC_CIRCLE_TEX_PX_PER_PAPER_HEIGHT.toFixed(1)}));
       float coreRuneAlpha = sampledDiffuseColor.a;
       vec2 dUv1 = strokeTexel * 2.2;
       vec2 dUv2 = strokeTexel * 3.8 * 0.7071;
@@ -779,7 +529,12 @@ export function attachMagicBurnShader(
       } else if (uBurnDir >= 2.5 && uBurnDir < 3.5) {
         burnRawCoord = vBurnUv.y;
       } else if (uBurnDir >= 3.5) {
-        burnRawCoord = clamp(length((vBurnUv - vec2(0.5)) * vec2(1.5556, 1.0)) / 0.92, 0.0, 1.0);
+        // Centre-out: from the circle centre (paper space, never spun) to the circle's edge.
+        burnRawCoord = clamp(
+          length((vBurnUv - uCircleSpinPivot) * vec2(${MAGIC_PAPER_UV_ASPECT.toFixed(6)}, 1.0)) / max(uBurnRadius, 0.001),
+          0.0,
+          1.0
+        );
       }
 
       float burnWarpAmp = 0.24 * uBurnIrregularity;
@@ -811,9 +566,9 @@ export function attachMagicBurnShader(
       float burnFlicker = 0.80 + 0.20 * sin(uBurnTime * 9.5 + burnCoarse * 12.0 + burnFine * 6.0);
       float burnSpark = smoothstep(0.56, 0.86, burnFine) * burnFlicker;
 
-      vec3 burnCharColor = vec3(0.09, 0.04, 0.02);
-      vec3 burnCrestColor = vec3(0.96, 0.44, 0.10);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.07, 0.025), burnTrailGlow * 0.48 * burnActiveEnv * runePresence);
+      vec3 burnCharColor = uBurnCharColor;
+      vec3 burnCrestColor = uBurnCrestColor;
+      diffuseColor.rgb = mix(diffuseColor.rgb, uBurnTrailColor, burnTrailGlow * 0.48 * burnActiveEnv * runePresence);
       float burnRimMix = clamp(burnCharBand * 0.82 * burnActiveEnv * runePresence, 0.0, 1.0);
       diffuseColor.rgb = mix(diffuseColor.rgb, burnCharColor, burnRimMix * (1.0 - burnEmberCrest * 0.55));
       if (uBurnGlowEnabled > 0.5) {
@@ -837,9 +592,9 @@ export function attachMagicBurnShader(
         totalEmissiveRadiance *= burnRevealMask;
       }
       if (uBurnGlowEnabled > 0.5 && burnActiveEnv > 0.001 && runePresence > 0.001) {
-        vec3 fireDeep = vec3(0.95, 0.18, 0.02);
-        vec3 fireGold = vec3(1.0, 0.54, 0.10);
-        vec3 fireCore = vec3(1.0, 0.88, 0.52);
+        vec3 fireDeep = uBurnFireDeep;
+        vec3 fireGold = uBurnFireMid;
+        vec3 fireCore = uBurnFireCore;
         vec3 edgeFire = mix(fireDeep, fireGold, clamp(burnEmberCrest * 1.15, 0.0, 1.0));
         edgeFire = mix(edgeFire, fireCore, clamp(pow(burnEmberCrest, 2.5) * (0.58 + 0.42 * burnSpark), 0.0, 1.0));
         float edgeEmissionStrength = (burnEmberCrest * (1.55 + 0.55 * burnSpark) + burnCharBand * 0.42) * burnActiveEnv * runePresence;
@@ -851,6 +606,13 @@ export function attachMagicBurnShader(
         totalEmissiveRadiance += edgeFire * edgeEmissionStrength + fireGold * inkIgnite;
       } else if (runePresence <= 0.001) {
         totalEmissiveRadiance = vec3(0.0);
+      }
+      if (uFlash > 0.0001) {
+        // "発動" flash: the shown ink near the circle centre flares up (paper space, never spun).
+        float flashDist = length((vBurnUv - uCircleSpinPivot) * vec2(${MAGIC_PAPER_UV_ASPECT.toFixed(6)}, 1.0));
+        float flashR = max(uBurnRadius * 0.55, 0.02);
+        float flashFall = exp(-(flashDist * flashDist) / (flashR * flashR));
+        totalEmissiveRadiance += uFlashColor * (uFlash * 1.3 * flashFall * burnRevealMask * runePresence);
       }
       `,
     );
@@ -874,6 +636,18 @@ export class RitualPaperRig {
   private paperBumpMap: THREE.CanvasTexture | null = null;
   private paperRoughnessMap: THREE.CanvasTexture | null = null;
   private paperAoMap: THREE.CanvasTexture | null = null;
+  private paperAlphaMap: THREE.CanvasTexture | null = null;
+  /** Paper presence per texel (outline x custom image alpha); null until first build. */
+  private paperMask: Float32Array | null = null;
+  private paperShadowTexture: THREE.CanvasTexture | null = null;
+
+  // Throttled paper rebuild (maps -> mask -> geometry / shadow / candle seating)
+  private paperMapsDirty = true;
+  private paperGeoDirty = true;
+  private paperRebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private paperRebuildPending = false;
+  private latestSettings: MagicSettings | null = null;
+  private latestCandles: CandleRig[] = [];
 
   // Cached Magic Circle maps
   private circleMap: THREE.CanvasTexture | null = null;
@@ -894,7 +668,51 @@ export class RitualPaperRig {
   // Burn Away transition runtime & shared shader uniform refs
   private burnRuntime: MagicBurnRuntimeState = createInitialMagicBurnRuntime();
   private animClock = 0;
+  /** Spin timeline (seconds since appear start; holds while paused / idle). */
+  private circleSpinTime = 0;
+  /** Analytic spin plan evaluated at circleSpinTime (ease in / constant / ease out). */
+  private circleSpinTrack: SpinTrack = { startTime: 0, startAngle: 0, startVel: 0, segments: [] };
+  /** Settings the spin plan was built for; a change re-plans from the current angle. */
+  private circleSpinPlanKey: string | null = null;
   private readonly burnUniforms: MagicBurnShaderUniforms = createMagicBurnShaderUniforms();
+
+  // Magic circle light (event-driven: appear / "発動"), the warm flash, the embers and the
+  // candle shadows of the light. All of them live in the ritual props group, so they follow
+  // every move of the set, and none of them spin with the circle. The export renders only
+  // magicCircleMesh (own scene, own uniforms), so none of this reaches it.
+  public readonly circleLight: THREE.PointLight;
+  private readonly flashHaloSprite: THREE.Sprite;
+  private readonly flashCoreSprite: THREE.Sprite;
+  private readonly flashGlowTexture: THREE.CanvasTexture;
+  /** All embers in one instanced draw (a 4-vertex quad per ember, streak shader). */
+  private readonly emberMesh: THREE.Mesh;
+  private readonly emberGeometry: THREE.InstancedBufferGeometry;
+  private readonly emberMaterial: THREE.ShaderMaterial;
+  /** Per ember this frame: length (m), width (m), brightness, seed. */
+  private readonly emberShape: Float32Array;
+  /** Per ember this frame: core ellipse aspect, core angle (rad). */
+  private readonly emberForm: Float32Array;
+  private readonly sparkPool = createSparkPool();
+  private flash: FlashState = IDLE_FLASH;
+  /** Smoothed light level (cd). */
+  private circleLightLevel = 0;
+  private appearLightCd = 0;
+  private flashLightCd = 0;
+  private sinceAppearDoneSec = Number.POSITIVE_INFINITY;
+  private lastBurnStatus: string;
+  /**
+   * Candle shadows of the circle light: computed in the paper's and the desk top's own
+   * shaders (no shadow map, no extra geometry), so they lie exactly on the surface.
+   */
+  private readonly candleShadowUniforms = createCandleShadowUniforms();
+  private candleShadowParent: THREE.Object3D | null = null;
+  private candleShadowDirty = true;
+  private readonly candleShadowKey = new Float64Array(8 + CANDLE_SHADOW_SLOTS * 7);
+  private flashGrow = 0;
+  private readonly emberField = { x: 0, z: 0, radius: 0.1, floorY: 0 };
+  private readonly tmpBox = new THREE.Box3();
+  private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpViewport = new THREE.Vector4();
 
   constructor(
     deskTopY: number,
@@ -929,6 +747,10 @@ export class RitualPaperRig {
       aoMapIntensity: 0.72,
     });
 
+    // Paper presence comes from the alpha map: the outline and transparent parts of a custom
+    // image are cut out (also in the shadow map, which honours alphaMap + alphaTest).
+    this.paperMaterial.alphaTest = 0.5;
+
     this.paperMesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.448, 0.0024, 0.288),
       this.paperMaterial,
@@ -962,6 +784,96 @@ export class RitualPaperRig {
     this.magicCircleMesh.receiveShadow = true;
     this.magicCircleMesh.castShadow = false;
     this.magicCircleMesh.userData.excludeFromAO = true;
+
+    // Circle light: always present (on / off is its intensity only), so the scene's shaders
+    // never recompile when it comes and goes. Fixed warm colour; no shadow map (the candle
+    // shadows are computed on the receiving surfaces, see attachCandleShadowReceiver).
+    this.circleLight = new THREE.PointLight(CIRCLE_LIGHT_COLOR_HEX, 0, CIRCLE_LIGHT_DISTANCE_M, CIRCLE_LIGHT_DECAY);
+    this.circleLight.name = 'MagicCircleLight';
+    this.circleLight.position.set(0, deskTopY + 0.0024 + CIRCLE_LIGHT_HEIGHT_M, 0);
+    this.circleLight.castShadow = false;
+    this.lastBurnStatus = this.burnRuntime.status;
+
+    this.flashGlowTexture = createRadialGlowTexture();
+    const makeFlashSprite = (name: string, color: THREE.Color, order: number) => {
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.flashGlowTexture,
+          color,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+          opacity: 0,
+        }),
+      );
+      sprite.name = name;
+      sprite.visible = false;
+      sprite.renderOrder = order;
+      sprite.userData.excludeFromAO = true;
+      // The glow sits on the paper: its anchor is the paper surface (base position / scale
+      // set each frame), and just before drawing it slides towards the camera along the
+      // view ray by about its half size (and shrinks to match), so the paper never cuts the
+      // lower half off while it still looks centred on the paper.
+      sprite.userData.basePos = new THREE.Vector3();
+      sprite.userData.baseScale = new THREE.Vector2(1, 1);
+      sprite.onBeforeRender = (_r, _s, camera) => placeOnPaperTowardsCamera(sprite, camera);
+      return sprite;
+    };
+    this.flashHaloSprite = makeFlashSprite('MagicFlashHalo', FLASH_HALO_COLOR, 3);
+    this.flashCoreSprite = makeFlashSprite('MagicFlashCore', FLASH_CORE_COLOR, 4);
+
+    // Embers: one instanced quad per ember; the pool's typed arrays are the instance buffers
+    // (no per-frame allocation, no per-ember object).
+    const cap = this.sparkPool.capacity;
+    this.emberShape = new Float32Array(cap * 4);
+    this.emberForm = new Float32Array(cap * 2);
+    const eg = new THREE.InstancedBufferGeometry();
+    eg.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3),
+    );
+    eg.setIndex([0, 1, 2, 0, 2, 3]);
+    eg.setAttribute('iPos', new THREE.InstancedBufferAttribute(this.sparkPool.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iVel', new THREE.InstancedBufferAttribute(this.sparkPool.vel, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iColor', new THREE.InstancedBufferAttribute(this.sparkPool.color, 3).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iShape', new THREE.InstancedBufferAttribute(this.emberShape, 4).setUsage(THREE.DynamicDrawUsage));
+    eg.setAttribute('iForm', new THREE.InstancedBufferAttribute(this.emberForm, 2).setUsage(THREE.DynamicDrawUsage));
+    eg.instanceCount = 0;
+    this.emberGeometry = eg;
+    this.emberMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uViewportH: { value: 1080 },
+        uIntensity: { value: EMBER_INTENSITY },
+        uHotShare: { value: computeHotEmberShare(undefined) },
+      },
+      vertexShader: EMBER_VERTEX_SHADER,
+      fragmentShader: EMBER_FRAGMENT_SHADER,
+      transparent: true,
+      // Premultiplied "over": the ember partly covers what is behind it and adds its own
+      // light, so it stays red-orange even over bright, candle-lit paper (pure additive
+      // would only push that paper towards white).
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+      depthWrite: false,
+      depthTest: true,
+    });
+    this.emberMesh = new THREE.Mesh(eg, this.emberMaterial);
+    this.emberMesh.name = 'MagicEmbers';
+    this.emberMesh.frustumCulled = false;
+    this.emberMesh.visible = false;
+    this.emberMesh.renderOrder = 5;
+    this.emberMesh.userData.excludeFromAO = true;
+    this.emberMesh.onBeforeRender = (renderer) => {
+      renderer.getCurrentViewport(this.tmpViewport);
+      this.emberMaterial.uniforms.uViewportH.value = Math.max(1, this.tmpViewport.w);
+    };
+
+    attachCandleShadowReceiver(this.paperMaterial, this.candleShadowUniforms, 'paper');
   }
 
   public getMagicCircleMaps(): {
@@ -976,10 +888,286 @@ export class RitualPaperRig {
     };
   }
 
+  /** Lets another material (the desk top's) receive the circle light's candle shadows. */
+  public addCandleShadowReceiver(material: THREE.Material, key: string): void {
+    attachCandleShadowReceiver(material, this.candleShadowUniforms, key);
+  }
+
+  /**
+   * Lets every lit material of a (custom, e.g. GLB) desk model receive the candle shadows.
+   * Materials shared between clones are hooked once.
+   */
+  public addCandleShadowReceiversFrom(root: THREE.Object3D, key: string): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m && isCandleShadowReceivable(m)) attachCandleShadowReceiver(m, this.candleShadowUniforms, key);
+      }
+    });
+  }
+
+  /**
+   * Desk-top rectangle (half width / half depth, metres, props frame) the candle shadows are
+   * clipped to. null restores the standard desk.
+   */
+  public setCandleShadowDeskSize(width: number | null, depth: number | null): void {
+    const w = width && width > 0 ? width : DESK_DIMENSIONS.width;
+    const d = depth && depth > 0 ? depth : DESK_DIMENSIONS.depth;
+    this.candleShadowUniforms.uCsDeskHalf.value.set(w / 2 - 0.002, d / 2 - 0.002);
+  }
+
   public attachTo(parent: THREE.Group): void {
+    this.candleShadowParent = parent;
     parent.add(this.paperShadowMesh);
     parent.add(this.paperMesh);
     parent.add(this.magicCircleMesh);
+    parent.add(this.circleLight);
+    parent.add(this.flashHaloSprite);
+    parent.add(this.flashCoreSprite);
+    parent.add(this.emberMesh);
+  }
+
+  /**
+   * "発動": warm flash at the circle centre + a burst of embers. Changes no setting and nothing
+   * of the burn / appear progress or the spin. Re-pressing never exceeds the flash cap or the
+   * ember capacity.
+   */
+  public triggerFlash(settings: MagicSettings): void {
+    if (!settings.visible) return;
+    this.flash = triggerFlash(this.flash, settings.flashStrength);
+    const centre = this.computeCircleCentre(settings, 0.004);
+    emitSparkBurst(this.sparkPool, computeSparkBurstCount(settings.sparkAmount), centre);
+  }
+
+  public getFlashValue(): number {
+    return evaluateFlash(this.flash);
+  }
+
+  public countLiveSparks(): number {
+    return countLiveSparks(this.sparkPool);
+  }
+
+  /** Current circle light (cd), for checks. */
+  public getCircleLightLevel(): number {
+    return this.circleLightLevel;
+  }
+
+  /** Something the candle shadows lie on or come from may have changed: rebuild them once. */
+  public markCircleShadowDirty(): void {
+    this.candleShadowDirty = true;
+  }
+
+  private paperTopY(settings: MagicSettings): number {
+    return this.deskTopY + settings.paperThickness;
+  }
+
+  private computeCircleCentre(settings: MagicSettings, heightAbove: number): { x: number; y: number; z: number } {
+    return computeCircleCentreLocal(
+      computeCircleSpinPivotUv(settings),
+      computePaperDimensions(settings.paperSize),
+      this.paperTopY(settings),
+      heightAbove,
+    );
+  }
+
+  /** Light, flash, embers and candle shadows for this frame (after the circle's own emissive). */
+  private updateLightAndFlash(dt: number, settings: MagicSettings): void {
+    this.flash = stepFlash(this.flash, dt);
+    const flash = settings.visible ? evaluateFlash(this.flash) : 0;
+
+    // Appear hold timer: starts when an appear completes.
+    const status = this.burnRuntime.status;
+    if (status === 'completed' && this.burnRuntime.action === 'appear') {
+      if (this.lastBurnStatus !== 'completed') this.sinceAppearDoneSec = 0;
+      else if (dt > 0) this.sinceAppearDoneSec += dt;
+    } else {
+      this.sinceAppearDoneSec = Number.POSITIVE_INFINITY;
+    }
+    this.lastBurnStatus = status;
+
+    // Embers (simulation + per-instance shape / brightness), and their total glow.
+    const pivot = this.computeCircleCentre(settings, 0);
+    const circleRadius =
+      computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
+    this.emberField.x = pivot.x;
+    this.emberField.z = pivot.z;
+    this.emberField.radius = circleRadius;
+    this.emberField.floorY = this.paperTopY(settings) + 0.0015;
+    stepSparks(this.sparkPool, dt, this.emberField);
+    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount);
+    const pool = this.sparkPool;
+    const shape = this.emberShape;
+    let count = 0;
+    for (let i = 0; i < pool.capacity; i++) {
+      if (!isSparkAlive(pool, i)) {
+        shape[i * 4 + 2] = 0;
+        continue;
+      }
+      const t = sparkAgeNorm(pool, i);
+      const b = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
+      shape[i * 4] = pool.shape[i * 4] * computeEmberSizeFactor(t);
+      // Flame-like waver of the glow around the core (slow, per ember).
+      const s = pool.seed[i] * 40;
+      const ag = pool.age[i];
+      shape[i * 4 + 1] = 1 + 0.16 * Math.sin(ag * (3.1 + pool.seed[i] * 2.3) + s) + 0.08 * Math.sin(ag * 7.3 + s * 0.7);
+      shape[i * 4 + 2] = b;
+      shape[i * 4 + 3] = pool.seed[i];
+      // Core ellipse: its own aspect, turning slowly as the ember drifts.
+      this.emberForm[i * 2] = pool.axis[i * 3 + 2];
+      this.emberForm[i * 2 + 1] = pool.seed[i] * 6.2832 + ag * 0.35 * pool.shape[i * 4 + 3];
+      count = i + 1;
+    }
+    this.emberGeometry.instanceCount = count;
+    this.emberMesh.visible = count > 0 && settings.visible;
+    if (count > 0) {
+      this.emberGeometry.getAttribute('iPos').needsUpdate = true;
+      this.emberGeometry.getAttribute('iVel').needsUpdate = true;
+      this.emberGeometry.getAttribute('iShape').needsUpdate = true;
+      this.emberGeometry.getAttribute('iColor').needsUpdate = true;
+      this.emberGeometry.getAttribute('iForm').needsUpdate = true;
+    }
+
+    // Light: event-driven, fixed warm colour, smoothed.
+    const lightInputs = {
+      visible: settings.visible,
+      appearLightEnabled: settings.circleLightEnabled !== false,
+      intensity: settings.circleLightIntensity,
+      burn: this.burnRuntime,
+      sinceAppearDoneSec: this.sinceAppearDoneSec,
+      flash,
+      // The embers' own glow does not light the surroundings (by request).
+      emberGlowSum: 0,
+    };
+    // Appear and flash are smoothed separately: the appear light (and its candle shadows)
+    // goes quickly once the circle has appeared; the flash keeps its slow fade.
+    this.appearLightCd = smoothCircleLight(
+      this.appearLightCd,
+      computeAppearLightTarget(lightInputs),
+      dt,
+      CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
+    );
+    this.flashLightCd = smoothCircleLight(this.flashLightCd, computeFlashLightTarget(lightInputs), dt);
+    if (!settings.visible) {
+      this.appearLightCd = 0;
+      this.flashLightCd = 0;
+    }
+    this.circleLightLevel = combineCircleLight(this.appearLightCd, this.flashLightCd, settings.circleLightIntensity);
+    const light = this.circleLight;
+    const centre = this.computeCircleCentre(settings, CIRCLE_LIGHT_HEIGHT_M);
+    light.position.set(centre.x, centre.y, centre.z);
+    light.intensity = this.circleLightLevel;
+
+    // "発動" flash: a glow welling up from the circle centre (the circle's ink itself is not
+    // lit up), like a candle flame's halo: soft red-orange glow + small gold-orange core that
+    // swell and rise a little, with a faint flame-like flicker.
+    const flashLevel = computeFlashVisualLevel(flash);
+    this.burnUniforms.uFlash.value = 0;
+    const flashOn = flash > 0.002;
+    this.flashHaloSprite.visible = flashOn;
+    this.flashCoreSprite.visible = flashOn;
+    if (!flashOn) this.flashGrow = 0;
+    if (flashOn) {
+      // Swell (continuous: a re-press while it glows never makes it jump back).
+      if (dt > 0) this.flashGrow += (1 - this.flashGrow) * (1 - Math.exp(-dt / 0.25));
+      const grow = this.flashGrow;
+      const flicker =
+        1 + 0.06 * Math.sin(this.animClock * 23.0) + 0.04 * Math.sin(this.animClock * 37.0 + 1.3);
+      const radius =
+        computeCenterOutBurnRadius(settings) *
+        computePaperDimensions(settings.paperSize).depth *
+        sanitizeFlashSize(settings.flashSize);
+      // Centred on the paper surface (see placeOnPaperTowardsCamera).
+      const haloPos = this.computeCircleCentre(settings, 0.0015);
+      this.flashHaloSprite.userData.basePos.set(haloPos.x, haloPos.y, haloPos.z);
+      const halo = radius * (1.1 + 0.9 * grow) * (0.9 + 0.1 * flashLevel);
+      this.flashHaloSprite.userData.baseScale.set(halo, halo);
+      (this.flashHaloSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.26, flashLevel * 0.16 * flicker);
+      const corePos = this.computeCircleCentre(settings, 0.0015);
+      this.flashCoreSprite.userData.basePos.set(corePos.x, corePos.y, corePos.z);
+      const core = radius * (0.32 + 0.22 * grow) * flicker;
+      this.flashCoreSprite.userData.baseScale.set(core, core * 1.25);
+      (this.flashCoreSprite.material as THREE.SpriteMaterial).opacity = Math.min(0.29, flashLevel * 0.18);
+    }
+
+    this.updateCandleShadows(settings);
+  }
+
+  /**
+   * Candle shadows of the circle light: darkness follows the light; the candle data are
+   * re-sent only when the light, a candle or the paper changed (compared without allocating).
+   */
+  private updateCandleShadows(settings: MagicSettings): void {
+    const u = this.candleShadowUniforms;
+    const darkness =
+      settings.visible && settings.circleLightShadows !== false
+        ? computeCandleShadowDarkness(this.circleLightLevel)
+        : 0;
+    u.uCsDarkness.value = darkness;
+    // Surface positions are compared in the ritual props group's frame.
+    const parent = this.candleShadowParent;
+    if (parent) {
+      parent.updateWorldMatrix(true, false);
+      u.uCsToLocal.value.copy(parent.matrixWorld).invert();
+    }
+    if (darkness <= 0.002) return;
+
+    const key = this.candleShadowKey;
+    let changed = this.candleShadowDirty;
+    let k = 0;
+    const put = (v: number) => {
+      if (key[k] !== v) {
+        key[k] = v;
+        changed = true;
+      }
+      k++;
+    };
+    const lp = this.circleLight.position;
+    put(lp.x);
+    put(lp.y);
+    put(lp.z);
+    put(this.latestCandles.length);
+    for (let i = 0; i < CANDLE_SHADOW_SLOTS; i++) {
+      const c = this.latestCandles[i];
+      if (!c) {
+        for (let j = 0; j < 7; j++) put(0);
+        continue;
+      }
+      put(c.group.position.x);
+      put(c.group.position.y);
+      put(c.group.position.z);
+      put(c.group.visible ? 1 : 0);
+      put(c.flameGroup.position.y);
+      put(c.defaultBodyGroup.visible ? 1 : 0);
+      put(c.customBodyAnchor.children.length);
+    }
+    if (!changed) return;
+    this.candleShadowDirty = false;
+
+    u.uCsLight.value.set(lp.x, lp.y, lp.z);
+    for (let i = 0; i < CANDLE_SHADOW_SLOTS; i++) {
+      const c = this.latestCandles[i];
+      const a = u.uCsCandleA.value[i];
+      const b = u.uCsCandleB.value[i];
+      if (!c || !c.group.visible) {
+        b.set(0, 0, 0, 0);
+        continue;
+      }
+      let radius = DEFAULT_CANDLE_RADIUS_M;
+      let saucer = DEFAULT_SAUCER_RADIUS_M;
+      if (!c.defaultBodyGroup.visible && c.customBodyAnchor.children.length > 0) {
+        this.tmpBox.setFromObject(c.customBodyAnchor);
+        saucer = 0;
+        if (!this.tmpBox.isEmpty()) {
+          this.tmpBox.getSize(this.tmpVec);
+          radius = Math.max(0.006, Math.min(0.05, Math.min(this.tmpVec.x, this.tmpVec.z) / 2));
+        }
+      }
+      a.set(c.group.position.x, c.group.position.z, radius, saucer);
+      // light height over this candle's base, pillar height, saucer height, on
+      b.set(lp.y - c.group.position.y, c.flameGroup.position.y, DEFAULT_SAUCER_HEIGHT_M, 1);
+    }
   }
 
   public getBurnState(): MagicBurnRuntimeState {
@@ -1019,9 +1207,25 @@ export class RitualPaperRig {
   }
 
   private applyBurnUniformsFromState(): void {
+    if (shouldResetCircleSpin(this.burnRuntime)) {
+      this.circleSpinTime = 0;
+      // Appear (re)starts from the beginning: at rest, angle 0, canonical plan.
+      if (this.latestSettings) {
+        const appearSec = computeMagicBurnDurationSec(this.latestSettings.burnSpeed);
+        this.circleSpinTrack = createCanonicalSpinTrack(this.latestSettings, appearSec);
+        this.circleSpinPlanKey = computeSpinPlanKey(this.latestSettings, appearSec);
+      } else {
+        this.circleSpinPlanKey = null;
+      }
+    }
+    this.burnUniforms.uCircleSpinAngle.value = this.currentSpinAngle();
     this.burnUniforms.uBurnProgress.value = this.burnRuntime.progress;
     this.burnUniforms.uBurnAction.value =
       this.burnRuntime.action === 'disappear' ? 1.0 : 0.0;
+    applyMagicBurnPalette(
+      this.burnUniforms,
+      resolveMagicBurnPalette(this.latestSettings?.burnColor, this.burnRuntime.action),
+    );
   }
 
   public syncState(
@@ -1031,47 +1235,14 @@ export class RitualPaperRig {
     onPaperError?: (msg: string) => void,
     onCircleError?: (msg: string) => void,
   ): void {
-    // 1. Rebuild 3D 14:9 paper & overlay geometry when size/thickness/curl/edgeStyle change
+    this.latestSettings = settings;
+    this.latestCandles = candles;
+
+    // 1. Sheet shape (size / thickness / curl / edge style) -> geometry, overlay, shadow, candles
     const geoKey = `${settings.paperSize.toFixed(3)}|${settings.paperThickness.toFixed(5)}|${settings.paperCurl.toFixed(3)}|${settings.paperEdgeStyle}`;
     if (geoKey !== this.lastGeoKey) {
       this.lastGeoKey = geoKey;
-      const { width, depth } = computePaperDimensions(settings.paperSize);
-
-      const newPaperGeo = buildDeformedPaperGeometry(
-        width,
-        depth,
-        settings.paperThickness,
-        settings.paperCurl,
-        settings.paperEdgeStyle,
-      );
-      this.paperMesh.geometry.dispose();
-      this.paperMesh.geometry = newPaperGeo;
-
-      const newMagicGeo = buildDeformedMagicOverlayGeometry(
-        width,
-        depth,
-        settings.paperThickness,
-        settings.paperCurl,
-        settings.paperEdgeStyle,
-      );
-      this.magicCircleMesh.geometry.dispose();
-      this.magicCircleMesh.geometry = newMagicGeo;
-
-      // Grounding contact shadow tracks exact 14:9 footprint + subtle lift darkening
-      this.paperShadowMesh.scale.set(width + 0.036, depth + 0.036, 1);
-
-      // Keep 4 corner candles seated cleanly at the 14:9 corners on top of the sheet
-      const candleSpots = computeCandleCornerPlacements(
-        settings.paperSize,
-        settings.paperThickness,
-        settings.paperCurl,
-        settings.paperEdgeStyle,
-      );
-      candles.forEach((c, idx) => {
-        const spot = candleSpots[idx];
-        if (!spot) return;
-        c.group.position.set(spot.x, this.deskTopY + spot.yOffset, spot.z);
-      });
+      this.paperGeoDirty = true;
     }
 
     this.paperShadowMaterial.opacity =
@@ -1090,12 +1261,14 @@ export class RitualPaperRig {
         img.onload = () => {
           if (this.lastLoadedPaperUrl !== targetPaperUrl) return;
           this.customPaperSource = img;
-          this.rebuildPaperPBRTextures(settings);
+          this.paperMapsDirty = true;
+          this.requestPaperRebuild();
         };
         img.onerror = () => {
           if (this.lastLoadedPaperUrl !== targetPaperUrl) return;
           this.customPaperSource = null;
-          this.rebuildPaperPBRTextures(settings);
+          this.paperMapsDirty = true;
+          this.requestPaperRebuild();
           onPaperError?.(
             '紙テクスチャ画像の読み込みに失敗したためデフォルトの羊皮紙に戻しました。',
           );
@@ -1104,10 +1277,14 @@ export class RitualPaperRig {
       }
     }
 
-    // 3. Rebuild Paper PBR Maps when paper settings change
-    const paperTexKey = `${targetPaperUrl ?? 'default'}|${settings.paperTint}|${settings.paperAging.toFixed(2)}|${settings.paperRoughness.toFixed(2)}|${settings.paperEdgeStyle}`;
+    // 3. Paper maps + mask when the surface or the image placement / keying change
+    const paperTexKey = this.computePaperTexKey(settings);
     if (paperTexKey !== this.lastPaperTexKey) {
-      this.rebuildPaperPBRTextures(settings, paperTexKey);
+      this.lastPaperTexKey = paperTexKey;
+      this.paperMapsDirty = true;
+    }
+    if (this.paperMapsDirty || this.paperGeoDirty) {
+      this.requestPaperRebuild();
     }
 
     // 4. Load custom magic circle image if needed (completely independent of paper!)
@@ -1145,6 +1322,7 @@ export class RitualPaperRig {
 
   private syncBurnSettingsUniforms(settings: MagicSettings): void {
     this.burnUniforms.uBurnDir.value = directionToShaderCode(settings.burnDirection);
+    this.burnUniforms.uBurnRadius.value = computeCenterOutBurnRadius(settings);
     this.burnUniforms.uBurnEdgeWidth.value = settings.burnEdgeWidth;
     this.burnUniforms.uBurnIrregularity.value = settings.burnIrregularity;
     this.burnUniforms.uBurnGlowEnabled.value = settings.burnGlowEnabled ? 1.0 : 0.0;
@@ -1157,37 +1335,113 @@ export class RitualPaperRig {
     this.magicCircleMesh.visible = settings.visible && !vis.isCompletelyHidden;
   }
 
-  private rebuildPaperPBRTextures(settings: MagicSettings, keyOverride?: string): void {
-    this.lastPaperTexKey =
-      keyOverride ??
-      `${settings.paperTextureUrl ?? 'default'}|${settings.paperTint}|${settings.paperAging.toFixed(2)}|${settings.paperRoughness.toFixed(2)}|${settings.paperEdgeStyle}`;
+  private computePaperTexKey(settings: MagicSettings): string {
+    const base = `${settings.paperTextureUrl ?? 'default'}|${settings.paperTint}|${settings.paperAging.toFixed(2)}|${settings.paperRoughness.toFixed(2)}|${settings.paperEdgeStyle}`;
+    if (!settings.paperTextureUrl) return base;
+    return `${base}|${settings.paperImageFit}|${settings.paperImageScaleX.toFixed(3)}|${settings.paperImageScaleY.toFixed(3)}|${settings.paperImageOffsetX.toFixed(3)}|${settings.paperImageOffsetY.toFixed(3)}|${settings.paperWhiteKeyEnabled ? `key:${settings.paperWhiteKeyThreshold.toFixed(3)}:${settings.paperWhiteKeySoftness.toFixed(3)}:${settings.paperWhiteKeyEdgeOnly ? 'edge' : 'all'}` : 'nokey'}`;
+  }
 
-    const maps = generatePaperPBRMaps(
-      this.customPaperSource,
-      settings.paperTint,
-      settings.paperAging,
-      settings.paperRoughness,
+  /**
+   * Rebuilds immediately, then at most once per cooldown while settings keep changing
+   * (slider drags), always finishing with the latest settings.
+   */
+  private requestPaperRebuild(): void {
+    if (this.paperRebuildTimer) {
+      this.paperRebuildPending = true;
+      return;
+    }
+    this.flushPaperRebuild();
+    this.paperRebuildTimer = setTimeout(() => {
+      this.paperRebuildTimer = null;
+      if (this.paperRebuildPending) {
+        this.paperRebuildPending = false;
+        this.requestPaperRebuild();
+      }
+    }, PAPER_REBUILD_COOLDOWN_MS);
+  }
+
+  private flushPaperRebuild(): void {
+    const settings = this.latestSettings;
+    if (!settings) return;
+    if (this.paperMapsDirty || !this.paperMask) {
+      this.paperMapsDirty = false;
+      this.rebuildPaperPBRTextures(settings);
+      this.paperGeoDirty = true;
+    }
+    if (this.paperGeoDirty && this.paperMask) {
+      this.paperGeoDirty = false;
+      this.rebuildPaperGeometry(settings, this.paperMask, this.latestCandles);
+    }
+  }
+
+  private rebuildPaperGeometry(settings: MagicSettings, mask: Float32Array, candles: CandleRig[]): void {
+    const { width, depth } = computePaperDimensions(settings.paperSize);
+    const shape: PaperSheetShape = {
+      width,
+      depth,
+      thickness: settings.paperThickness,
+      curl: settings.paperCurl,
+      edgeStyle: settings.paperEdgeStyle,
+    };
+
+    this.paperMesh.geometry.dispose();
+    this.paperMesh.geometry = buildPaperSheetGeometry(shape, mask);
+
+    this.magicCircleMesh.geometry.dispose();
+    this.magicCircleMesh.geometry = buildPaperOverlayGeometry(shape);
+
+    // Grounding contact shadow follows the paper mask (nothing where there is no paper)
+    const shadowTex = buildPaperContactShadowTexture(mask, width, depth, PAPER_SHADOW_MARGIN);
+    this.paperShadowTexture?.dispose();
+    this.paperShadowTexture = shadowTex;
+    this.paperShadowMaterial.map = shadowTex;
+    this.paperShadowMaterial.needsUpdate = true;
+    this.paperShadowMesh.scale.set(width + PAPER_SHADOW_MARGIN * 2, depth + PAPER_SHADOW_MARGIN * 2, 1);
+
+    // Keep 4 corner candles seated at the 14:9 corners: on the sheet where there is paper,
+    // on the desk where the custom image has cut the paper away.
+    const candleSpots = computeCandleCornerPlacements(
+      settings.paperSize,
+      settings.paperThickness,
+      settings.paperCurl,
       settings.paperEdgeStyle,
-      this.maxAnisotropy,
+      (nx, nz) => paperMaskHasPaper(mask, nx, nz),
     );
+    candles.forEach((c, idx) => {
+      const spot = candleSpots[idx];
+      if (!spot) return;
+      c.group.position.set(spot.x, this.deskTopY + spot.yOffset, spot.z);
+    });
+  }
+
+  private rebuildPaperPBRTextures(settings: MagicSettings): void {
+    let imageData: ImageData | null = null;
+    if (settings.paperTextureUrl && this.customPaperSource) {
+      imageData = rasterizeCustomPaperImage(this.customPaperSource, settings);
+    }
+    const maps = generateParchmentMaps(settings, imageData, this.maxAnisotropy);
 
     this.paperMap?.dispose();
     this.paperNormalMap?.dispose();
     this.paperBumpMap?.dispose();
     this.paperRoughnessMap?.dispose();
     this.paperAoMap?.dispose();
+    this.paperAlphaMap?.dispose();
 
     this.paperMap = maps.map;
     this.paperNormalMap = maps.normalMap;
     this.paperBumpMap = maps.bumpMap;
     this.paperRoughnessMap = maps.roughnessMap;
     this.paperAoMap = maps.aoMap;
+    this.paperAlphaMap = maps.alphaMap;
+    this.paperMask = maps.mask;
 
     this.paperMaterial.map = maps.map;
     this.paperMaterial.normalMap = maps.normalMap;
     this.paperMaterial.bumpMap = maps.bumpMap;
     this.paperMaterial.roughnessMap = maps.roughnessMap;
     this.paperMaterial.aoMap = maps.aoMap;
+    this.paperMaterial.alphaMap = maps.alphaMap;
     this.paperMaterial.normalScale.set(
       0.45 + settings.paperRoughness * 0.65,
       0.45 + settings.paperRoughness * 0.65,
@@ -1215,7 +1469,7 @@ export class RitualPaperRig {
     if (!force && key === this.lastCircleTexKey) return;
     this.lastCircleTexKey = key;
 
-    const { circleTexture, emissiveMaskTexture } = generateMagicCircleOverlayMaps(
+    const { circleTexture, emissiveMaskTexture, texSpan } = generateMagicCircleOverlayMaps(
       this.magicCircleSource,
       settings,
       this.maxAnisotropy,
@@ -1226,6 +1480,7 @@ export class RitualPaperRig {
 
     this.circleMap = circleTexture;
     this.emissiveMaskMap = emissiveMaskTexture;
+    this.burnUniforms.uCircleTexSpan.value = texSpan;
 
     this.magicCircleMaterial.map = circleTexture;
     this.magicCircleMaterial.emissiveMap = emissiveMaskTexture;
@@ -1238,6 +1493,8 @@ export class RitualPaperRig {
   ): MagicBurnRuntimeState {
     if (dt > 0) {
       this.animClock += dt;
+      // Same dt as the burn progress below, so spin and appear stay on one timeline.
+      this.circleSpinTime = advanceCircleSpinTime(this.circleSpinTime, dt, this.burnRuntime);
       if (this.burnRuntime.status === 'playing') {
         this.burnRuntime = stepMagicBurn(
           this.burnRuntime,
@@ -1247,11 +1504,16 @@ export class RitualPaperRig {
       }
     }
 
+    this.syncSpinPlan(settings);
     this.burnUniforms.uBurnTime.value = this.animClock;
+    this.burnUniforms.uCircleSpinAngle.value = this.currentSpinAngle();
+    const pivot = computeCircleSpinPivotUv(settings);
+    this.burnUniforms.uCircleSpinPivot.value.set(pivot.x, pivot.y);
     this.syncBurnSettingsUniforms(settings);
     this.updateBurnMeshVisibility(settings);
 
     if (!settings.visible) {
+      this.updateLightAndFlash(dt, settings);
       return this.burnRuntime;
     }
 
@@ -1268,7 +1530,33 @@ export class RitualPaperRig {
       this.magicCircleMaterial.emissiveIntensity = settings.glowIntensity;
     }
 
+    this.updateLightAndFlash(dt, settings);
     return this.burnRuntime;
+  }
+
+  /**
+   * Keeps the spin plan in step with the settings. Before any appear the canonical plan is
+   * used; mid-animation a change re-plans from the exact current angle and velocity.
+   */
+  private syncSpinPlan(settings: MagicSettings): void {
+    const appearSec = computeMagicBurnDurationSec(settings.burnSpeed);
+    const key = computeSpinPlanKey(settings, appearSec);
+    if (key === this.circleSpinPlanKey) return;
+    this.circleSpinTrack =
+      this.circleSpinPlanKey === null || this.circleSpinTime <= 0
+        ? createCanonicalSpinTrack(settings, appearSec)
+        : replanSpinTrack(
+            this.circleSpinTrack,
+            this.circleSpinTime,
+            settings,
+            this.burnRuntime,
+            appearSec,
+          );
+    this.circleSpinPlanKey = key;
+  }
+
+  private currentSpinAngle(): number {
+    return wrapSpinAngle(evaluateSpinTrack(this.circleSpinTrack, this.circleSpinTime).angle);
   }
 
   public dispose(): void {
@@ -1284,7 +1572,313 @@ export class RitualPaperRig {
     this.paperBumpMap?.dispose();
     this.paperRoughnessMap?.dispose();
     this.paperAoMap?.dispose();
+    this.paperAlphaMap?.dispose();
+    this.paperShadowTexture?.dispose();
+    if (this.paperRebuildTimer) clearTimeout(this.paperRebuildTimer);
+    this.paperRebuildTimer = null;
     this.circleMap?.dispose();
     this.emissiveMaskMap?.dispose();
+    this.circleLight.dispose();
+    (this.flashHaloSprite.material as THREE.Material).dispose();
+    (this.flashCoreSprite.material as THREE.Material).dispose();
+    this.emberGeometry.dispose();
+    this.emberMaterial.dispose();
+    this.flashGlowTexture.dispose();
   }
+}
+
+/**
+ * Embers: each instance is a small bright core inside a soft glow, stretched a little along
+ * its motion while it moves fast. Kept at least ~2.5 px across (smaller ones get dimmer
+ * instead of flickering); large on screen (close to the camera) the glow gets softer.
+ */
+const EMBER_VERTEX_SHADER = /* glsl */ `
+uniform float uViewportH;
+uniform float uHotShare;
+attribute vec3 iPos;
+attribute vec3 iVel;
+attribute vec4 iShape;
+attribute vec3 iColor;
+attribute vec2 iForm;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vBright;
+varying float vSoft;
+varying float vWaver;
+varying vec3 vForm;
+varying float vGrow;
+varying float vTop;
+varying float vHot;
+void main() {
+  vBright = iShape.z;
+  // How much the camera looks straight down (1 = top view): embers get a little brighter
+  // there (same size), where they sit over the bright paper.
+  vec3 upView = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
+  vTop = smoothstep(0.55, 0.92, upView.z);
+  vBright *= 1.0 + 0.2 * vTop;
+  // A few of the tiniest embers (uHotShare of them; more when there are few embers) burn
+  // hot enough for a touch of bloom.
+  vHot = (iShape.x < 0.0034 && fract(iShape.w * 7.31) < uHotShare) ? 1.0 : 0.0;
+  vForm = vec3(iForm.x, cos(iForm.y), sin(iForm.y));
+  vWaver = iShape.y;
+  vColor = iColor;
+  vUv = position.xy;
+  if (vBright <= 0.0001) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+  vec3 vv = mat3(modelViewMatrix) * iVel;
+  float sp = length(vv.xy);
+  vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
+  float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
+  float size = iShape.x;
+  float minS = px * 2.5;
+  if (size < minS) {
+    vBright *= (size * size) / (minS * minS);
+    size = minS;
+  }
+  vSoft = clamp((size / px - 10.0) / 30.0, 0.0, 1.0);
+  // Big embers (and ones close to the camera) get a tighter (but still soft-edged) glow;
+  // small ones keep theirs. The core keeps its size either way.
+  float big = max(smoothstep(0.0045, 0.011, iShape.x), vSoft);
+  vGrow = 1.0 + 0.62 * big;
+  // The quad holds the glow (1.7 x the ember size, down to 1.05 x for big ones); the core
+  // is its inner part.
+  float qHalf = size * 1.7 / vGrow;
+  float stretch = 1.0 + 2.2 * min(sp, 0.25);
+  mv.xy += dir * (position.x * qHalf * stretch) + vec2(-dir.y, dir.x) * (position.y * qHalf);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+/**
+ * Small crisp core (round or an ellipse, per ember) in the ember's own colour (yellow, orange
+ * or red) + soft, wavering glow, like a tiny flame. Dim enough that tone mapping never turns
+ * them white.
+ */
+const EMBER_FRAGMENT_SHADER = /* glsl */ `
+uniform float uIntensity;
+varying vec2 vUv;
+varying vec3 vColor;
+varying float vBright;
+varying float vSoft;
+varying float vWaver;
+varying vec3 vForm;
+varying float vGrow;
+varying float vTop;
+varying float vHot;
+void main() {
+  float d2 = dot(vUv, vUv);
+  if (d2 >= 1.0) discard;
+  // Soft glow fading smoothly to nothing at the quad's edge.
+  float soft = (vGrow - 1.0) / 0.62;
+  float gk = mix(3.0, 2.6, soft) / max(vWaver, 0.5);
+  float e = 1.0 - d2;
+  float glow = exp(-d2 * gk) * e * e;
+  // Core: a small disc or ellipse (same area) with a short, crisp edge.
+  float cr = mix(0.18, 0.15, vSoft) * vGrow;
+  vec2 q = vec2(vForm.y * vUv.x + vForm.z * vUv.y, -vForm.z * vUv.x + vForm.y * vUv.y);
+  float ra = sqrt(max(vForm.x, 1.0));
+  float d = length(vec2(q.x / ra, q.y * ra));
+  float core = 1.0 - smoothstep(cr * 0.75, cr, d);
+  // Hot ones: the core alone goes over the bloom threshold (a small red-orange halo).
+  vec3 coreCol = vColor * vec3(1.0, 1.08, 1.0) * mix(1.0, 4.0, vHot);
+  vec3 col = vColor * 0.42 * glow + coreCol * core;
+  // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
+  // off from bright paper (a little stronger in the top view).
+  float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
+  float cover = core + glow * 0.18 + rim * (0.22 + 0.16 * vTop);
+  gl_FragColor = vec4(col * (vBright * uIntensity), min(cover, 1.0) * min(1.0, vBright * 1.4));
+}
+`;
+
+interface CandleShadowUniforms {
+  [name: string]: THREE.IUniform;
+  uCsToLocal: { value: THREE.Matrix4 };
+  uCsLight: { value: THREE.Vector3 };
+  /** Per candle: x, z (props frame), pillar radius, saucer radius. */
+  uCsCandleA: { value: THREE.Vector4[] };
+  /** Per candle: light height over its base, pillar height, saucer height, on (0 / 1). */
+  uCsCandleB: { value: THREE.Vector4[] };
+  uCsDarkness: { value: number };
+  uCsTint: { value: THREE.Color };
+  uCsDeskHalf: { value: THREE.Vector2 };
+  uCsDeskTopY: { value: number };
+}
+
+function createCandleShadowUniforms(): CandleShadowUniforms {
+  return {
+    uCsToLocal: { value: new THREE.Matrix4() },
+    uCsLight: { value: new THREE.Vector3() },
+    uCsCandleA: { value: Array.from({ length: CANDLE_SHADOW_SLOTS }, () => new THREE.Vector4()) },
+    uCsCandleB: { value: Array.from({ length: CANDLE_SHADOW_SLOTS }, () => new THREE.Vector4()) },
+    uCsDarkness: { value: 0 },
+    uCsTint: { value: new THREE.Color(0.05, 0.03, 0.025) },
+    uCsDeskHalf: {
+      value: new THREE.Vector2(DESK_DIMENSIONS.width / 2 - 0.002, DESK_DIMENSIONS.depth / 2 - 0.002),
+    },
+    uCsDeskTopY: { value: DESK_DIMENSIONS.height },
+  };
+}
+
+/**
+ * Candle shadows of the magic circle light, computed where they fall: on the receiving
+ * surface (paper, desk top), in the ritual props group's frame, from the light and each
+ * candle (pillar: long wedge; saucer: wide, short band). Soft edges that widen with distance,
+ * fading out far from the candle. Only on the ritual desk's top (other users of a shared
+ * material are outside the clip box). The material keeps working as before when the
+ * darkness is 0 (an early-out).
+ */
+const candleShadowHooked = new WeakSet<THREE.Material>();
+
+/** Materials whose shaders have the lit `outgoingLight` + opaque_fragment we hook into. */
+function isCandleShadowReceivable(m: THREE.Material): boolean {
+  const any = m as THREE.Material & Record<string, boolean | undefined>;
+  return Boolean(
+    any.isMeshStandardMaterial || any.isMeshPhysicalMaterial || any.isMeshLambertMaterial ||
+      any.isMeshPhongMaterial || any.isMeshToonMaterial || any.isMeshBasicMaterial,
+  );
+}
+
+function attachCandleShadowReceiver(
+  material: THREE.Material,
+  uniforms: CandleShadowUniforms,
+  key: string,
+): void {
+  if (candleShadowHooked.has(material)) return;
+  candleShadowHooked.add(material);
+  const prevCompile = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey.bind(material);
+  material.customProgramCacheKey = () => `${prevKey()}|candle-shadow-${key}`;
+  material.onBeforeCompile = (shader, renderer) => {
+    prevCompile.call(material, shader, renderer);
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCsWorld;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        {
+          vec4 csW = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            csW = instanceMatrix * csW;
+          #endif
+          vCsWorld = (modelMatrix * csW).xyz;
+        }`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vCsWorld;
+        uniform mat4 uCsToLocal;
+        uniform vec3 uCsLight;
+        uniform vec4 uCsCandleA[${CANDLE_SHADOW_SLOTS}];
+        uniform vec4 uCsCandleB[${CANDLE_SHADOW_SLOTS}];
+        uniform float uCsDarkness;
+        uniform vec3 uCsTint;
+        uniform vec2 uCsDeskHalf;
+        uniform float uCsDeskTopY;
+        // Shadow (0..1) of an upright cylinder (radius r, height h) at C, light at L, H above.
+        float csWedge(vec2 P, vec2 L, vec2 C, float r, float H, float h) {
+          vec2 lc = C - L;
+          float d = length(lc);
+          if (d < r * 1.5 || r <= 0.0) return 0.0;
+          vec2 dir = lc / d;
+          vec2 lp = P - L;
+          float s = dot(lp, dir);
+          float lat = abs(lp.x * dir.y - lp.y * dir.x);
+          float beyond = max(s - d, 0.0);
+          float w = 0.004 + 0.2 * beyond;
+          float halfW = r * max(s, d) / d;
+          float sh = 1.0 - smoothstep(halfW - w, halfW + w, lat);
+          sh *= smoothstep(d - r, d + r * 0.3, s);
+          if (h < H) {
+            float end = d * H / (H - h);
+            sh *= 1.0 - smoothstep(end - w, end + w + 0.004, s);
+          }
+          return sh * (0.3 + 0.7 * (1.0 - smoothstep(0.06, 0.6, beyond)));
+        }`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `if (uCsDarkness > 0.002) {
+          vec3 csP = (uCsToLocal * vec4(vCsWorld, 1.0)).xyz;
+          if (abs(csP.x) < uCsDeskHalf.x && abs(csP.z) < uCsDeskHalf.y &&
+              csP.y > uCsDeskTopY - 0.003 && csP.y < uCsDeskTopY + 0.04) {
+            float csSh = 0.0;
+            for (int i = 0; i < ${CANDLE_SHADOW_SLOTS}; i++) {
+              vec4 a = uCsCandleA[i];
+              vec4 b = uCsCandleB[i];
+              if (b.w < 0.5) continue;
+              csSh = max(csSh, csWedge(csP.xz, uCsLight.xz, a.xy, a.z, b.x, b.y));
+              csSh = max(csSh, csWedge(csP.xz, uCsLight.xz, a.xy, a.w, b.x, b.z));
+            }
+            outgoingLight *= mix(vec3(1.0), uCsTint, csSh * uCsDarkness);
+          }
+        }
+        #include <opaque_fragment>`,
+      );
+  };
+  material.needsUpdate = true;
+}
+
+const _pcWorld = new THREE.Vector3();
+const _pcCam = new THREE.Vector3();
+
+/**
+ * Puts a flash sprite at its paper-surface anchor (userData.basePos, parent frame), pulled
+ * towards `camera` along the view ray by ~its half height, scaled down by the same distance
+ * ratio: same place and size on screen, but in front of the paper in depth.
+ */
+function placeOnPaperTowardsCamera(sprite: THREE.Sprite, camera: THREE.Camera): void {
+  const base = sprite.userData.basePos as THREE.Vector3;
+  const bs = sprite.userData.baseScale as THREE.Vector2;
+  const parent = sprite.parent;
+  _pcWorld.copy(base);
+  if (parent) parent.localToWorld(_pcWorld);
+  camera.getWorldPosition(_pcCam);
+  const toCam = _pcCam.sub(_pcWorld);
+  const d = toCam.length();
+  let k = 1;
+  if (d > 1e-4) {
+    const pull = Math.min(Math.max(bs.x, bs.y) * 0.55, d * 0.6);
+    _pcWorld.addScaledVector(toCam, pull / d);
+    k = (d - pull) / d;
+  }
+  if (parent) parent.worldToLocal(_pcWorld);
+  sprite.position.copy(_pcWorld);
+  sprite.scale.set(bs.x * k, bs.y * k, 1);
+  sprite.updateMatrixWorld();
+}
+
+/** Soft round glow (white centre fading to clear), tinted by the flash pool's colour. */
+function createRadialGlowTexture(): THREE.CanvasTexture {
+  // Smooth, bell-like falloff with no bright pinpoint: a soft, blurred glow that still ends
+  // at the sprite's edge (same extent as before).
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5) / (size / 2) - 1;
+      const dy = (y + 0.5) / (size / 2) - 1;
+      const r2 = dx * dx + dy * dy;
+      const e = Math.max(0, 1 - r2);
+      const v = r2 >= 1 ? 0 : e * e * Math.exp(-2.4 * r2);
+      const i = (y * size + x) * 4;
+      img.data[i] = 255;
+      img.data[i + 1] = 255;
+      img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(v * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as skeletonClone } from 'three/addons/utils/SkeletonUtils.js';
+import { loadModelFromFiles, type LoadModelOptions, type LoadedModel } from './loaders/modelLoaders';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
-  detectModelFormat,
   sanitizeAssetName,
 } from '../studio/assets';
 import type {
@@ -56,88 +56,24 @@ export class AssetLibrary {
     this.previewCamera = new THREE.PerspectiveCamera(36, 4 / 3, 0.02, 100);
   }
 
-  public async importFiles(fileList: FileList | File[]): Promise<ImportedAssetMeta> {
-    const files = Array.from(fileList);
-    if (files.length === 0) {
-      throw new Error('ファイルが選択されていません。');
-    }
-
-    // Prioritize GLB first, then glTF
-    const primaryFile =
-      files.find((f) => detectModelFormat(f.name) === 'glb') ??
-      files.find((f) => detectModelFormat(f.name) === 'gltf');
-
-    if (!primaryFile) {
-      throw new Error('対応形式は .glb または .gltf ファイルです。');
-    }
-
-    const format = detectModelFormat(primaryFile.name)!;
-    const blobUrls = new Map<string, string>();
-    const createdUrls: string[] = [];
-
-    for (const f of files) {
-      const url = URL.createObjectURL(f);
-      createdUrls.push(url);
-      blobUrls.set(f.name.toLowerCase(), url);
-      // Also map relative path if webkitRelativePath exists
-      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
-      if (rel) {
-        blobUrls.set(rel.toLowerCase(), url);
-      }
-    }
-
-    const manager = new THREE.LoadingManager();
-    manager.setURLModifier((requestedUrl: string) => {
-      if (requestedUrl.startsWith('data:') || requestedUrl.startsWith('blob:')) {
-        return requestedUrl;
-      }
-      const cleanName = decodeURIComponent(requestedUrl.split('?')[0])
-        .replace(/^\.\//, '')
-        .toLowerCase();
-      const baseName = cleanName.split('/').pop() ?? cleanName;
-      return blobUrls.get(cleanName) ?? blobUrls.get(baseName) ?? requestedUrl;
-    });
-
-    const loader = new GLTFLoader(manager);
+  public async importFiles(
+    fileList: FileList | File[],
+    options: LoadModelOptions = {},
+  ): Promise<ImportedAssetMeta> {
+    const loaded = await loadModelFromFiles(fileList, options);
     const maxAniso = this.previewRenderer.capabilities.getMaxAnisotropy();
-
-    try {
-      const gltf = await new Promise<GLTF>((resolve, reject) => {
-        if (format === 'glb') {
-          primaryFile
-            .arrayBuffer()
-            .then((buffer) => {
-              loader.parse(buffer, '', resolve, reject);
-            })
-            .catch(reject);
-        } else {
-          const primaryUrl = blobUrls.get(primaryFile.name.toLowerCase())!;
-          loader.load(primaryUrl, resolve, undefined, reject);
-        }
-      });
-
-      const record = this.buildAssetRecord(
-        primaryFile,
-        format,
-        gltf,
-        maxAniso,
-      );
-      this.assets.set(record.meta.id, record);
-      return record.meta;
-    } finally {
-      for (const u of createdUrls) {
-        URL.revokeObjectURL(u);
-      }
+    const record = this.buildAssetRecord(loaded, maxAniso);
+    if (options.restore) {
+      record.meta = { ...options.restore };
+      this.removeAsset(record.meta.id);
     }
+    this.assets.set(record.meta.id, record);
+    if (options.restore) this.applyMaterialOverride(record.meta.id, record.meta.materialOverride);
+    return record.meta;
   }
 
-  private buildAssetRecord(
-    file: File,
-    format: 'glb' | 'gltf',
-    gltf: GLTF,
-    maxAnisotropy: number,
-  ): LoadedAssetRecord {
-    const rawRoot = gltf.scene;
+  private buildAssetRecord(loaded: LoadedModel, maxAnisotropy: number): LoadedAssetRecord {
+    const rawRoot = loaded.root;
     rawRoot.updateMatrixWorld(true);
 
     // Measure bounding box and center bottom-center at (0, 0, 0)
@@ -153,7 +89,7 @@ export class AssetLibrary {
     }
 
     const templateScene = new THREE.Group();
-    templateScene.name = `AssetTemplate_${file.name}`;
+    templateScene.name = `AssetTemplate_${loaded.primaryName}`;
     rawRoot.position.set(-center.x, -box.min.y, -center.z);
     templateScene.add(rawRoot);
     templateScene.updateMatrixWorld(true);
@@ -261,7 +197,7 @@ export class AssetLibrary {
     };
 
     // Extract author & license metadata from glTF asset header if embedded
-    const assetJson = (gltf.asset ?? {}) as {
+    const assetJson = (loaded.gltfAsset ?? {}) as {
       copyright?: string;
       generator?: string;
       extras?: Record<string, unknown>;
@@ -270,8 +206,8 @@ export class AssetLibrary {
     const embeddedAuthor =
       typeof extras.author === 'string'
         ? extras.author
-        : typeof gltf.userData?.author === 'string'
-          ? String(gltf.userData.author)
+        : typeof loaded.gltfUserData?.author === 'string'
+          ? String(loaded.gltfUserData.author)
           : '';
     const embeddedLicense =
       typeof assetJson.copyright === 'string'
@@ -285,13 +221,19 @@ export class AssetLibrary {
 
     const meta: ImportedAssetMeta = {
       id,
-      name: sanitizeAssetName(file.name),
-      format,
-      fileSizeBytes: file.size,
+      name: sanitizeAssetName(loaded.primaryName),
+      format: loaded.format,
+      fileSizeBytes: loaded.primarySize,
       previewUrl,
+      missingTextures: loaded.missingTextures,
+      unitScale: loaded.unitScale,
       author: embeddedAuthor,
       license: embeddedLicense,
-      notes: assetJson.generator ? `Generator: ${assetJson.generator}` : '',
+      notes: assetJson.generator
+        ? `Generator: ${assetJson.generator}`
+        : loaded.format === 'fbx'
+          ? `FBX · 単位 ${loaded.unitScale === 1 ? 'm' : `cm（×${loaded.unitScale}）`}`
+          : '',
       stats,
       materialOverride: { ...DEFAULT_MATERIAL_OVERRIDE },
       createdAt: Date.now(),
@@ -375,8 +317,9 @@ export class AssetLibrary {
   public cloneTemplate(assetId: string): THREE.Group | null {
     const rec = this.assets.get(assetId);
     if (!rec) return null;
-    // Object3D.clone(true) shares BufferGeometry & Material instances across all clones!
-    return rec.templateScene.clone(true);
+    // Shares BufferGeometry & Material instances across all clones. SkeletonUtils keeps
+    // skinned FBX/glTF meshes bound to their own cloned bones.
+    return skeletonClone(rec.templateScene) as THREE.Group;
   }
 
   public applyMaterialOverride(
@@ -437,6 +380,9 @@ export class AssetLibrary {
         'emissiveMap',
         'aoMap',
         'alphaMap',
+        'bumpMap',
+        'lightMap',
+        'displacementMap',
       ];
       for (const k of texKeys) {
         const t = std[k] as THREE.Texture | null | undefined;

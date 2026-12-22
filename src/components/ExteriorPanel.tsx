@@ -3,6 +3,7 @@ import {
   Cloud,
   Compass,
   Loader2,
+  Mountain,
   RotateCcw,
   Sparkles,
   Sun,
@@ -11,11 +12,20 @@ import {
   Upload,
   Wind,
 } from 'lucide-react';
-import { BUILTIN_TREE_SPECIES, EXTERIOR_TIME_MOODS } from '../studio/exterior';
+import {
+  BUILTIN_TREE_SPECIES,
+  EXTERIOR_TIME_MOODS,
+  MOUNTAIN_HEIGHT_RANGE,
+  MOUNTAIN_HEIGHT_SKY_HINT,
+  resolveExteriorMountains,
+} from '../studio/exterior';
+import type { MakaiSkyPatch } from '../studio/makaiSky';
+import { MakaiSkyPanel } from './MakaiSkyPanel';
 import { TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
   CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
+  ExteriorMountainSettings,
   ExteriorSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
@@ -35,6 +45,8 @@ interface ExteriorPanelProps {
     trees?: Partial<ExteriorTreeSettings>;
     wind?: Partial<ExteriorWindSettings>;
     atmosphere?: Partial<ExteriorAtmosphereSettings>;
+    mountains?: Partial<ExteriorMountainSettings>;
+    makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
   onRemoveCustomTree: (treeId: string) => void;
@@ -154,6 +166,7 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
 }) => {
   const treeFileInputRef = useRef<HTMLInputElement | null>(null);
   const todPreset = TIME_OF_DAY_PRESETS[timeOfDay];
+  const mountainHeight = resolveExteriorMountains(exterior.mountains).heightScale;
   const todMood = EXTERIOR_TIME_MOODS[timeOfDay];
 
   const handleTreeFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -178,7 +191,7 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
         </div>
 
         {/* Time of Day synchronized switcher */}
-        <div className="grid grid-cols-5 gap-1">
+        <div className="grid grid-cols-3 gap-1">
           {TIME_OF_DAY_ORDER.map((tod) => {
             const p = TIME_OF_DAY_PRESETS[tod];
             const active = timeOfDay === tod;
@@ -198,6 +211,13 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
             );
           })}
         </div>
+
+        {timeOfDay === 'makai' && (
+          <MakaiSkyPanel
+            makai={exterior.makai}
+            onChange={(patch) => onUpdateExterior({ makai: patch })}
+          />
+        )}
 
         {/* Sky Color Override */}
         <div className="space-y-1.5 pt-1">
@@ -502,6 +522,41 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           step={0.05}
           onChange={(v) => onUpdateExterior({ trees: { leafDensity: v } })}
         />
+      </div>
+
+      {/* 【MOUNTAINS】 */}
+      <div className="pt-3 border-t border-white/10 space-y-1.5">
+        <h3 className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+          <Mountain className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
+          <span>【MOUNTAINS】山並み</span>
+        </h3>
+        <MiniSlider
+          id="slider-mountain-height"
+          label="山の高さ"
+          valueText={`${Math.round(mountainHeight * 100)}%`}
+          value={mountainHeight}
+          min={MOUNTAIN_HEIGHT_RANGE.min}
+          max={MOUNTAIN_HEIGHT_RANGE.max}
+          step={0.05}
+          onChange={(v) => onUpdateExterior({ mountains: { heightScale: v } })}
+        />
+        <div className="flex items-start justify-between gap-2">
+          <p className="text-[10px] text-zinc-400 leading-relaxed">
+            {mountainHeight > MOUNTAIN_HEIGHT_SKY_HINT
+              ? '150%を超えると、魔界の月の下側や夕日が山に隠れることがあります。'
+              : '近くの山と遠くの山をまとめて、地面から上の高さを変えます。'}
+          </p>
+          <button
+            type="button"
+            onClick={() => onUpdateExterior({ mountains: { heightScale: 1 } })}
+            disabled={mountainHeight === 1}
+            className="shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-300 border border-white/15 hover:bg-white/10 disabled:opacity-40"
+            title="山の高さを100%に戻す"
+          >
+            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+            既定に戻す
+          </button>
+        </div>
       </div>
 
       {/* 【WIND】 */}

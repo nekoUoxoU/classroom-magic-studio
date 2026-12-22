@@ -18,6 +18,7 @@ import {
   computePaperDimensions,
   isSupportedImageFile,
 } from '../studio/magic';
+import { computeSparkBurstCount } from '../studio/magicSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
@@ -26,14 +27,51 @@ import type {
   MagicExportConfig,
   MagicExportProgressState,
 } from '../studio/magicExportTypes';
-import type { MagicBurnAction, MagicSettings } from '../studio/types';
+import {
+  PAPER_IMAGE_OFFSET_LIMIT,
+  PAPER_IMAGE_SCALE_MAX,
+  PAPER_IMAGE_SCALE_MIN,
+  PAPER_WHITE_KEY_SOFTNESS_MAX,
+  PAPER_WHITE_KEY_THRESHOLD_MAX,
+} from '../studio/paperImage';
+import {
+  MAGIC_SPIN_EASE_MAX_SEC,
+  MAGIC_SPIN_EASE_MIN_SEC,
+  MAGIC_SPIN_SPEED_MAX_DEG,
+  MAGIC_SPIN_SPEED_MIN_DEG,
+  clampSpinSettings,
+} from '../studio/magicSpin';
+import {
+  MAGIC_BURN_COLOR_DEFAULT,
+  MAGIC_BURN_COLOR_IDS,
+  MAGIC_BURN_COLOR_LABELS,
+  paletteSwatchCss,
+} from '../studio/magicBurnPalette';
+import type { MagicBurnAction, MagicSettings, PaperImageFit } from '../studio/types';
 import { MagicExportSection } from './MagicExportSection';
+import { PaperImagePreview } from './PaperImagePreview';
+
+const PAPER_IMAGE_FIT_OPTIONS: Array<{ id: PaperImageFit; labelJa: string; descJa: string }> = [
+  { id: 'cover', labelJa: '紙全体を覆う', descJa: '紙いっぱいに広げ、はみ出た部分は切り取ります' },
+  { id: 'contain', labelJa: '画像全体を表示', descJa: '画像全体を紙の中に収めます' },
+];
+
+/** Placement reset (also applied when a new paper image is loaded). */
+const PAPER_IMAGE_PLACEMENT_RESET: Partial<MagicSettings> = {
+  paperImageFit: 'cover',
+  paperImageScaleX: 1,
+  paperImageScaleY: 1,
+  paperImageAspectLocked: true,
+  paperImageOffsetX: 0,
+  paperImageOffsetY: 0,
+};
 
 interface MagicPaperPanelProps {
   magic: MagicSettings;
   burnRuntime: MagicBurnRuntimeState;
   onUpdateMagic: (patch: Partial<MagicSettings>) => void;
   onTriggerBurnAction: (action: MagicBurnAction) => void;
+  onTriggerFlash: () => void;
   onPlayBurn: () => void;
   onPauseBurn: () => void;
   onReplayBurn: () => void;
@@ -144,6 +182,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
   burnRuntime,
   onUpdateMagic,
   onTriggerBurnAction,
+  onTriggerFlash,
   onPlayBurn,
   onPauseBurn,
   onReplayBurn,
@@ -153,6 +192,8 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
 }) => {
   const paperInputRef = useRef<HTMLInputElement | null>(null);
   const circleInputRef = useRef<HTMLInputElement | null>(null);
+  // Missing spin values (older settings) show as the defaults
+  const spin = clampSpinSettings(magic);
 
   const burnStatusLabel =
     burnRuntime.status === 'playing'
@@ -203,6 +244,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
         onUpdateMagic({
           paperTextureUrl: dataUrl,
           paperTextureName: file.name,
+          ...PAPER_IMAGE_PLACEMENT_RESET,
         });
       },
       '紙テクスチャ画像',
@@ -289,6 +331,157 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               </button>
             )}
           </div>
+          {magic.paperTextureUrl && (
+            <div
+              className="pt-2 mt-1 border-t border-white/10 space-y-2"
+              data-testid="paper-image-controls"
+            >
+              <PaperImagePreview magic={magic} />
+
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-zinc-200">配置</span>
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="紙画像の配置">
+                  {PAPER_IMAGE_FIT_OPTIONS.map((opt) => {
+                    const active = magic.paperImageFit === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateMagic({ paperImageFit: opt.id })}
+                        className={`py-1.5 px-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                            : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                        }`}
+                        title={opt.descJa}
+                      >
+                        {opt.labelJa}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <MiniToggle
+                id="toggle-paper-image-aspect"
+                label="縦横比を固定"
+                description="元画像の縦横比を保ったまま拡大・縮小します"
+                checked={magic.paperImageAspectLocked}
+                onChange={(locked) =>
+                  onUpdateMagic(
+                    locked
+                      ? { paperImageAspectLocked: true, paperImageScaleY: magic.paperImageScaleX }
+                      : { paperImageAspectLocked: false },
+                  )
+                }
+              />
+              {magic.paperImageAspectLocked ? (
+                <MiniSlider
+                  id="slider-paper-image-scale"
+                  label="画像サイズ"
+                  valueText={`${Math.round(magic.paperImageScaleX * 100)}%`}
+                  value={magic.paperImageScaleX}
+                  min={PAPER_IMAGE_SCALE_MIN}
+                  max={PAPER_IMAGE_SCALE_MAX}
+                  step={0.01}
+                  onChange={(v) => onUpdateMagic({ paperImageScaleX: v, paperImageScaleY: v })}
+                />
+              ) : (
+                <>
+                  <MiniSlider
+                    id="slider-paper-image-scale-x"
+                    label="画像の横幅"
+                    valueText={`${Math.round(magic.paperImageScaleX * 100)}%`}
+                    value={magic.paperImageScaleX}
+                    min={PAPER_IMAGE_SCALE_MIN}
+                    max={PAPER_IMAGE_SCALE_MAX}
+                    step={0.01}
+                    onChange={(v) => onUpdateMagic({ paperImageScaleX: v })}
+                  />
+                  <MiniSlider
+                    id="slider-paper-image-scale-y"
+                    label="画像の高さ"
+                    valueText={`${Math.round(magic.paperImageScaleY * 100)}%`}
+                    value={magic.paperImageScaleY}
+                    min={PAPER_IMAGE_SCALE_MIN}
+                    max={PAPER_IMAGE_SCALE_MAX}
+                    step={0.01}
+                    onChange={(v) => onUpdateMagic({ paperImageScaleY: v })}
+                  />
+                </>
+              )}
+              <MiniSlider
+                id="slider-paper-image-offset-x"
+                label="位置（左右）"
+                valueText={`${Math.round(magic.paperImageOffsetX * 100)}%`}
+                value={magic.paperImageOffsetX}
+                min={-PAPER_IMAGE_OFFSET_LIMIT}
+                max={PAPER_IMAGE_OFFSET_LIMIT}
+                step={0.01}
+                onChange={(v) => onUpdateMagic({ paperImageOffsetX: v })}
+              />
+              <MiniSlider
+                id="slider-paper-image-offset-y"
+                label="位置（前後）"
+                valueText={`${Math.round(magic.paperImageOffsetY * 100)}%`}
+                value={magic.paperImageOffsetY}
+                min={-PAPER_IMAGE_OFFSET_LIMIT}
+                max={PAPER_IMAGE_OFFSET_LIMIT}
+                step={0.01}
+                onChange={(v) => onUpdateMagic({ paperImageOffsetY: v })}
+              />
+              <button
+                type="button"
+                onClick={() => onUpdateMagic(PAPER_IMAGE_PLACEMENT_RESET)}
+                className="w-full flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] text-zinc-300 bg-[#12151c] hover:text-white border border-white/12 rounded-md cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>配置とサイズをリセット</span>
+              </button>
+
+              <div className="pt-1 border-t border-white/10">
+                <MiniToggle
+                  id="toggle-paper-white-key"
+                  label="白背景を除去"
+                  description="透過のない画像の白い背景を「紙のない部分」として抜きます"
+                  checked={magic.paperWhiteKeyEnabled}
+                  onChange={(v) => onUpdateMagic({ paperWhiteKeyEnabled: v })}
+                />
+                {magic.paperWhiteKeyEnabled && (
+                  <>
+                    <MiniSlider
+                      id="slider-paper-white-key-threshold"
+                      label="白判定のしきい値"
+                      valueText={`${Math.round(magic.paperWhiteKeyThreshold * 100)}%`}
+                      value={magic.paperWhiteKeyThreshold}
+                      min={0}
+                      max={PAPER_WHITE_KEY_THRESHOLD_MAX}
+                      step={0.01}
+                      onChange={(v) => onUpdateMagic({ paperWhiteKeyThreshold: v })}
+                    />
+                    <MiniSlider
+                      id="slider-paper-white-key-softness"
+                      label="境界のなめらかさ"
+                      valueText={`${Math.round(magic.paperWhiteKeySoftness * 100)}%`}
+                      value={magic.paperWhiteKeySoftness}
+                      min={0}
+                      max={PAPER_WHITE_KEY_SOFTNESS_MAX}
+                      step={0.01}
+                      onChange={(v) => onUpdateMagic({ paperWhiteKeySoftness: v })}
+                    />
+                    <MiniToggle
+                      id="toggle-paper-white-key-edge-only"
+                      label="外周につながる白だけ除去"
+                      description="画像の内側にある白い文字や模様は残します（オフ：白い部分をすべて除去）"
+                      checked={magic.paperWhiteKeyEdgeOnly}
+                      onChange={(v) => onUpdateMagic({ paperWhiteKeyEdgeOnly: v })}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Paper Color Tone */}
@@ -670,6 +863,41 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           </div>
         </div>
 
+        {/* Light on the surroundings: a warm light at the circle centre, only with events */}
+        <div
+          className={`space-y-1 rounded-md border border-white/10 bg-[#11151d] px-2.5 py-2 ${
+            !magic.visible ? 'opacity-45 pointer-events-none' : ''
+          }`}
+        >
+          <div className="divide-y divide-white/8">
+            <MiniToggle
+              id="toggle-circle-light"
+              label="出現時に周囲を照らす"
+              description="出現のときだけ、暖色の光で紙・机・蝋燭を照らし、ゆっくり消えます（常時点灯はしません）。発動ボタンの閃光と火の粉の光はこの設定に関係なく出ます"
+              checked={magic.circleLightEnabled !== false}
+              onChange={(v) => onUpdateMagic({ circleLightEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-circle-light-shadows"
+              label="魔法陣の光で影を落とす"
+              description="光っている間、蝋燭の濃い影が魔法陣と反対側へ伸びます"
+              checked={magic.circleLightShadows !== false}
+              onChange={(v) => onUpdateMagic({ circleLightShadows: v })}
+            />
+          </div>
+          <MiniSlider
+            id="slider-circle-light-intensity"
+            label="周囲への光の強さ"
+            valueText={(magic.circleLightIntensity ?? 1).toFixed(2)}
+            value={magic.circleLightIntensity ?? 1}
+            min={0}
+            max={3}
+            step={0.05}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleLightIntensity: v })}
+          />
+        </div>
+
         {/* Burn Away Appear / Disappear Controls */}
         <div
           className={`pt-3 border-t border-white/10 space-y-3 ${
@@ -700,7 +928,10 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                     type="button"
                     disabled={!magic.visible}
                     onClick={() => onUpdateMagic({ burnDirection: dir.id })}
+                    title={dir.shortDesc}
                     className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                      dir.id === 'center-out' ? 'col-span-2 ' : ''
+                    }${
                       active
                         ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
                         : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
@@ -711,6 +942,135 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Burn colour, appear and disappear (burn front / afterglow only; ink, glow, light, sparks unchanged) */}
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-zinc-200">燃焼色（出現・消失）</span>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label="燃焼色（出現・消失）">
+              {MAGIC_BURN_COLOR_IDS.map((id) => {
+                const active = (magic.burnColor ?? MAGIC_BURN_COLOR_DEFAULT) === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={!magic.visible}
+                    onClick={() => onUpdateMagic({ burnColor: id })}
+                    title={MAGIC_BURN_COLOR_LABELS[id]}
+                    className={`flex flex-col items-center gap-1 py-1.5 px-1 text-[10px] font-medium rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                      active
+                        ? 'bg-[#2a2416] border-[#e5a93c] text-zinc-100'
+                        : 'bg-[#171b24] border-white/10 text-zinc-400 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/20"
+                      style={{ background: paletteSwatchCss(id) }}
+                      aria-hidden="true"
+                    />
+                    <span className="leading-none whitespace-nowrap">{MAGIC_BURN_COLOR_LABELS[id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              出現と消失の燃焼（境界・残光・焦げ）の色だけが変わります。魔法陣の線・発光色・周囲の光・火の粉の色は変わりません。
+            </p>
+          </div>
+
+          <MiniToggle
+            id="toggle-magic-spin-on-appear"
+            label="出現時に回転する"
+            description="OFFにすると出現アニメーション中は回転しません（出現・燃焼の進行は同じ）"
+            checked={magic.spinOnAppear !== false}
+            onChange={(v) => onUpdateMagic({ spinOnAppear: v })}
+          />
+
+          {/* Spin: speed / ease in / ease out (clockwise, fixed). Starts with the appear. */}
+          <div className="space-y-0.5">
+            <MiniSlider
+              id="slider-magic-spin-speed"
+              label="回転速度（時計回り）"
+              valueText={
+                spin.speedDegPerSec > 0
+                  ? `${Math.round(spin.speedDegPerSec)}°/秒 · ${(360 / spin.speedDegPerSec).toFixed(1)}秒で1回転`
+                  : '0°/秒 · 回転しない'
+              }
+              value={spin.speedDegPerSec}
+              min={MAGIC_SPIN_SPEED_MIN_DEG}
+              max={MAGIC_SPIN_SPEED_MAX_DEG}
+              step={1}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ spinSpeedDegPerSec: v })}
+            />
+            <MiniSlider
+              id="slider-magic-spin-ease-in"
+              label="回転開始のイーズイン"
+              valueText={`${spin.easeInSec.toFixed(1)}秒`}
+              value={spin.easeInSec}
+              min={MAGIC_SPIN_EASE_MIN_SEC}
+              max={MAGIC_SPIN_EASE_MAX_SEC}
+              step={0.1}
+              disabled={!magic.visible || spin.speedDegPerSec <= 0}
+              onChange={(v) => onUpdateMagic({ spinEaseInSec: v })}
+            />
+            <MiniSlider
+              id="slider-magic-spin-ease-out"
+              label="回転停止のイーズアウト"
+              valueText={`${spin.easeOutSec.toFixed(1)}秒`}
+              value={spin.easeOutSec}
+              min={MAGIC_SPIN_EASE_MIN_SEC}
+              max={MAGIC_SPIN_EASE_MAX_SEC}
+              step={0.1}
+              disabled={!magic.visible || spin.speedDegPerSec <= 0}
+              onChange={(v) => onUpdateMagic({ spinEaseOutSec: v })}
+            />
+          </div>
+
+          {/* Spin after appear: 継続 / 停止 (spin always starts with the appear and runs during it) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-zinc-200">出現後の回転</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="出現後の回転">
+              {(
+                [
+                  { id: 'continue', label: '継続' },
+                  { id: 'stop', label: '停止' },
+                ] as const
+              ).map((opt) => {
+                const active = magic.spinAfterAppear === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={!magic.visible}
+                    onClick={() => onUpdateMagic({ spinAfterAppear: opt.id })}
+                    className={`py-1.5 px-2 text-xs font-medium rounded-md border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                      active
+                        ? 'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold'
+                        : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              {spin.speedDegPerSec <= 0
+                ? '回転速度が0°/秒のため回転しません（出現・燃焼・発光は通常どおり動作します）。'
+                : magic.spinOnAppear === false
+                  ? magic.spinAfterAppear === 'stop'
+                    ? '「出現時に回転する」がOFFで出現後も「停止」のため、回転しません。'
+                    : '出現中は回転せず、出現が完了した瞬間からイーズインで回り始めます。'
+                  : magic.spinAfterAppear === 'stop'
+                    ? '出現の開始と同時にイーズインで回り始め、出現が完了する瞬間にイーズアウトで止まります（消失中も止まったまま）。'
+                    : '出現の開始と同時にイーズインで回り始め、出現の完了後も回り続けます。'}
+              燃焼エフェクトは回転の影響を受けません。
+            </p>
           </div>
 
           {/* Action Buttons: 出現 / 消失 */}
@@ -741,6 +1101,56 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               <Flame className="w-3.5 h-3.5" aria-hidden="true" />
               <span>消失</span>
             </button>
+          </div>
+
+          {/* 発動: centre flash + flash light + sparks (any time, any number of times) */}
+          <div className="rounded-md border border-[#e5a93c]/25 bg-[#161a22] px-2.5 py-2 space-y-1.5">
+            <button
+              type="button"
+              id="btn-magic-flash"
+              disabled={!magic.visible}
+              onClick={onTriggerFlash}
+              className="w-full flex items-center justify-center gap-1.5 py-2.5 px-3 text-sm font-semibold rounded-md border border-[#e5a93c] bg-[#e5a93c]/15 hover:bg-[#e5a93c]/30 active:bg-[#e5a93c]/45 text-[#ffd79a] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+              <span>発動（中心発光・火の粉）</span>
+            </button>
+            <p className="text-[10px] text-zinc-400">
+              押すたびに中心が強く光り、周囲を一瞬照らして火花が舞います。「周囲への光」がOFFでも閃光は出ます。回転・燃焼・出現の進行は変わりません。
+            </p>
+            <MiniSlider
+              id="slider-flash-strength"
+              label="閃光の強さ"
+              valueText={(magic.flashStrength ?? 1).toFixed(2)}
+              value={magic.flashStrength ?? 1}
+              min={0}
+              max={3}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ flashStrength: v })}
+            />
+            <MiniSlider
+              id="slider-flash-size"
+              label="閃光の大きさ"
+              valueText={`${(magic.flashSize ?? 1).toFixed(2)}倍`}
+              value={magic.flashSize ?? 1}
+              min={0.3}
+              max={2.5}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ flashSize: v })}
+            />
+            <MiniSlider
+              id="slider-spark-amount"
+              label="火の粉の量"
+              valueText={`${computeSparkBurstCount(magic.sparkAmount)}個`}
+              value={magic.sparkAmount ?? 1}
+              min={0}
+              max={2}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ sparkAmount: v })}
+            />
           </div>
 
           {/* Playback Controls: 再生 / 停止 / 最初から再生 */}
