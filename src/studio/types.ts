@@ -165,6 +165,10 @@ export interface SchoolPropsSettings {
   showRearBulletinBoard: boolean;
   showCleaningLocker: boolean;
   showOpenStorageShelf: boolean;
+  /** Plain side chalkboard on the corridor wall, front of the middle pillar. Optional: missing = shown. */
+  showCorridorChalkboard?: boolean;
+  /** Green bulletin board on the corridor wall, behind the middle pillar. Optional: missing = shown. */
+  showCorridorBulletinBoard?: boolean;
   // 教室の小物・生活感
   showClutterMaster: boolean;
   showStudentBelongings: boolean;

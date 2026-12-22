@@ -210,7 +210,12 @@ export function createCorkBoardTextures(maxAnisotropy: number): {
   };
 }
 
-function createClothBoardTextures(maxAnisotropy: number): {
+export function createClothBoardTextures(
+  maxAnisotropy: number,
+  baseColor = '#53685a',
+  repeatX = 3,
+  repeatY = 2.2,
+): {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
 } {
@@ -225,7 +230,7 @@ function createClothBoardTextures(maxAnisotropy: number): {
   hCanvas.height = size;
   const hCtx = hCanvas.getContext('2d')!;
 
-  ctx.fillStyle = '#53685a';
+  ctx.fillStyle = baseColor;
   ctx.fillRect(0, 0, size, size);
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
@@ -254,8 +259,8 @@ function createClothBoardTextures(maxAnisotropy: number): {
   }
 
   return {
-    map: configurePropTexture(c, true, maxAnisotropy, 3, 2.2),
-    normalMap: heightCanvasToNormalTexture(hCanvas, 0.85, maxAnisotropy, 3, 2.2),
+    map: configurePropTexture(c, true, maxAnisotropy, repeatX, repeatY),
+    normalMap: heightCanvasToNormalTexture(hCanvas, 0.85, maxAnisotropy, repeatX, repeatY),
   };
 }
 
@@ -731,6 +736,73 @@ function createWhiteboardTexture(maxAnisotropy: number): THREE.CanvasTexture {
  *  4. noticesGroup (3D layered paper handouts, posters, schedules, photos + pushpins/magnets)
  *  5. otherEquipmentGroup (wall timetable, contact whiteboard w/ tray & markers, chalkboard tray extras)
  */
+/**
+ * A wall bulletin board (felt/cork face, wooden frame, two small brackets on top), centred on the
+ * group origin. The back sits on the wall at local z = 0 and the board faces local +Z.
+ */
+export function buildFramedBoardGroup(
+  track: <T extends { dispose: () => void }>(res: T) => T,
+  w: number,
+  h: number,
+  faceMat: THREE.MeshStandardMaterial,
+  frameMat: THREE.MeshStandardMaterial,
+  aluminumFrameMat: THREE.MeshStandardMaterial,
+  name: string,
+): THREE.Group {
+  const g = new THREE.Group();
+  g.name = name;
+
+  const back = new THREE.Mesh(
+    track(new THREE.BoxGeometry(w - 0.03, h - 0.03, 0.022)),
+    faceMat,
+  );
+  back.position.z = 0.011;
+  back.castShadow = true;
+  back.receiveShadow = true;
+  g.add(back);
+
+  const frameThickness = 0.036;
+  const frameDepth = 0.034;
+  const hRailGeo = track(new THREE.BoxGeometry(w, frameThickness, frameDepth));
+  const vRailGeo = track(
+    new THREE.BoxGeometry(frameThickness, h - frameThickness * 2, frameDepth),
+  );
+
+  const topR = new THREE.Mesh(hRailGeo, frameMat);
+  topR.position.set(0, h / 2 - frameThickness / 2, frameDepth / 2);
+  topR.castShadow = true;
+  topR.receiveShadow = true;
+  g.add(topR);
+
+  const botR = new THREE.Mesh(hRailGeo, frameMat);
+  botR.position.set(0, -h / 2 + frameThickness / 2, frameDepth / 2);
+  botR.castShadow = true;
+  botR.receiveShadow = true;
+  g.add(botR);
+
+  const leftR = new THREE.Mesh(vRailGeo, frameMat);
+  leftR.position.set(-w / 2 + frameThickness / 2, 0, frameDepth / 2);
+  leftR.castShadow = true;
+  leftR.receiveShadow = true;
+  g.add(leftR);
+
+  const rightR = new THREE.Mesh(vRailGeo, frameMat);
+  rightR.position.set(w / 2 - frameThickness / 2, 0, frameDepth / 2);
+  rightR.castShadow = true;
+  rightR.receiveShadow = true;
+  g.add(rightR);
+
+  // Subtle mounting brackets on top left & right
+  const bracketGeo = track(new THREE.BoxGeometry(0.026, 0.024, 0.01));
+  for (const bx of [-w * 0.36, w * 0.36]) {
+    const br = new THREE.Mesh(bracketGeo, aluminumFrameMat);
+    br.position.set(bx, h / 2 + 0.006, 0.008);
+    g.add(br);
+  }
+
+  return g;
+}
+
 export function buildFrontWallSchoolProps(
   textures: TextureBundle,
   maxAnisotropy: number,
@@ -1001,58 +1073,8 @@ export function buildFrontWallSchoolProps(
     frameMat: THREE.MeshStandardMaterial,
     name: string,
   ): THREE.Group => {
-    const g = new THREE.Group();
-    g.name = name;
+    const g = buildFramedBoardGroup(track, w, h, faceMat, frameMat, aluminumFrameMat, name);
     g.position.set(cx, cy, frontWallZ);
-
-    const back = new THREE.Mesh(
-      track(new THREE.BoxGeometry(w - 0.03, h - 0.03, 0.022)),
-      faceMat,
-    );
-    back.position.z = 0.011;
-    back.castShadow = true;
-    back.receiveShadow = true;
-    g.add(back);
-
-    const frameThickness = 0.036;
-    const frameDepth = 0.034;
-    const hRailGeo = track(new THREE.BoxGeometry(w, frameThickness, frameDepth));
-    const vRailGeo = track(
-      new THREE.BoxGeometry(frameThickness, h - frameThickness * 2, frameDepth),
-    );
-
-    const topR = new THREE.Mesh(hRailGeo, frameMat);
-    topR.position.set(0, h / 2 - frameThickness / 2, frameDepth / 2);
-    topR.castShadow = true;
-    topR.receiveShadow = true;
-    g.add(topR);
-
-    const botR = new THREE.Mesh(hRailGeo, frameMat);
-    botR.position.set(0, -h / 2 + frameThickness / 2, frameDepth / 2);
-    botR.castShadow = true;
-    botR.receiveShadow = true;
-    g.add(botR);
-
-    const leftR = new THREE.Mesh(vRailGeo, frameMat);
-    leftR.position.set(-w / 2 + frameThickness / 2, 0, frameDepth / 2);
-    leftR.castShadow = true;
-    leftR.receiveShadow = true;
-    g.add(leftR);
-
-    const rightR = new THREE.Mesh(vRailGeo, frameMat);
-    rightR.position.set(w / 2 - frameThickness / 2, 0, frameDepth / 2);
-    rightR.castShadow = true;
-    rightR.receiveShadow = true;
-    g.add(rightR);
-
-    // Subtle mounting brackets on top left & right
-    const bracketGeo = track(new THREE.BoxGeometry(0.026, 0.024, 0.01));
-    for (const bx of [-w * 0.36, w * 0.36]) {
-      const br = new THREE.Mesh(bracketGeo, aluminumFrameMat);
-      br.position.set(bx, h / 2 + 0.006, 0.008);
-      g.add(br);
-    }
-
     return g;
   };
 

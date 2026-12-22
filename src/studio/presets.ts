@@ -570,6 +570,14 @@ export const DEFAULT_BOOKMARKS: CameraBookmark[] = [
     fov: 50,
     createdAt: 4,
   },
+  {
+    id: 'preset-corridor-wall',
+    name: '廊下側の壁（黒板・掲示板）',
+    position: [-3.3, 1.62, 0.1],
+    target: [4.9, 1.55, 0],
+    fov: 50,
+    createdAt: 5,
+  },
 ];
 
 /** Camera filter ① (edge vignette) values for the shader, from (possibly older) settings. */

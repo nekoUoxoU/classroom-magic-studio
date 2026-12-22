@@ -663,6 +663,32 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
 
             <div className="pt-2 border-t border-white/10">
+              <h3 className="text-xs font-semibold text-zinc-200 mb-2">
+                廊下側の壁の学校設備
+              </h3>
+              <div className="divide-y divide-white/8">
+                <ToggleRow
+                  id="toggle-corridor-chalkboard"
+                  label="廊下側の黒板を表示"
+                  description="中央の柱より前側の、何も書いていない黒板"
+                  checked={state.schoolProps.showCorridorChalkboard !== false}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showCorridorChalkboard: v })
+                  }
+                />
+                <ToggleRow
+                  id="toggle-corridor-bulletin-board"
+                  label="廊下側の掲示板を表示"
+                  description="中央の柱より後ろ側の、緑色の掲示板"
+                  checked={state.schoolProps.showCorridorBulletinBoard !== false}
+                  onChange={(v) =>
+                    onUpdateSchoolProps({ showCorridorBulletinBoard: v })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-xs font-semibold text-zinc-200">
                   教室の小物・生活感

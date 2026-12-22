@@ -763,6 +763,9 @@ export class StudioEngine {
       sp.showCleaningLocker;
     this.classroom.rearEquipment.openStorageShelfGroup.visible =
       sp.showOpenStorageShelf;
+    this.classroom.corridorWall.chalkboardGroup.visible = sp.showCorridorChalkboard !== false;
+    this.classroom.corridorWall.bulletinBoardGroup.visible =
+      sp.showCorridorBulletinBoard !== false;
 
     // 1c. CLASSROOM CLUTTER & LIVED-IN PROPS (Master + 4 Subcategories)
     const cm = sp.showClutterMaster;

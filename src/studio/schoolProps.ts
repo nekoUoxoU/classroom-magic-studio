@@ -9,6 +9,8 @@ export const DEFAULT_SCHOOL_PROPS_SETTINGS: SchoolPropsSettings = {
   showRearBulletinBoard: true,
   showCleaningLocker: true,
   showOpenStorageShelf: true,
+  showCorridorChalkboard: true,
+  showCorridorBulletinBoard: true,
   // 教室の小物・生活感
   showClutterMaster: false,
   showStudentBelongings: true,
@@ -47,6 +49,14 @@ export function clampSchoolPropsSettings(
       patch.showOpenStorageShelf !== undefined
         ? Boolean(patch.showOpenStorageShelf)
         : current.showOpenStorageShelf,
+    showCorridorChalkboard:
+      patch.showCorridorChalkboard !== undefined
+        ? Boolean(patch.showCorridorChalkboard)
+        : current.showCorridorChalkboard !== false,
+    showCorridorBulletinBoard:
+      patch.showCorridorBulletinBoard !== undefined
+        ? Boolean(patch.showCorridorBulletinBoard)
+        : current.showCorridorBulletinBoard !== false,
     showClutterMaster:
       patch.showClutterMaster !== undefined
         ? Boolean(patch.showClutterMaster)
@@ -90,6 +100,33 @@ export const FRONT_WALL_RECTS = {
   whiteboard: { id: 'whiteboard', x: 2.62, y: 1.74, width: 0.48, height: 0.64 },
   boardRight: { id: 'boardRight', x: 3.72, y: 1.66, width: 1.34, height: 0.98 },
 } as const satisfies Record<string, WallRect2D>;
+
+// Corridor wall (x = +4.9). Here a rect's `x` is the position ALONG the wall (world z, - = chalkboard
+// side) and `y` the height. Wainscot top: y = 1.02. Middle pillar: z = -0.30..+0.30 (the boundary
+// between the front and rear halves). Sliding doors: z = ±4.5, 1.28 wide, 2.24 high.
+export const CORRIDOR_WALL_WAINSCOT_TOP = 1.02;
+
+export const CORRIDOR_DOOR_RECTS = {
+  frontDoor: { id: 'frontDoor', x: -4.5, y: 1.12, width: 1.28, height: 2.24 },
+  rearDoor: { id: 'rearDoor', x: 4.5, y: 1.12, width: 1.28, height: 2.24 },
+} as const satisfies Record<string, WallRect2D>;
+
+/**
+ * Boards on the corridor wall. The chalkboard (front half) is 2.10 m wide so it leaves the
+ * attendance rack (z = -1.46..-1.04) where it is; the green board fills most of the rear half.
+ * Sizes include the frame.
+ */
+export const CORRIDOR_WALL_RECTS = {
+  chalkboard: { id: 'corridorChalkboard', x: -2.66, y: 1.7, width: 2.1, height: 1.28 },
+  bulletinBoard: { id: 'corridorBulletinBoard', x: 2.08, y: 1.72, width: 2.7, height: 1.3 },
+} as const satisfies Record<string, WallRect2D>;
+
+/** How far each corridor board reaches into the room from the wall surface (m). */
+export const CORRIDOR_BOARD_DEPTH = {
+  /** Frame 5 cm; the chalk tray reaches 11 cm. */
+  chalkboard: 0.11,
+  bulletinBoard: 0.034,
+} as const;
 
 export interface RearEquipmentRect extends WallRect2D {
   depth: number;

@@ -18,6 +18,7 @@ import {
   WINDOW_PIER_SPECS,
 } from '../studio/windAndWindow';
 import { computeWallPillarSpecs } from '../studio/wallPillars';
+import { buildCorridorWallBoards, type CorridorWallRig } from './corridorWallBuilder';
 import {
   CURTAIN_COUNT_DEFAULT,
   CURTAIN_GAP_DEFAULTS_CM,
@@ -117,6 +118,7 @@ export interface ClassroomRig {
   windowSlots: SlotAnchor[];
   schoolProps: SchoolPropsRig;
   rearEquipment: RearEquipmentRig;
+  corridorWall: CorridorWallRig;
   clutter: ClassroomClutterRig;
   chalkboardSlot: SlotAnchor;
   deskSlots: SlotAnchor[];
@@ -396,6 +398,14 @@ export function buildClassroomScene(
     halfD,
   );
   root.add(rearEquipment.root);
+
+  // Corridor wall boards: plain side chalkboard (front half) & green bulletin board (rear half)
+  const corridorWall = buildCorridorWallBoards(textures, maxAnisotropy, track, {
+    trimWoodMat,
+    aluminumFrameMat,
+    darkMetalMat,
+  });
+  root.add(corridorWall.root);
 
   // Classroom Clutter & Lived-in Student Props (Desk side bags, umbrella stand, trash cans, spare chairs, etc.)
   const clutter = buildClassroomClutter(track, {
@@ -1370,6 +1380,7 @@ export function buildClassroomScene(
     windowSlots,
     schoolProps,
     rearEquipment,
+    corridorWall,
     clutter,
     chalkboardSlot,
     deskSlots,
