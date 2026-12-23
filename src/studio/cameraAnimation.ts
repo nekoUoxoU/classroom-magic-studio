@@ -19,7 +19,15 @@ import type { CameraPose } from './types';
 export type Vec3 = [number, number, number];
 
 export type CameraPathKind = 'smooth' | 'straight' | 'orbit' | 'cut';
-export type CameraEasing = 'auto' | 'linear' | 'easeInOut' | 'easeIn' | 'easeOut';
+export type CameraEasing =
+  | 'auto'
+  | 'linear'
+  | 'easeInOut'
+  | 'easeIn'
+  | 'easeOut'
+  | 'strongInOut'
+  | 'strongIn'
+  | 'strongOut';
 export type OrbitDirection = 'short' | 'left' | 'right';
 
 export interface CameraKey {
@@ -42,6 +50,8 @@ export interface ZoomMove {
   duration: number;
   /** 1 = as framed by the camera keys, 2 = twice as close (アップ), 0.5 = half (ルーズ). */
   zoom: number;
+  /** 'auto' starts and stops gently. */
+  easing: CameraEasing;
 }
 
 export type CueKind =
@@ -122,6 +132,9 @@ export const EASING_LABELS: Record<CameraEasing, string> = {
   easeInOut: 'ゆっくり始めて止まる',
   easeIn: 'ゆっくり始める',
   easeOut: 'ゆっくり止まる',
+  strongInOut: '溜めて一気に動き、止まる',
+  strongIn: 'だんだん急加速',
+  strongOut: '勢いよく入り、すっと止まる',
 };
 export const ORBIT_LABELS: Record<OrbitDirection, string> = {
   short: '近い方から',
@@ -181,6 +194,20 @@ function easedProgress(u: number, startSpeed: number, endSpeed: number): number 
   return startSpeed * (u3 - 2 * u2 + u) + (3 * u2 - 2 * u3) + endSpeed * (u3 - u2);
 }
 
+/** Progress 0..1 at u; `first` / `last`: the camera is at rest before / after this move. */
+function easeProgress(easing: CameraEasing, u: number, first: boolean, last: boolean): number {
+  switch (easing) {
+    case 'strongIn':
+      return u ** 4;
+    case 'strongOut':
+      return 1 - (1 - u) ** 4;
+    case 'strongInOut':
+      return u < 0.5 ? 8 * u ** 4 : 1 - 8 * (1 - u) ** 4;
+    default:
+      return easedProgress(u, ...easingSpeeds(easing, first, last));
+  }
+}
+
 function easingSpeeds(easing: CameraEasing, first: boolean, last: boolean): [number, number] {
   switch (easing) {
     case 'linear':
@@ -235,6 +262,16 @@ export function orbitTurn(a: number, b: number, direction: OrbitDirection): numb
   return d > Math.PI ? d - TAU : d;
 }
 
+/** Two keys in a row with the same framing hold the picture still between them. */
+export function isSameFraming(a: CameraKey, b: CameraKey): boolean {
+  if (a.path === 'orbit' && a.orbitDirection !== 'short') return false; // a full turn
+  return (
+    len(sub(a.position, b.position)) < 1e-3 &&
+    len(sub(a.target, b.target)) < 1e-3 &&
+    Math.abs(a.fov - b.fov) < 0.01
+  );
+}
+
 /** Camera path at `time` without the zoom track. Null when there is no key yet. */
 export function samplePath(
   animation: Pick<CameraAnimation, 'keys'>,
@@ -260,10 +297,9 @@ export function samplePath(
 
   const span = b.time - a.time;
   const u = (time - a.time) / span;
-  const first = i === 0 || keys[i - 1].path === 'cut';
-  const last = i + 1 === keys.length - 1 || b.path === 'cut';
-  const [s0, s1] = easingSpeeds(a.easing, first, last);
-  const p = easedProgress(u, s0, s1);
+  const first = i === 0 || keys[i - 1].path === 'cut' || isSameFraming(keys[i - 1], a);
+  const last = i + 1 === keys.length - 1 || b.path === 'cut' || isSameFraming(b, keys[i + 2]);
+  const p = easeProgress(a.easing, u, first, last);
   const fov = lerp(a.fov, b.fov, p);
 
   if (a.path === 'orbit') {
@@ -322,7 +358,7 @@ export function sampleZoom(zooms: ZoomMove[], time: number): number {
     if (time < z.time) break;
     const until = Math.min(time, zooms[i + 1]?.time ?? Number.POSITIVE_INFINITY);
     const u = z.duration > 0 ? (until - z.time) / z.duration : 1;
-    value = lerp(value, Math.log2(z.zoom), smooth01(u));
+    value = lerp(value, Math.log2(z.zoom), easeProgress(z.easing, clamp(u, 0, 1), true, true));
   }
   return Math.pow(2, value);
 }
@@ -537,8 +573,8 @@ export function createSampleAnimation(ritualOffset: { x: number; z: number }): C
       key(pose('overhead'), 14),
     ],
     zooms: [
-      { id: newAnimationId('zoom'), time: 6, duration: 2, zoom: 1.5 },
-      { id: newAnimationId('zoom'), time: 10, duration: 2.5, zoom: 1 },
+      { id: newAnimationId('zoom'), time: 6, duration: 2, zoom: 1.5, easing: 'auto' },
+      { id: newAnimationId('zoom'), time: 10, duration: 2.5, zoom: 1, easing: 'auto' },
     ],
     cues: [
       cue('candlesIgnite', 1.5),
@@ -591,6 +627,7 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
         time: z.time as number,
         duration: isNum(z.duration) ? z.duration : 1.5,
         zoom: z.zoom as number,
+        easing: oneOf(z.easing, Object.keys(EASING_LABELS) as CameraEasing[], 'auto'),
       })),
     cues: records(r.cues)
       .filter((c) => isNum(c.time) && CUE_KINDS.includes(c.kind as CueKind))

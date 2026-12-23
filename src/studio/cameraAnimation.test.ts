@@ -89,8 +89,8 @@ test('orbit keeps the distance and can go all the way round either way', () => {
 
 test('zoom moves start from the current zoom and reach theirs', () => {
   const zooms = [
-    { id: 'a', time: 1, duration: 2, zoom: 2 },
-    { id: 'b', time: 2, duration: 2, zoom: 0.5 },
+    { id: 'a', time: 1, duration: 2, zoom: 2, easing: 'auto' as const },
+    { id: 'b', time: 2, duration: 2, zoom: 0.5, easing: 'auto' as const },
   ];
   assert.equal(sampleZoom(zooms, 0.5), 1);
   assert.ok(Math.abs(sampleZoom(zooms, 2 - 1e-6) - sampleZoom(zooms, 2)) < 1e-4);

@@ -9,6 +9,8 @@ import {
 } from './components/CameraAnimationDock';
 import { CameraAnimationPanel } from './components/CameraAnimationPanel';
 import { aspectOf, type OutputShape, type RecordSectionProps } from './components/RecordSection';
+import { CameraAiSection } from './components/CameraAiSection';
+import { useCameraAi } from './components/useCameraAi';
 import { useCameraAnimations } from './components/useCameraAnimations';
 import { useStudioShortcuts } from './components/useStudioShortcuts';
 import {
@@ -1162,6 +1164,18 @@ export default function App() {
     [updateAnimation],
   );
 
+  const cameraAi = useCameraAi(
+    animationStore,
+    useCallback(() => engineApiRef.current?.getCurrentPose() ?? null, []),
+    useCallback(() => engineApiRef.current?.animation.getToggleState() ?? null, []),
+    computeRitualFramingOffset(state.scene),
+  );
+  const handlePlayFromStart = useCallback(() => {
+    const api = engineApiRef.current?.animation;
+    api?.seekAnimation(0);
+    api?.playAnimation();
+  }, []);
+
   // ---- Keyboard shortcuts ----
   const runEffectShortcut = (action: ShortcutAction) => {
     const api = engineApiRef.current;
@@ -1515,6 +1529,7 @@ export default function App() {
             onAddSample={() =>
               animationStore.add(createSampleAnimation(computeRitualFramingOffset(state.scene)))
             }
+            ai={<CameraAiSection store={animationStore} ai={cameraAi} onPlayFromStart={handlePlayFromStart} />}
             record={{
               name: animation.name,
               durationSec: animation.duration,

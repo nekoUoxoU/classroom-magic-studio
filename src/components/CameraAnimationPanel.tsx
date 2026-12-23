@@ -35,6 +35,8 @@ interface PanelProps {
   onAddKey: () => void;
   onOverwriteKey: (id: string) => void;
   onAddSample: () => void;
+  /** The AI chat and the automatic timing. */
+  ai: React.ReactNode;
   record: RecordSectionProps;
 }
 
@@ -51,6 +53,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   onAddKey,
   onOverwriteKey,
   onAddSample,
+  ai,
   record,
 }) => {
   const { animations, current: animation, selected, setSelected, update } = store;
@@ -72,7 +75,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   const addZoom = () => {
     const id = newAnimationId('zoom');
     const time = roundTime(getStatus().time);
-    update((a) => ({ ...a, zooms: [...a.zooms, { id, time, duration: 1.5, zoom: 1.5 }] }));
+    update((a) => ({ ...a, zooms: [...a.zooms, { id, time, duration: 1.5, zoom: 1.5, easing: 'auto' }] }));
     setSelected({ track: 'zoom', id });
   };
   const addCue = (kind: CueKind) => {
@@ -150,6 +153,8 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
           />
         </div>
       </div>
+
+      {ai}
 
       <div className="space-y-2 border-t border-white/10 pt-3">
         <Heading>上から見たルート</Heading>
@@ -290,6 +295,16 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
               />
               <span className="shrink-0 text-[10px] text-zinc-400">アップ</span>
               <span className="w-11 shrink-0 text-right font-mono-tabular text-xs text-zinc-100">×{z.zoom.toFixed(2)}</span>
+            </div>
+            <div className="mt-2">
+              <Choice<CameraEasing>
+                label="速さ"
+                value={z.easing}
+                options={EASING_LABELS}
+                onChange={(easing) =>
+                  update((a) => ({ ...a, zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, easing } : x)) }))
+                }
+              />
             </div>
           </div>
         ))}
