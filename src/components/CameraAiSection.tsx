@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, KeyRound, Play, Send, Settings2, Square, Timer, Undo2 } from 'lucide-react';
+import { Check, Copy, KeyRound, Play, Send, Settings2, Square, Timer } from 'lucide-react';
 import { CAMERA_AI_MODELS, CameraAiError, type CameraAiModel } from '../studio/cameraAiClient';
 import { PACE_LABELS, autoTimeAnimation, type CameraPace } from '../studio/cameraTiming';
 import { ANIMATION_MAX_SEC, ANIMATION_MIN_SEC } from '../studio/cameraAnimation';
@@ -99,13 +99,6 @@ export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFro
         {!ai.connected ? <KeyForm ai={ai} /> : settingsOpen && <AiSettings ai={ai} />}
         <Chat ai={ai} onPlayFromStart={onPlayFromStart} />
       </div>
-
-      {store.lastStep && (
-        <button type="button" className={`${SMALL_BUTTON} w-full`} disabled={ai.busy} onClick={store.undoStep}>
-          <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-          {store.lastStep}を元に戻す
-        </button>
-      )}
     </div>
   );
 };

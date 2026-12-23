@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { openRoute, routeHistory, startHistory } from '../studio/animationHistory';
 import {
   createAnimation,
   loadAnimations,
@@ -10,25 +11,50 @@ import {
 
 export type TrackItem = { track: 'key' | 'zoom' | 'cue'; id: string };
 
-/** A bigger change (by the AI or the automatic timing) that can be taken back as a whole. */
-interface Step {
-  id: string;
-  label: string;
-  /** Null: the route did not exist. */
-  before: CameraAnimation | null;
-  after: CameraAnimation;
+/** Typing or arrow keys: changes at most this far apart are one step of 元に戻す (ms). */
+const TYPING_GAP_MS = 800;
+
+/** Tells which changes belong together: everything in one drag, or typed in one go. */
+function useGesture(): () => string {
+  const state = useRef({ count: 0, held: false, last: 0 });
+  useEffect(() => {
+    const s = state.current;
+    const down = () => {
+      s.count += 1;
+      s.held = true;
+    };
+    const up = () => {
+      s.count += 1; // what is typed right after a drag is a step of its own
+      s.held = false;
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, []);
+  return useCallback(() => {
+    const s = state.current;
+    const now = performance.now();
+    if (!s.held && now - s.last > TYPING_GAP_MS) s.count += 1;
+    s.last = now;
+    return String(s.count);
+  }, []);
 }
-const MAX_STEPS = 30;
 
 /** The saved camera animations and the one being edited. Every change is stored at once. */
 export function useCameraAnimations(onSaveFailed: () => void) {
-  const [animations, setAnimations] = useState<CameraAnimation[]>(() => {
+  const [state, dispatch] = useReducer(routeHistory, null, () => {
     const saved = loadAnimations();
-    return saved.length > 0 ? saved : [createAnimation('カメラ 1')];
+    return startHistory(saved.length > 0 ? saved : [createAnimation('カメラ 1')]);
   });
-  const [currentId, setCurrentId] = useState(animations[0].id);
+  const { animations, past, future } = state;
+  const current = openRoute(state);
   const [selected, setSelected] = useState<TrackItem | null>(null);
-  const current = animations.find((a) => a.id === currentId) ?? animations[0];
+  const gesture = useGesture();
 
   const savedRef = useRef(animations);
   useEffect(() => {
@@ -50,56 +76,45 @@ export function useCameraAnimations(onSaveFailed: () => void) {
     return () => window.removeEventListener('pagehide', flush);
   }, []);
 
+  /** Edits the open route. `ownStep`: never one step with the change before it. */
   const update = useCallback(
-    (edit: (a: CameraAnimation) => CameraAnimation) => {
-      setAnimations((prev) =>
-        prev.map((a) => (a.id === current.id ? normalizeAnimation(edit(a)) : a)),
-      );
+    (edit: (a: CameraAnimation) => CameraAnimation, ownStep = false) => {
+      const { id } = current;
+      dispatch({
+        type: 'change',
+        label: '編集',
+        gesture: ownStep ? null : gesture(),
+        change: (s) => ({
+          ...s,
+          animations: s.animations.map((a) => (a.id === id ? normalizeAnimation(edit(a)) : a)),
+        }),
+      });
     },
-    [current.id],
+    [current.id, gesture],
   );
 
-  const add = useCallback((animation: CameraAnimation) => {
-    setAnimations((prev) => [...prev, animation]);
-    setCurrentId(animation.id);
-    setSelected(null);
-  }, []);
-
-  const [steps, setSteps] = useState<Step[]>([]);
-  /** Puts in a route changed as a whole, or a new one, in a way `undo` can take back. */
+  /** Puts in a route changed as a whole, or a new one, and opens it. */
   const applyStep = useCallback((after: CameraAnimation, label: string) => {
-    const before = latestRef.current.find((a) => a.id === after.id) ?? null;
-    setSteps((prev) => [...prev, { id: newAnimationId('step'), label, before, after }].slice(-MAX_STEPS));
-    setAnimations((prev) =>
-      before ? prev.map((a) => (a.id === after.id ? after : a)) : [...prev, after],
-    );
-    setCurrentId(after.id);
+    dispatch({
+      type: 'change',
+      label,
+      gesture: null,
+      change: (s) => ({
+        animations: s.animations.some((a) => a.id === after.id)
+          ? s.animations.map((a) => (a.id === after.id ? after : a))
+          : [...s.animations, after],
+        currentId: after.id,
+      }),
+    });
     setSelected(null);
   }, []);
-
-  /** Back to how the route was before the last such change; later edits by hand go with it. */
-  const undoStep = useCallback(() => {
-    const step = steps[steps.length - 1];
-    if (!step) return;
-    setSteps((prev) => prev.slice(0, -1));
-    const { before, after } = step;
-    const rest = latestRef.current.filter((a) => a.id !== after.id);
-    if (!before && rest.length > 0) {
-      setAnimations(rest);
-      setCurrentId(rest[rest.length - 1].id);
-    } else if (before) {
-      setAnimations((prev) =>
-        prev.some((a) => a.id === before.id)
-          ? prev.map((a) => (a.id === before.id ? before : a))
-          : [...prev, before],
-      );
-      setCurrentId(before.id);
-    }
-    setSelected(null);
-  }, [steps]);
+  const add = useCallback(
+    (animation: CameraAnimation) => applyStep(animation, 'ルートの追加'),
+    [applyStep],
+  );
 
   const select = useCallback((id: string) => {
-    setCurrentId(id);
+    dispatch({ type: 'open', id });
     setSelected(null);
   }, []);
 
@@ -108,11 +123,23 @@ export function useCameraAnimations(onSaveFailed: () => void) {
   }, [add, current]);
 
   const remove = useCallback(() => {
-    const rest = animations.filter((a) => a.id !== current.id);
-    const next = rest.length > 0 ? rest : [createAnimation('カメラ 1')];
-    setAnimations(next);
-    select(next[0].id);
-  }, [animations, current.id, select]);
+    const { id } = current;
+    const blank = createAnimation('カメラ 1');
+    dispatch({
+      type: 'change',
+      label: 'ルートの削除',
+      gesture: null,
+      change: (s) => {
+        const rest = s.animations.filter((a) => a.id !== id);
+        const next = rest.length > 0 ? rest : [blank];
+        return { animations: next, currentId: next[0].id };
+      },
+    });
+    setSelected(null);
+  }, [current.id]);
+
+  const undo = useCallback(() => dispatch({ type: 'undo' }), []);
+  const redo = useCallback(() => dispatch({ type: 'redo' }), []);
 
   return {
     animations,
@@ -125,9 +152,11 @@ export function useCameraAnimations(onSaveFailed: () => void) {
     duplicate,
     remove,
     applyStep,
-    undoStep,
-    /** What `undoStep` would take back; null when there is nothing. */
-    lastStep: steps.length > 0 ? steps[steps.length - 1].label : null,
+    undo,
+    redo,
+    /** What they would take back or bring back; null when there is nothing. */
+    undoLabel: past[past.length - 1]?.label ?? null,
+    redoLabel: future[0]?.label ?? null,
   };
 }
 

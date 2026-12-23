@@ -1199,7 +1199,7 @@ export default function App() {
     const status = getAnimationStatus();
     if (keyCapture) {
       const time = roundTime(status.time);
-      updateAnimation((a) => ({ ...a, cues: [...a.cues, { id: newAnimationId('cue'), kind, time }] }));
+      updateAnimation((a) => ({ ...a, cues: [...a.cues, { id: newAnimationId('cue'), kind, time }] }), true);
       setNotice(`${time.toFixed(1)}秒に「${CUE_LABELS[kind].labelJa}」を入れました`);
       return;
     }
@@ -1254,6 +1254,15 @@ export default function App() {
           return handleSelectCameraMode('free');
         case 'togglePanel':
           return setIsPanelOpen((o) => !o);
+        case 'undo':
+        case 'redo': {
+          if (!animationTabOpen) return;
+          const back = action === 'undo';
+          const label = back ? animationStore.undoLabel : animationStore.redoLabel;
+          const what = back ? '元に戻しました' : 'やり直しました';
+          setNotice(label ? `${what}（${label}）` : back ? 'これ以上は戻せません' : 'やり直すものがありません');
+          return back ? animationStore.undo() : animationStore.redo();
+        }
         case 'playAnimation':
           return animationTabOpen ? handlePlayPauseAnimation() : undefined;
         default:

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Crosshair, Move3d, FilePlus2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Crosshair, Move3d, Redo2, FilePlus2, Plus, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import {
   ANIMATION_MAX_SEC,
   ANIMATION_MIN_SEC,
@@ -162,6 +162,28 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             {confirmDelete ? '本当に削除' : '削除'}
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            disabled={store.undoLabel === null}
+            title={store.undoLabel ? `${store.undoLabel}を元に戻す（Ctrl+Z）` : undefined}
+            onClick={store.undo}
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            一つ戻る Ctrl+Z
+          </button>
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            disabled={store.redoLabel === null}
+            title={store.redoLabel ? `${store.redoLabel}をやり直す（Ctrl+Y）` : undefined}
+            onClick={store.redo}
+          >
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            やり直す Ctrl+Y
           </button>
         </div>
         <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">

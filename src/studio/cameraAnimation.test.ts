@@ -22,6 +22,7 @@ import {
   type CueAction,
   type Vec3,
 } from './cameraAnimation';
+import { routeHistory, startHistory, type RouteHistory } from './animationHistory';
 import { DEFAULT_CANDLE_SEQUENCE_SETTINGS } from './candleSequence';
 import { computeCameraPoseForMode } from './presets';
 import { shortcutFor } from './shortcuts';
@@ -217,6 +218,13 @@ test('shortcuts leave typing, browser keys and focused buttons alone', () => {
   assert.equal(shortcutFor({ code: 'Space' }, 'control'), null);
   assert.equal(shortcutFor({ code: 'KeyK' }, 'typing'), null);
   assert.equal(shortcutFor({ code: 'KeyL', ctrlKey: true }, 'none'), null);
+  assert.equal(shortcutFor({ code: 'KeyZ', ctrlKey: true }, 'slider'), 'undo');
+  assert.equal(shortcutFor({ code: 'KeyZ', ctrlKey: true }, 'choice'), 'undo');
+  assert.equal(shortcutFor({ code: 'KeyZ', ctrlKey: true }, 'typing'), null);
+  assert.equal(shortcutFor({ code: 'KeyZ', ctrlKey: true, shiftKey: true }, 'none'), 'redo');
+  assert.equal(shortcutFor({ code: 'KeyY', metaKey: true }, 'none'), 'redo');
+  assert.equal(shortcutFor({ code: 'KeyZ' }, 'none'), null);
+  assert.equal(shortcutFor({ code: 'KeyK' }, 'choice'), null);
   assert.equal(shortcutFor({ code: 'ArrowUp' }, 'slider'), 'zoomIn');
   assert.equal(shortcutFor({ code: 'ArrowLeft' }, 'slider'), null);
 });
@@ -253,4 +261,34 @@ test('changing the distance keeps the angle and stops at the walls', () => {
     assert.ok(Math.abs(p[0]) <= 4.6 + 1e-9 && p[1] <= 3 + 1e-9);
   }
   assert.ok(Math.abs(keyDistance({ ...k, position: moveKeyToDistance(k, 2) }) - 2) < 1e-9);
+});
+
+test('undo and redo go one step at a time; one drag is one step', () => {
+  const rename = (name: string, gesture: string | null) => ({
+    type: 'change' as const,
+    label: name,
+    gesture,
+    change: (s: { animations: CameraAnimation[]; currentId: string }) => ({
+      ...s,
+      animations: s.animations.map((a) => ({ ...a, name })),
+    }),
+  });
+  let s: RouteHistory = startHistory([createAnimation('0')]);
+  const name = () => s.animations[0].name;
+  for (const a of [rename('a1', 'g1'), rename('a2', 'g1'), rename('b', 'g2'), rename('b', 'g3'), rename('c', null), rename('d', null)]) {
+    s = routeHistory(s, a);
+  }
+  const seen = [name()];
+  while (s.past.length > 0) {
+    s = routeHistory(s, { type: 'undo' });
+    seen.push(name());
+  }
+  assert.deepEqual(seen, ['d', 'c', 'b', 'a2', '0']);
+  assert.equal(routeHistory(s, { type: 'undo' }), s);
+  s = routeHistory(routeHistory(s, { type: 'redo' }), { type: 'redo' });
+  assert.equal(name(), 'b');
+  s = routeHistory(s, rename('new', 'g2'));
+  assert.equal(s.future.length, 0);
+  s = routeHistory(s, { type: 'undo' });
+  assert.equal(name(), 'b');
 });
