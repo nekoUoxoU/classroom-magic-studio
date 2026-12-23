@@ -107,6 +107,7 @@ const SLOT_ORDER: ReplacementSlot[] = [
   'window',
   'curtain',
   'exteriorBuilding',
+  'exteriorTree',
 ];
 
 interface MiniSliderProps {

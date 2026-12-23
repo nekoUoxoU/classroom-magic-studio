@@ -71,7 +71,6 @@ import type {
   CameraBookmark,
   CameraMode,
   CurtainWindSettings,
-  CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
   ExteriorMountainSettings,
   ExteriorBuildingSettings,
@@ -154,7 +153,6 @@ interface StudioInspectorProps {
   onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
   onTriggerThunder: () => void;
   // Exterior props
-  customTrees: CustomTreeAssetMeta[];
   isImportingTree: boolean;
   treeImportError: string | null;
   onUpdateExterior: (patch: {
@@ -167,7 +165,6 @@ interface StudioInspectorProps {
     makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
-  onRemoveCustomTree: (treeId: string) => void;
   // Asset Manager props
   assets: ImportedAssetMeta[];
   placedInstances: PlacedAssetInstance[];
@@ -410,12 +407,10 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onSelectTimeOfDay,
   onUpdateWeather,
   onTriggerThunder,
-  customTrees,
   isImportingTree,
   treeImportError,
   onUpdateExterior,
   onImportTreeFiles,
-  onRemoveCustomTree,
   assets,
   placedInstances,
   slotReplacements,
@@ -2195,13 +2190,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           <ExteriorPanel
             timeOfDay={state.environment.timeOfDay}
             exterior={state.exterior}
-            customTrees={customTrees}
+            treeModels={(slotHistory?.exteriorTree ?? []).flatMap((id) => assets.find((a) => a.id === id) ?? [])}
+            treeModelId={loadingSlots?.exteriorTree ?? slotReplacements.exteriorTree}
+            onPickTreeModel={(id) => onReplaceSlot('exteriorTree', id)}
             isImportingTree={isImportingTree}
             treeImportError={treeImportError}
             onSelectTimeOfDay={onSelectTimeOfDay}
             onUpdateExterior={onUpdateExterior}
             onImportTreeFiles={onImportTreeFiles}
-            onRemoveCustomTree={onRemoveCustomTree}
           />
         )}
 

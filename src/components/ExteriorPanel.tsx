@@ -1,4 +1,5 @@
 import React, { useRef } from 'react';
+import { MODEL_FILE_ACCEPT } from '../studio/modelFiles';
 import {
   Cloud,
   Compass,
@@ -7,7 +8,6 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
-  Trash2,
   Trees,
   Upload,
   Wind,
@@ -23,20 +23,23 @@ import type { MakaiSkyPatch } from '../studio/makaiSky';
 import { MakaiSkyPanel } from './MakaiSkyPanel';
 import { TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
-  CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
   ExteriorMountainSettings,
   ExteriorSettings,
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
+  ImportedAssetMeta,
   TimeOfDay,
 } from '../studio/types';
 
 interface ExteriorPanelProps {
   timeOfDay: TimeOfDay;
   exterior: ExteriorSettings;
-  customTrees: CustomTreeAssetMeta[];
+  /** Imported models used as trees before, and the one in use (null = built-in species). */
+  treeModels: ImportedAssetMeta[];
+  treeModelId: string | null;
+  onPickTreeModel: (assetId: string | null) => void;
   isImportingTree: boolean;
   treeImportError: string | null;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
@@ -49,7 +52,6 @@ interface ExteriorPanelProps {
     makai?: MakaiSkyPatch;
   }) => void;
   onImportTreeFiles: (files: FileList | File[]) => void;
-  onRemoveCustomTree: (treeId: string) => void;
 }
 
 const SKY_SWATCHES = [
@@ -156,13 +158,14 @@ const MiniToggle: React.FC<MiniToggleProps> = ({
 export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
   timeOfDay,
   exterior,
-  customTrees,
+  treeModels,
+  treeModelId,
+  onPickTreeModel,
   isImportingTree,
   treeImportError,
   onSelectTimeOfDay,
   onUpdateExterior,
   onImportTreeFiles,
-  onRemoveCustomTree,
 }) => {
   const treeFileInputRef = useRef<HTMLInputElement | null>(null);
   const todPreset = TIME_OF_DAY_PRESETS[timeOfDay];
@@ -314,19 +317,20 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
         {/* Species Selector */}
         <div className="grid grid-cols-2 gap-1.5">
           {BUILTIN_TREE_SPECIES.map((sp) => {
-            const active = exterior.trees.selectedTreeId === sp.id;
+            const active = !treeModelId && exterior.trees.selectedTreeId === sp.id;
             return (
               <button
                 key={sp.id}
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  onPickTreeModel(null);
                   onUpdateExterior({
                     trees: {
                       selectedTreeId: sp.id,
                       leafColor: sp.defaultLeafColor,
                     },
-                  })
-                }
+                  });
+                }}
                 className={`text-left px-2.5 py-2 rounded-md border transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#e5a93c]/16 border-[#e5a93c] text-white'
@@ -344,12 +348,12 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
         <div className="bg-[#0d1016] border border-white/10 rounded-lg p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-zinc-200">
-              外部樹木モデル (GLB / glTF)
+              外部樹木モデル (GLB / glTF / FBX)
             </span>
             <input
               ref={treeFileInputRef}
               type="file"
-              accept=".glb,.gltf,.bin,image/*"
+              accept={MODEL_FILE_ACCEPT}
               multiple
               onChange={handleTreeFileChange}
               className="hidden"
@@ -376,14 +380,14 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
             </p>
           )}
 
-          {customTrees.length === 0 ? (
+          {treeModels.length === 0 ? (
             <p className="text-[10px] text-zinc-400">
-              未登録時はフォールバック樹木を自動表示します
+              モデルを追加すると、窓の外の木をすべて置き換えます。上の樹種を選ぶと標準の木に戻ります
             </p>
           ) : (
             <div className="space-y-1">
-              {customTrees.map((ct) => {
-                const active = exterior.trees.selectedTreeId === ct.id;
+              {treeModels.map((ct) => {
+                const active = treeModelId === ct.id;
                 return (
                   <div
                     key={ct.id}
@@ -395,25 +399,15 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateExterior({ trees: { selectedTreeId: ct.id } })
-                      }
+                      onClick={() => onPickTreeModel(ct.id)}
                       className="flex-1 min-w-0 text-left cursor-pointer"
                     >
                       <div className="text-[11px] font-medium text-zinc-100 truncate">
                         {ct.name}
                       </div>
                       <div className="text-[10px] text-zinc-400 font-mono-tabular">
-                        {ct.format.toUpperCase()} · {ct.triangles.toLocaleString()} tris
+                        {ct.format.toUpperCase()} · {ct.stats.triangles.toLocaleString()} tris
                       </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveCustomTree(ct.id)}
-                      aria-label={`樹木モデル「${ct.name}」を削除`}
-                      className="p-1 text-zinc-400 hover:text-rose-400 rounded cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 );

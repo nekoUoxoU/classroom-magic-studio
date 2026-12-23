@@ -12,7 +12,6 @@ import type {
   CameraBookmark,
   CameraMode,
   CameraPose,
-  CustomTreeAssetMeta,
   ImportedAssetMeta,
   MagicBurnAction,
   PlacedAssetInstance,
@@ -45,8 +44,6 @@ export interface StudioEngineApi {
     files: FileList | File[],
     options?: LoadModelOptions,
   ) => Promise<ImportedAssetMeta>;
-  importTreeFiles: (files: FileList | File[]) => Promise<CustomTreeAssetMeta>;
-  removeCustomTree: (treeId: string) => void;
   updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
   removeImportedAsset: (assetId: string) => void;
   focusOnInstance: (instanceId: string) => void;
@@ -151,8 +148,6 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         engine.exportMagicAnimation(config, onProgress),
       cancelMagicExport: () => engine.cancelMagicExport(),
       importModelFiles: (files, options) => engine.importModelFiles(files, options),
-      importTreeFiles: (files) => engine.importTreeFiles(files),
-      removeCustomTree: (treeId) => engine.removeCustomTree(treeId),
       updateAssetMaterial: (assetId, override) =>
         engine.updateAssetMaterial(assetId, override),
       removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
