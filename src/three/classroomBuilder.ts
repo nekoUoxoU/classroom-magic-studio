@@ -1338,13 +1338,7 @@ export function buildClassroomScene(
     pillar.receiveShadow = true;
     defaultBodyGroup.add(pillar);
 
-    // 3. Side melted wax drip detail (tucked flush against wax cylinder)
-    const dripGeo = track(new THREE.CapsuleGeometry(0.0018, waxHeight * 0.28, 4, 8));
-    const drip = new THREE.Mesh(dripGeo, waxMat);
-    drip.position.set(0.0114, waxHeight * 0.64, 0.003);
-    defaultBodyGroup.add(drip);
-
-    // 4. Realistic Candle Flame Bundle (curved charred wick, custom shader flame with translucent blue root & incandescent core, synchronized halo)
+    // 3. Realistic Candle Flame Bundle (curved charred wick, custom shader flame with translucent blue root & incandescent core, synchronized halo)
     const flameBundle = buildRealisticCandleFlame(track, textures.flameHaloMap, waxHeight, idx);
     defaultBodyGroup.add(flameBundle.wick);
 
@@ -1353,7 +1347,7 @@ export function buildClassroomScene(
     cGroup.add(flameBundle.flameGroup);
     cGroup.add(flameBundle.smokePoints);
 
-    // 5. Calibrated Warm PointLight per candle
+    // 4. Calibrated Warm PointLight per candle
     const pointLight = new THREE.PointLight(0xff9b3d, 0.18, 3.6, 1.45);
     const defaultLightPos = new THREE.Vector3(0, flameBundle.baseY + 0.055, 0);
     pointLight.position.copy(defaultLightPos);
