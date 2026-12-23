@@ -67,6 +67,40 @@ const isApiError = (error: unknown, sdk: Sdk): error is ApiError => error instan
 const isKeyError = (error: ApiError) =>
   error.status === 401 || /API_KEY_INVALID|API key not valid|API key expired/i.test(error.message);
 
+/**
+ * What to do about used-up free requests, from the errors of all models. Google names the limit
+ * ("...PerDay...", "...PerMinute...") and, for the short one, when to try again.
+ */
+export function quotaMessage(errors: string[]): string {
+  const daily = (e: string) => /PerDay/i.test(e);
+  if (errors.length > 0 && errors.every(daily)) {
+    return `今日の無料枠を使い切りました（429）。${quotaResetTime()}ごろにリセットされます。すぐ続けたいときは、有料のAPIキーに替えてください。`;
+  }
+  const waits = errors
+    .filter((e) => !daily(e))
+    .map((e) => /retry(?:Delay\W+| in )(\d+(?:\.\d+)?)\s*s/i.exec(e)?.[1])
+    .filter((w) => w !== undefined)
+    .map((w) => Math.max(1, Math.ceil(Number(w))));
+  return waits.length > 0
+    ? `短い時間に送りすぎたようです（429）。約${Math.min(...waits)}秒待ってから、もう一度送ってください。`
+    : '利用回数の上限に達しました（429）。1〜2分待っても直らないときは、今日の無料枠を使い切っています。';
+}
+
+/** Google starts a new day at midnight in California; here in the user's own time. */
+function quotaResetTime(now = new Date()): string {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Los_Angeles',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+    .format(now)
+    .split(':')
+    .map(Number);
+  const reset = new Date(now.getTime() + (24 * 60 - (h % 24) * 60 - m) * 60_000);
+  const day = reset.getDate() === now.getDate() ? '今日の' : '明日の';
+  return `${day}${reset.getHours()}時`;
+}
+
 function explain(error: unknown, sdk: Sdk): CameraAiError {
   if (!isApiError(error, sdk)) {
     return new CameraAiError('Geminiにつながりませんでした。インターネット接続を確認して、もう一度送ってください。');
@@ -77,11 +111,7 @@ function explain(error: unknown, sdk: Sdk): CameraAiError {
   if (error.status === 403 || error.status === 404) {
     return new CameraAiError('このAPIキーでは選んだモデルを使えません。設定で別のモデルを選んでください。');
   }
-  if (error.status === 429) {
-    return new CameraAiError(
-      'どのモデルも利用回数の上限に達しています（429）。しばらく待ってからもう一度送ってください。',
-    );
-  }
+  if (error.status === 429) return new CameraAiError(quotaMessage([error.message]));
   if (error.status >= 500) {
     return new CameraAiError(
       `Geminiのどのモデルも応答できませんでした（${error.status}）。少し待ってからもう一度送ってください。`,
@@ -235,9 +265,13 @@ export class CameraAiChat {
     const first = this.standIn?.chosen === chosen ? this.standIn.model : chosen;
     const others = (Object.keys(CAMERA_AI_MODELS) as CameraAiModel[]).filter((m) => m !== first);
     let answered: { response: Response; model: CameraAiModel } | null = null;
-    let firstError: unknown = null;
+    let firstError: ApiError | null = null;
+    const quotaErrors: string[] = [];
+    let busyError: ApiError | null = null;
     for (const model of [first, first, ...others]) {
       if (signal.aborted) break;
+      // Asking a used-up model again only uses up more.
+      if (model === first && quotaErrors.length > 0) continue;
       try {
         answered = { response: await askModel(model), model };
         break;
@@ -246,16 +280,22 @@ export class CameraAiChat {
         if (!passing) throw explain(error, sdk);
         const again = firstError === null;
         firstError ??= error;
+        if (error.status === 429) quotaErrors.push(error.message);
+        else if (error.status >= 500) busyError ??= error;
         if (again && error.status >= 500) await pause(RETRY_AFTER_MS, signal);
       }
     }
-    if (!answered && !signal.aborted && isApiError(firstError, sdk) && firstError.status >= 500) {
+    if (!answered && !signal.aborted && quotaErrors.length === 0) {
       // Every model failing alike can also mean that they stumble over the schema.
       const model: CameraAiModel = 'gemini-3.8-flash';
       const response = await ask(model, false).catch(() => null);
       if (response) answered = { response, model };
     }
-    if (!answered) throw explain(firstError, sdk);
+    // Some only busy: those are worth another try, whatever the others say.
+    if (!answered && !signal.aborted && quotaErrors.length > 0 && !busyError) {
+      throw new CameraAiError(quotaMessage(quotaErrors));
+    }
+    if (!answered) throw explain(busyError ?? firstError, sdk);
     const { response, model } = answered;
     this.standIn = model === chosen ? null : { chosen, model };
 

@@ -116,7 +116,7 @@ export function useCameraAi(
           note:
             answeredBy === model
               ? undefined
-              : `混み合っていたため、${CAMERA_AI_MODELS[answeredBy].replace(/（.*/, '')} が答えました`,
+              : `混雑か回数の上限のため、${CAMERA_AI_MODELS[answeredBy].replace(/（.*/, '')} が答えました`,
         });
         return true;
       } catch (error) {

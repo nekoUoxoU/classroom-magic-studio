@@ -12,6 +12,7 @@ import {
   type CameraEasing,
 } from './cameraAnimation';
 import { CAMERA_REPLY_SCHEMA, applyPlan, describeForPlan, framingPose, parseReply } from './cameraPlan';
+import { quotaMessage } from './cameraAiClient';
 import { autoTimeAnimation, comfortableSeconds } from './cameraTiming';
 import type { CameraPose } from './types';
 
@@ -216,4 +217,13 @@ test('a given total length is met exactly, sharing the time between the moves', 
   // A long standstill left over at the end is not carried along.
   const idle = autoTimeAnimation({ ...s, cues: [], duration: 60 }, { totalSec: 20 });
   assert.ok(Math.abs(20 - idle.keys.at(-1)!.time - 2) < 0.02);
+});
+
+test('used-up requests: says how long to wait, or that the day is used up', () => {
+  const minute = '{"error":{"message":"Please retry in 23.4s.","details":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},{"retryDelay":"23s"}]}}';
+  const day = '{"error":{"message":"Quota exceeded. Please retry in 40s.","details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}}';
+  assert.match(quotaMessage([day, minute]), /約24秒/);
+  assert.match(quotaMessage(['{"retryDelay":"7s"}']), /約7秒/);
+  assert.match(quotaMessage([day, day]), /今日の無料枠を使い切りました（429）。(今日|明日)の\d+時/);
+  assert.match(quotaMessage(['quota']), /1〜2分/);
 });
