@@ -19,7 +19,9 @@ import {
   createSampleAnimation,
   newAnimationId,
   normalizeAnimation,
+  reframeKey,
   roundTime,
+  sampleZoom,
   timeForNewKey,
   type CueKind,
 } from './studio/cameraAnimation';
@@ -1154,11 +1156,13 @@ export default function App() {
     (id: string) => {
       const pose = engineApiRef.current?.getCurrentPose();
       if (!pose) return;
-      const { position, target, fov } = createKey(pose, 0);
-      updateAnimation((a) => ({
-        ...a,
-        keys: a.keys.map((k) => (k.id === id ? { ...k, position, target, fov } : k)),
-      }));
+      updateAnimation((a) => {
+        const k = a.keys.find((x) => x.id === id);
+        // Where アップ / ルーズ is at work, the view on screen has it in its angle already.
+        const zoomed = k !== undefined && Math.abs(sampleZoom(a.zooms, k.time) - 1) > 0.005;
+        const { position, target, fov } = pose;
+        return reframeKey(a, id, zoomed ? { position, target } : { position, target, fov });
+      });
       setNotice('通過点を今の視点に更新しました');
     },
     [updateAnimation],
@@ -1526,6 +1530,7 @@ export default function App() {
             onSeek={handleSeekAnimation}
             onAddKey={handleAddCameraKey}
             onOverwriteKey={handleOverwriteCameraKey}
+            circle={computeCameraPoseForMode('overhead', 40, computeRitualFramingOffset(state.scene)).target}
             onAddSample={() =>
               animationStore.add(createSampleAnimation(computeRitualFramingOffset(state.scene)))
             }

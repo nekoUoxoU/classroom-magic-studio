@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Crosshair, FilePlus2, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, Crosshair, Move3d, FilePlus2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   ANIMATION_MAX_SEC,
   ANIMATION_MIN_SEC,
@@ -12,6 +12,7 @@ import {
   ZOOM_MIN,
   createAnimation,
   newAnimationId,
+  reframeKey,
   roundTime,
   samplePath,
   type AnimationStart,
@@ -20,11 +21,15 @@ import {
   type CameraKey,
   type CameraPathKind,
   type CueKind,
+  type KeyFraming,
   type OrbitDirection,
   type StartChoice,
+  type Vec3,
 } from '../studio/cameraAnimation';
 import { CLASSROOM_DESK_COLUMNS, CLASSROOM_DESK_ROWS, RITUAL_DESK_POS } from '../studio/presets';
 import type { AnimationStatus } from './CameraAnimationDock';
+import { CameraKeyEditor } from './CameraKeyEditor';
+import { NumberField, SMALL_BUTTON } from './panelControls';
 import { RecordSection, type RecordSectionProps } from './RecordSection';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
@@ -34,6 +39,8 @@ interface PanelProps {
   onSeek: (time: number) => void;
   onAddKey: () => void;
   onOverwriteKey: (id: string) => void;
+  /** The magic circle (m). */
+  circle: Vec3;
   onAddSample: () => void;
   /** The AI chat and the automatic timing. */
   ai: React.ReactNode;
@@ -42,8 +49,6 @@ interface PanelProps {
 
 const SELECT =
   'w-full min-w-0 rounded-md border border-white/12 bg-[#0d1016] px-2 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#e5a93c]';
-const SMALL_BUTTON =
-  'flex items-center justify-center gap-1 rounded-md border border-white/10 bg-[#171b24] px-2 py-1.5 text-[11px] text-zinc-200 hover:border-white/25 hover:text-white cursor-pointer whitespace-nowrap';
 
 /** Settings of the camera animation: routes, framings, アップ/ルーズ, cues, start and recording. */
 export const CameraAnimationPanel: React.FC<PanelProps> = ({
@@ -52,6 +57,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   onSeek,
   onAddKey,
   onOverwriteKey,
+  circle,
   onAddSample,
   ai,
   record,
@@ -71,6 +77,23 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
 
   const editKey = (id: string, patch: Partial<CameraKey>) =>
     update((a) => ({ ...a, keys: a.keys.map((k) => (k.id === id ? { ...k, ...patch } : k)) }));
+
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const openKey = (id: string, scrollToIt: boolean) => {
+    const k = animation.keys.find((x) => x.id === id);
+    if (!k) return;
+    if (scrollToIt) setSelected({ track: 'key', id });
+    setEditingKey(id);
+    onSeek(k.time);
+  };
+  /** Changes a framing with its moment on screen, so the picture shows the change. */
+  const reframe = (id: string, change: Partial<KeyFraming>) => {
+    const k = animation.keys.find((x) => x.id === id);
+    if (!k) return;
+    const status = getStatus();
+    if (!status.active || status.playing || Math.abs(status.time - k.time) > 0.005) onSeek(k.time);
+    update((a) => reframeKey(a, id, change));
+  };
 
   const addZoom = () => {
     const id = newAnimationId('zoom');
@@ -158,7 +181,16 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
 
       <div className="space-y-2 border-t border-white/10 pt-3">
         <Heading>上から見たルート</Heading>
-        <RouteMap animation={animation} getStatus={getStatus} />
+        <RouteMap
+          animation={animation}
+          getStatus={getStatus}
+          editing={editingKey}
+          onPick={(id) => openKey(id, false)}
+          onReframe={reframe}
+        />
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          番号の点をドラッグすると、カメラの位置が動きます。＋は、選んだ点のカメラが見ている場所です。
+        </p>
       </div>
 
       <div className="space-y-2 border-t border-white/10 pt-3">
@@ -181,7 +213,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-semibold text-zinc-100 cursor-pointer"
                 >
                   <Crosshair className="h-3.5 w-3.5 shrink-0 text-[#e5a93c]" aria-hidden="true" />
-                  {i === 0 ? '開始' : last ? '停止' : `通過 ${i}`}
+                  {i + 1}. {i === 0 ? '開始' : last ? '停止' : '通過'}
                 </button>
                 <NumberField
                   label={`通過点${i + 1}の時刻`}
@@ -191,9 +223,6 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   max={ANIMATION_MAX_SEC}
                   onCommit={(time) => editKey(k.id, { time })}
                 />
-                <RowButton label="今の視点で上書き" onClick={() => onOverwriteKey(k.id)}>
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                </RowButton>
                 <RowButton
                   label="この通過点を削除"
                   onClick={() => update((a) => ({ ...a, keys: a.keys.filter((x) => x.id !== k.id) }))}
@@ -201,6 +230,20 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </RowButton>
               </div>
+              {editingKey === k.id ? (
+                <CameraKeyEditor
+                  cameraKey={k}
+                  circle={circle}
+                  onChange={(change) => reframe(k.id, change)}
+                  onUseView={() => onOverwriteKey(k.id)}
+                  onDone={() => setEditingKey(null)}
+                />
+              ) : (
+                <button type="button" className={`${SMALL_BUTTON} mt-2 w-full`} onClick={() => openKey(k.id, true)}>
+                  <Move3d className="h-3.5 w-3.5 text-[#e5a93c]" aria-hidden="true" />
+                  カメラの位置を編集
+                </button>
+              )}
               {!last && (
                 <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-white/8 pt-2">
                   <Choice<CameraPathKind>
@@ -445,49 +488,50 @@ function Choice<T extends string>({
   );
 }
 
-/** Number typed by hand; taken over on Enter or when leaving the field. */
-export const NumberField: React.FC<{
-  label: string;
-  unit: string;
-  value: number;
-  min: number;
-  max: number;
-  onCommit: (value: number) => void;
-}> = ({ label, unit, value, min, max, onCommit }) => {
-  const [text, setText] = useState<string | null>(null);
-  const commit = () => {
-    const n = parseFloat(text ?? '');
-    if (Number.isFinite(n) && n !== value) onCommit(Math.min(max, Math.max(min, n)));
-    setText(null);
-  };
-  return (
-    <span className="flex shrink-0 items-center gap-1 text-[11px] text-zinc-400">
-      <input
-        type="number"
-        aria-label={label}
-        value={text ?? String(value)}
-        min={min}
-        max={max}
-        step={0.1}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-        className="w-14 rounded-md border border-white/12 bg-[#0d1016] px-1.5 py-1 text-right font-mono-tabular text-xs text-zinc-100 focus:border-[#e5a93c] focus:outline-none"
-      />
-      {unit}
-    </span>
-  );
-};
-
 // Room outline seen from above (m): windows on the left, chalkboard at the top.
 const ROOM_HALF_X = 4.8;
 const ROOM_HALF_Z = 6.3;
 
 /** Floor plan with the path, a dot per second and the camera at the playhead. */
-const RouteMap: React.FC<{ animation: CameraAnimation; getStatus: () => AnimationStatus }> = ({
-  animation,
-  getStatus,
-}) => {
+const RouteMap: React.FC<{
+  animation: CameraAnimation;
+  getStatus: () => AnimationStatus;
+  editing: string | null;
+  onPick: (id: string) => void;
+  onReframe: (id: string, change: Partial<KeyFraming>) => void;
+}> = ({ animation, getStatus, editing, onPick, onReframe }) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  /** Dragging a camera, or the spot it looks at; `grab`: from the pointer to the point (m). */
+  const dragRef = useRef<{ id: string; field: 'position' | 'target'; grab: [number, number] } | null>(null);
+  const floorPoint = (e: React.PointerEvent): [number, number] | null => {
+    const matrix = svgRef.current?.getScreenCTM();
+    if (!matrix) return null;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+    return [p.x, p.y];
+  };
+  const dragProps = (k: CameraKey, field: 'position' | 'target') => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      const p = floorPoint(e);
+      if (e.button !== 0 || !p) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { id: k.id, field, grab: [k[field][0] - p[0], k[field][2] - p[1]] };
+      if (editing !== k.id) onPick(k.id);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const d = dragRef.current;
+      const p = floorPoint(e);
+      if (!d || !p || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      const limit = field === 'position' ? [4.6, 6] : [4.8, 6.3];
+      const x = Math.min(limit[0], Math.max(-limit[0], p[0] + d.grab[0]));
+      const z = Math.min(limit[1], Math.max(-limit[1], p[1] + d.grab[1]));
+      onReframe(d.id, { [field]: [x, k[field][1], z] });
+    },
+    onPointerUp: () => (dragRef.current = null),
+    onPointerCancel: () => (dragRef.current = null),
+    className: 'cursor-move touch-none',
+  });
+  const edited = animation.keys.find((k) => k.id === editing);
   const markerRef = useRef<SVGGElement>(null);
   const readoutRef = useRef<HTMLParagraphElement>(null);
   const { path, seconds } = useMemo(() => {
@@ -532,6 +576,7 @@ const RouteMap: React.FC<{ animation: CameraAnimation; getStatus: () => Animatio
   return (
     <div>
       <svg
+        ref={svgRef}
         viewBox={`${-ROOM_HALF_X} ${-ROOM_HALF_Z} ${ROOM_HALF_X * 2} ${ROOM_HALF_Z * 2}`}
         role="img"
         aria-label="教室を上から見たカメラの通り道"
@@ -570,7 +615,7 @@ const RouteMap: React.FC<{ animation: CameraAnimation; getStatus: () => Animatio
             <g key={t}>
               <line x1={x} y1={z} x2={x + (dx / l) * 0.32} y2={z + (dz / l) * 0.32} stroke="#f3c46b" strokeWidth={0.04} />
               <circle cx={x} cy={z} r={0.08} fill="#f3c46b" />
-              {t % 5 === 0 && (
+              {t % 5 === 0 && t > 0 && (
                 <text x={x + 0.14} y={z - 0.14} fontSize={0.34} fill="#e4e4e7">
                   {t}秒
                 </text>
@@ -578,10 +623,47 @@ const RouteMap: React.FC<{ animation: CameraAnimation; getStatus: () => Animatio
             </g>
           );
         })}
-        <g ref={markerRef}>
+        {edited && (
+          <line
+            x1={edited.position[0]}
+            y1={edited.position[2]}
+            x2={edited.target[0]}
+            y2={edited.target[2]}
+            stroke="#7dd3fc"
+            strokeWidth={0.04}
+            strokeDasharray="0.12 0.1"
+          />
+        )}
+        <g ref={markerRef} className="pointer-events-none">
           <path d="M0 0 L0.9 -0.42 L0.9 0.42 Z" fill="#fb7185" opacity={0.35} />
           <circle r={0.15} fill="#fb7185" />
         </g>
+        {animation.keys.map((k, i) => (
+          <g key={k.id} aria-label={`通過点${i + 1}の位置`} {...dragProps(k, 'position')}>
+            <circle cx={k.position[0]} cy={k.position[2]} r={0.42} fill="transparent" />
+            <circle
+              cx={k.position[0]}
+              cy={k.position[2]}
+              r={0.25}
+              fill={k.id === editing ? '#7dd3fc' : '#e5a93c'}
+              stroke="#0d1016"
+              strokeWidth={0.05}
+            />
+            <text x={k.position[0]} y={k.position[2] + 0.12} fontSize={0.34} fontWeight={700} fill="#0d1016" textAnchor="middle">
+              {i + 1}
+            </text>
+          </g>
+        ))}
+        {edited && (
+          <g aria-label="見ている場所" {...dragProps(edited, 'target')}>
+            <circle cx={edited.target[0]} cy={edited.target[2]} r={0.24} fill="transparent" />
+            <path
+              d={`M${edited.target[0] - 0.22} ${edited.target[2]}h0.44M${edited.target[0]} ${edited.target[2] - 0.22}v0.44`}
+              stroke="#7dd3fc"
+              strokeWidth={0.09}
+            />
+          </g>
+        )}
       </svg>
       <p ref={readoutRef} className="mt-1.5 text-center font-mono-tabular text-[11px] text-zinc-300" />
     </div>

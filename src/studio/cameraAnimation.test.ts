@@ -9,6 +9,9 @@ import {
   normalizeAnimation,
   orbitTurn,
   resolveStart,
+  keyDistance,
+  moveKeyToDistance,
+  reframeKey,
   sampleCamera,
   samplePath,
   sampleZoom,
@@ -222,4 +225,32 @@ test('overhead framing keeps the desk upright (top of the picture towards the ch
   const p = computeCameraPoseForMode('overhead', 40);
   const s = samplePath(anim({ keys: [createKey(p, 0)] }), 0)!;
   assert.ok(s.up[2] < -0.99);
+});
+
+test('a key gets a new framing inside the room; a held picture moves as one', () => {
+  const a = anim({
+    duration: 10,
+    keys: [key(0, [2, 2, 2]), key(3, [1, 1.5, 2], { path: 'straight' }), key(5, [1, 1.5, 2]), key(8, [0, 2, 1])],
+  });
+  const b = reframeKey(a, a.keys[2].id, { position: [9, 9, -9] });
+  assert.deepEqual(b.keys[1].position, [4.6, 3, -6]);
+  assert.deepEqual(b.keys[2].position, [4.6, 3, -6]);
+  assert.deepEqual([b.keys[0], b.keys[3]], [a.keys[0], a.keys[3]]);
+  assert.deepEqual(b.keys.map((k) => k.time), a.keys.map((k) => k.time));
+  // The camera cannot sit on the very spot it looks at.
+  assert.equal(reframeKey(a, a.keys[0].id, { position: [0, 1, 0] }), a);
+  // Two equal framings that are not a hold can be pulled apart.
+  const twins = anim({ duration: 5, keys: [key(0, [2, 2, 2]), key(3, [2, 2, 2])] });
+  assert.deepEqual(reframeKey(twins, twins.keys[1].id, { fov: 30 }).keys.map((k) => k.fov), [40, 30]);
+});
+
+test('changing the distance keeps the angle and stops at the walls', () => {
+  const k = key(0, [2, 2, 1]);
+  const angle = (p: Vec3) => [p[0], p[1] - 1, p[2]].map((v) => v / Math.hypot(p[0], p[1] - 1, p[2]));
+  for (const distance of [0.01, 0.5, 2, 50]) {
+    const p = moveKeyToDistance(k, distance);
+    angle(p).forEach((v, i) => assert.ok(Math.abs(v - angle(k.position)[i]) < 1e-9));
+    assert.ok(Math.abs(p[0]) <= 4.6 + 1e-9 && p[1] <= 3 + 1e-9);
+  }
+  assert.ok(Math.abs(keyDistance({ ...k, position: moveKeyToDistance(k, 2) }) - 2) < 1e-9);
 });

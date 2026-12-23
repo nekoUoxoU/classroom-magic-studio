@@ -3,7 +3,7 @@ import { Check, Copy, KeyRound, Play, Send, Settings2, Square, Timer, Undo2 } fr
 import { CAMERA_AI_MODELS, CameraAiError, type CameraAiModel } from '../studio/cameraAiClient';
 import { PACE_LABELS, autoTimeAnimation, type CameraPace } from '../studio/cameraTiming';
 import { ANIMATION_MAX_SEC, ANIMATION_MIN_SEC } from '../studio/cameraAnimation';
-import { NumberField } from './CameraAnimationPanel';
+import { NumberField, SMALL_BUTTON } from './panelControls';
 import type { CameraAi, ChatLine } from './useCameraAi';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
@@ -15,8 +15,6 @@ interface AiSectionProps {
 
 const FIELD =
   'w-full min-w-0 rounded-md border border-white/12 bg-[#0d1016] px-2 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#e5a93c]';
-const SMALL_BUTTON =
-  'flex items-center justify-center gap-1 rounded-md border border-white/10 bg-[#171b24] px-2 py-1.5 text-[11px] text-zinc-200 hover:border-white/25 hover:text-white cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
 
 const EXAMPLES = [
   'ゆっくり回り込みながら被写体にズームする',

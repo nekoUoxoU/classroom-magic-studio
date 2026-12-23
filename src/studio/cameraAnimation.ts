@@ -532,6 +532,64 @@ export function createKey(pose: CameraPose, time: number): CameraKey {
   };
 }
 
+export type KeyFraming = Pick<CameraKey, 'position' | 'target' | 'fov'>;
+
+/** How far the camera may go (m from the middle of the room, and height); as in the live view. */
+const ROOM_LIMITS = { x: 4.6, z: 6, yMin: 0.26, yMax: 3 };
+/** Closer than this to what it looks at, the camera has no direction left (m). */
+const MIN_REACH = 0.15;
+
+const intoRoom = ([x, y, z]: Vec3): Vec3 => [
+  clamp(x, -ROOM_LIMITS.x, ROOM_LIMITS.x),
+  clamp(y, ROOM_LIMITS.yMin, ROOM_LIMITS.yMax),
+  clamp(z, -ROOM_LIMITS.z, ROOM_LIMITS.z),
+];
+
+export const keyDistance = (key: KeyFraming) => len(sub(key.position, key.target));
+
+/** The camera moved along its line of sight; it stops at the walls, so the angle stays. */
+export function moveKeyToDistance(key: KeyFraming, distance: number): Vec3 {
+  const direction = mul(sub(key.position, key.target), 1 / Math.max(1e-6, keyDistance(key)));
+  let reach = distance;
+  const limits: Vec3 = [ROOM_LIMITS.x, 0, ROOM_LIMITS.z];
+  direction.forEach((d, i) => {
+    if (Math.abs(d) < 1e-6) return;
+    const wall = i === 1 ? (d > 0 ? ROOM_LIMITS.yMax : ROOM_LIMITS.yMin) : Math.sign(d) * limits[i];
+    reach = Math.min(reach, Math.max(MIN_REACH, (wall - key.target[i]) / d));
+  });
+  return add(key.target, mul(direction, Math.max(MIN_REACH, reach)));
+}
+
+/**
+ * Gives a key another framing. A picture that is held still (two equal keys joined by a straight
+ * line) moves as one, so the camera does not start to drift there.
+ */
+export function reframeKey(
+  animation: CameraAnimation,
+  id: string,
+  change: Partial<KeyFraming>,
+): CameraAnimation {
+  const { keys } = animation;
+  const at = keys.findIndex((k) => k.id === id);
+  if (at < 0) return animation;
+  const held = (i: number) => keys[i].path === 'straight' && isSameFraming(keys[i], keys[i + 1]);
+  let first = at;
+  let last = at;
+  while (first > 0 && held(first - 1)) first--;
+  while (last < keys.length - 1 && held(last)) last++;
+  const v = (p: Vec3): Vec3 => [round(p[0], 4), round(p[1], 4), round(p[2], 4)];
+  const framing: KeyFraming = {
+    position: v(intoRoom(change.position ?? keys[at].position)),
+    target: v(change.target ?? keys[at].target),
+    fov: clamp(change.fov ?? keys[at].fov, 10, 100),
+  };
+  if (keyDistance(framing) < MIN_REACH) return animation;
+  return {
+    ...animation,
+    keys: keys.map((k, i) => (i >= first && i <= last ? { ...k, ...framing } : k)),
+  };
+}
+
 /**
  * Where a newly registered framing goes: at the playhead, or a few seconds after the last key
  * when the playhead already sits on a key (so "frame, add, frame, add" just works).
