@@ -446,7 +446,7 @@ function Choice<T extends string>({
 }
 
 /** Number typed by hand; taken over on Enter or when leaving the field. */
-const NumberField: React.FC<{
+export const NumberField: React.FC<{
   label: string;
   unit: string;
   value: number;

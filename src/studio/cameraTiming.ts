@@ -1,5 +1,6 @@
 import {
   ANIMATION_MAX_SEC,
+  ANIMATION_MIN_SEC,
   isSameFraming,
   normalizeAnimation,
   samplePath,
@@ -73,46 +74,71 @@ export function comfortableSeconds(
   return Math.round(clamp(seconds, 1, 40) * 10) / 10;
 }
 
+/** The picture may stand this long after the last move, unless something still happens there (s). */
+const MAX_TAIL_SEC = 2;
+/** Moves squeezed below this share of their calm length take the holds down with them. */
+const MIN_MOVE_SHARE = 0.4;
+
 /**
- * Chooses the seconds between all keys. Holds keep their length; zooms and cues move along, so
- * something set half-way between two keys is still half-way between them.
+ * Chooses the seconds between all keys: at a pace, or so that the whole video lasts `totalSec`.
+ * Holds keep their length where they can; zooms and cues move along, so something set half-way
+ * between two keys is still half-way between them.
  */
-export function autoTimeAnimation(animation: CameraAnimation, pace: CameraPace): CameraAnimation {
+export function autoTimeAnimation(
+  animation: CameraAnimation,
+  timing: CameraPace | { totalSec: number },
+): CameraAnimation {
   const { keys } = animation;
   if (keys.length < 2) return animation;
-  const times = [keys[0].time];
-  for (let i = 1; i < keys.length; i++) {
-    const a = keys[i - 1];
-    const b = keys[i];
+  const pace = typeof timing === 'string' ? timing : 'normal';
+  const steps = keys.slice(1).map((b, n) => {
+    const a = keys[n];
+    if (isSameFraming(a, b)) return { hold: true, sec: b.time - a.time };
     let octaves = 0;
-    animation.zooms.forEach((z, n) => {
+    animation.zooms.forEach((z, k) => {
       const middle = z.time + z.duration / 2;
       if (middle < a.time || middle >= b.time) return;
-      octaves += Math.abs(Math.log2(z.zoom / (animation.zooms[n - 1]?.zoom ?? 1)));
+      octaves += Math.abs(Math.log2(z.zoom / (animation.zooms[k - 1]?.zoom ?? 1)));
     });
-    times.push(
-      times[i - 1] +
-        (isSameFraming(a, b) ? b.time - a.time : comfortableSeconds(a, b, pace, octaves)),
-    );
+    return { hold: false, sec: comfortableSeconds(a, b, pace, octaves) };
+  });
+  const lead = keys[0].time;
+  const lastTime = keys[keys.length - 1].time;
+  const busyAfter =
+    animation.cues.some((c) => c.time > lastTime) ||
+    animation.zooms.some((z) => z.time + z.duration > lastTime + 0.01);
+  const rest = Math.max(0, animation.duration - lastTime);
+  const tail = busyAfter ? rest : Math.min(rest, MAX_TAIL_SEC);
+
+  const sum = (hold: boolean) => steps.reduce((t, s) => t + (s.hold === hold ? s.sec : 0), 0);
+  const moves = sum(false);
+  const still = lead + sum(true) + tail;
+  const total =
+    typeof timing === 'string'
+      ? Math.min(ANIMATION_MAX_SEC, still + moves)
+      : clamp(timing.totalSec, ANIMATION_MIN_SEC, ANIMATION_MAX_SEC);
+  let moveScale = moves > 0 ? (total - still) / moves : 1;
+  let stillScale = 1;
+  if (moves === 0 || moveScale < MIN_MOVE_SHARE) {
+    // No room for the holds at full length: everything shrinks evenly.
+    moveScale = total / (still + moves);
+    stillScale = moveScale;
   }
-  // Too long to fit: everything shrinks evenly.
-  const end = times[times.length - 1];
-  const tail = Math.max(0, animation.duration - keys[keys.length - 1].time);
-  const fit = Math.min(1, (ANIMATION_MAX_SEC - tail - times[0]) / (end - times[0]));
-  const fitted = times.map((t) => times[0] + (t - times[0]) * fit);
+  const fitted = [lead * stillScale];
+  steps.forEach((s, n) => fitted.push(fitted[n] + s.sec * (s.hold ? stillScale : moveScale)));
 
   const move = (t: number): number => {
-    if (t <= keys[0].time) return t;
+    if (t <= lead) return t * stillScale;
     for (let i = 1; i < keys.length; i++) {
       if (t > keys[i].time) continue;
       const u = (t - keys[i - 1].time) / (keys[i].time - keys[i - 1].time);
       return fitted[i - 1] + (fitted[i] - fitted[i - 1]) * u;
     }
-    return fitted[fitted.length - 1] + (t - keys[keys.length - 1].time);
+    return fitted[fitted.length - 1] + (t - lastTime) * stillScale;
   };
   return normalizeAnimation({
     ...animation,
-    duration: fitted[fitted.length - 1] + tail,
+    duration: total,
     keys: keys.map((k, i) => ({ ...k, time: fitted[i] })),
     zooms: animation.zooms.map((z) => ({
       ...z,

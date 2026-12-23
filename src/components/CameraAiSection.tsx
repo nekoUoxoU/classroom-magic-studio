@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, Play, Send, Settings2, Square, Timer, Undo2 } from 'lucide-react';
 import { CAMERA_AI_MODELS, CameraAiError, type CameraAiModel } from '../studio/cameraAiClient';
 import { PACE_LABELS, autoTimeAnimation, type CameraPace } from '../studio/cameraTiming';
+import { ANIMATION_MAX_SEC, ANIMATION_MIN_SEC } from '../studio/cameraAnimation';
+import { NumberField } from './CameraAnimationPanel';
 import type { CameraAi } from './useCameraAi';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
@@ -25,7 +27,8 @@ const EXAMPLES = [
 /** Automatic timing, and the chat that writes camera work from words. */
 export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFromStart }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pace, setPace] = useState<CameraPace>('normal');
+  const [pace, setPace] = useState<CameraPace | 'total'>('normal');
+  const [totalSec, setTotalSec] = useState(15);
   const canTime = store.current.keys.length > 1;
   return (
     <div className="space-y-4 border-t border-white/10 pt-3">
@@ -33,9 +36,9 @@ export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFro
         <h3 className="text-xs font-semibold text-zinc-200">秒数を自動で決める</h3>
         <div className="flex gap-1.5">
           <select
-            aria-label="動きのテンポ"
+            aria-label="秒数の決め方"
             value={pace}
-            onChange={(e) => setPace(e.target.value as CameraPace)}
+            onChange={(e) => setPace(e.target.value as CameraPace | 'total')}
             className={FIELD}
           >
             {(Object.keys(PACE_LABELS) as CameraPace[]).map((id) => (
@@ -43,12 +46,28 @@ export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFro
                 {PACE_LABELS[id]}
               </option>
             ))}
+            <option value="total">全体の長さを指定</option>
           </select>
+          {pace === 'total' && (
+            <NumberField
+              label="動画全体の長さ"
+              unit="秒"
+              value={totalSec}
+              min={ANIMATION_MIN_SEC}
+              max={ANIMATION_MAX_SEC}
+              onCommit={setTotalSec}
+            />
+          )}
           <button
             type="button"
             className={SMALL_BUTTON}
             disabled={!canTime}
-            onClick={() => store.applyStep(autoTimeAnimation(store.current, pace), '秒数の自動調整')}
+            onClick={() => 
+              store.applyStep(
+                autoTimeAnimation(store.current, pace === 'total' ? { totalSec } : pace),
+                '秒数の自動調整',
+              )
+            }
           >
             <Timer className="h-3.5 w-3.5 text-[#e5a93c]" aria-hidden="true" />
             自動で決める
@@ -56,7 +75,9 @@ export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFro
         </div>
         <p className="text-[11px] leading-relaxed text-zinc-400">
           {canTime
-            ? '移動の距離や回る角度、寄りの強さから、見やすい秒数にします。演出も一緒に動きます。'
+            ? pace === 'total'
+              ? '動画がちょうどこの長さになるように、各区間へ見やすい割合で配ります。演出も一緒に動きます。'
+              : '移動の距離や回る角度、寄りの強さから、見やすい秒数にします。演出も一緒に動きます。'
             : '通過点を2つ以上置くと使えます。'}
         </p>
       </div>

@@ -192,3 +192,28 @@ test('the camera comes to rest before a hold', () => {
   const p = sampleCamera(a, 2.95)!.position;
   assert.ok(Math.hypot(p[0] + 1, p[1] - 2, p[2] - 3) < 0.01);
 });
+
+test('a given total length is met exactly, sharing the time between the moves', () => {
+  const s = createSampleAnimation(O);
+  const held = normalizeAnimation({
+    ...s,
+    keys: [...s.keys, { ...s.keys[3], id: 'held', time: 15 }],
+  });
+  for (const base of [s, held]) {
+    const natural = autoTimeAnimation(base, 'normal');
+    for (const totalSec of [3, 8, 15, 30, 120, 300]) {
+      const a = autoTimeAnimation(base, { totalSec });
+      assert.equal(a.duration, totalSec);
+      assert.ok(a.keys.at(-1)!.time <= totalSec);
+      assert.ok(a.cues.every((c) => c.time <= totalSec));
+      const share = (x: CameraAnimation) =>
+        (x.keys[1].time - x.keys[0].time) / (x.keys[3].time - x.keys[0].time);
+      assert.ok(Math.abs(share(a) - share(natural)) < 0.02);
+    }
+  }
+  const long = autoTimeAnimation(held, { totalSec: 40 });
+  assert.ok(Math.abs(long.keys[4].time - long.keys[3].time - 1) < 0.02);
+  // A long standstill left over at the end is not carried along.
+  const idle = autoTimeAnimation({ ...s, cues: [], duration: 60 }, { totalSec: 20 });
+  assert.ok(Math.abs(20 - idle.keys.at(-1)!.time - 2) < 0.02);
+});
