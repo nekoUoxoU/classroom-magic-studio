@@ -209,10 +209,6 @@ export class StudioEngine {
   private readonly dynRes = createDynResState();
   /** Pixel ratio the renderer currently uses (= currentPixelRatio x dynamic scale). */
   private appliedPixelRatio = 1;
-  private controlsActive = false;
-  private readonly lastCamPos = new THREE.Vector3();
-  private readonly lastCamQuat = new THREE.Quaternion();
-  private lastCamFov = 0;
 
   // Camera transition state
   private transitionActive = false;
@@ -375,11 +371,7 @@ export class StudioEngine {
       if (this.transitionActive) {
         this.transitionActive = false;
       }
-      this.controlsActive = true;
       this.callbacks.onCameraUserMove?.();
-    });
-    this.controls.addEventListener('end', () => {
-      this.controlsActive = false;
     });
     this.mouseOrbit = new MouseOrbit(this.camera, this.controls, canvas, (active) =>
       this.callbacks.onMouseOrbitChange?.(active),
@@ -573,19 +565,6 @@ export class StudioEngine {
     const ratio = this.currentPixelRatio * this.currentRenderScale();
     if (ratio === this.appliedPixelRatio) return;
     this.applyPixelRatio(width, height, ratio);
-  }
-
-  /** True while the camera moved since the last frame (drag, zoom, damping, transitions). */
-  private cameraMovedThisFrame(): boolean {
-    const cam = this.camera;
-    const moved =
-      cam.position.distanceToSquared(this.lastCamPos) > 1e-10 ||
-      1 - Math.abs(cam.quaternion.dot(this.lastCamQuat)) > 1e-10 ||
-      cam.fov !== this.lastCamFov;
-    this.lastCamPos.copy(cam.position);
-    this.lastCamQuat.copy(cam.quaternion);
-    this.lastCamFov = cam.fov;
-    return moved;
   }
 
   /** Embers, the flash or an appear / disappear animation are running. */
@@ -2343,14 +2322,12 @@ export class StudioEngine {
     this.clampCameraInsideRoom();
     this.updateCandleFlicker(dt);
     this.updateWindowsAndCurtainWind(dt);
-    // Dynamic resolution (light-weight mode): lower while the camera moves or the frame
-    // rate drops during the effects, full again once things are still.
-    const camMoved = this.cameraMovedThisFrame();
+    // Dynamic resolution (light-weight mode): lower while the frame rate drops
+    // during the magic effects, full again once they end. Never lowered by camera moves.
     if (this.lightweight) {
       // Wall-clock time (the animation dt is capped), so its timers are real seconds.
       const changed = stepDynRes(this.dynRes, {
         dt: wallDt,
-        interacting: this.controlsActive || this.transitionActive || camMoved,
         effectsActive: this.magicEffectsActive(),
       });
       if (changed) this.applyRenderScale();
