@@ -8,6 +8,7 @@ import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../st
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
 import { StudioOrbitControls } from './StudioOrbitControls';
+import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -261,6 +262,8 @@ export class StudioEngine {
   /** Visible casters the wind sways (curtains, trees), collected with the checksum. */
   private readonly sunShadowMoving: THREE.Mesh[] = [];
   private readonly sunShadowCache: SunShadowCache;
+  /** Draws the students' desks and chairs (not the ritual ones) part by part, all copies at once. */
+  private readonly deskMirror: InstancedMirror;
   /** Live frame rate for the on-screen meter (wall-clock, averaged over ~1 s). */
   private perfWindowStartMs = performance.now();
   private perfWindowFrames = 0;
@@ -469,6 +472,14 @@ export class StudioEngine {
     // Apply initial state (initializes 14:9 parchment paper, magic circle, sliding windows, wind & lights)
     this.applyState(initialState);
     this.updateWindowsAndCurtainWind(0);
+
+    this.deskMirror = new InstancedMirror(() =>
+      [...this.classroom.deskSlots, ...this.classroom.chairSlots]
+        .filter((s) => !s.isRitual)
+        .flatMap((s) => [s.defaultGroup, s.customAnchor]),
+    );
+    this.scene.add(this.deskMirror.root);
+    this.updateDeskMirror();
 
     // Pre-compile shaders on GPU, hidden effects (smoke, embers, flash) included, so nothing
     // stutters on the first frame or when an effect first appears
@@ -1375,6 +1386,7 @@ export class StudioEngine {
     assetId: string | null,
     options: { rotateWidthToZ?: boolean; disableTransparentShadows?: boolean } = {},
   ): { applied: boolean; scale?: [number, number, number]; dims?: [number, number, number] } {
+    this.deskMirror.invalidate();
     const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
     if (!record) {
       for (const s of slotAnchors) {
@@ -1725,6 +1737,7 @@ export class StudioEngine {
   private firstSurfaceDistance(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
     const rc = this.surfaceRaycaster;
     rc.set(origin, dir);
+    rc.layers.enable(MIRRORED_LAYER);
     rc.camera = this.camera; // sprites / lines need it to raycast
     rc.near = 0;
     rc.far = 4;
@@ -2055,6 +2068,13 @@ export class StudioEngine {
     }
   }
 
+  /** World matrices first: the mirror and the shadow checksum both read them. */
+  private updateDeskMirror(): void {
+    this.scene.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+    this.deskMirror.update(this.camera);
+  }
+
   private renderCurrentFrame(dt = 0): void {
     const qCfg =
       QUALITY_CONFIGS[this.state.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
@@ -2136,6 +2156,7 @@ export class StudioEngine {
     const shadowMap = this.renderer.shadowMap;
     const prevAutoUpdate = shadowMap.autoUpdate;
     shadowMap.autoUpdate = false;
+    this.updateDeskMirror();
     const shadowPlan = shadowsActive ? this.updateSunShadowPlan() : 'none';
     this.sunShadowCache.prepare(shadowPlan, this.sunShadowMoving);
     shadowMap.needsUpdate = shadowPlan !== 'none';
@@ -2149,6 +2170,8 @@ export class StudioEngine {
   private readonly accumulateShadowCaster = (o: THREE.Object3D): void => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !mesh.castShadow) return;
+    // Copies: their originals are counted, and their data also changes with the view.
+    if (mesh.parent === this.deskMirror.root) return;
     if (SunShadowCache.isMoving(mesh)) this.sunShadowMoving.push(mesh);
     const e = mesh.matrixWorld.elements;
     const k = ++this.sunShadowCount;
@@ -2166,7 +2189,6 @@ export class StudioEngine {
    * while wind moves the curtains or trees (vertex animation the checksum cannot see).
    */
   private updateSunShadowPlan(): SunShadowPlan {
-    this.scene.updateMatrixWorld();
     this.sunShadowAcc = 0;
     this.sunShadowCount = 0;
     this.sunShadowMoving.length = 0;
@@ -2319,6 +2341,7 @@ export class StudioEngine {
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.deskMirror.dispose();
     this.sunShadowCache.dispose();
     this.postProcess.dispose();
     this.volumetricRig.dispose();
