@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
+import { MouseOrbit } from './MouseOrbit';
 import { StudioOrbitControls } from './StudioOrbitControls';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -153,6 +154,8 @@ function detectSoftwareWebGL(): boolean {
 
 export interface StudioEngineCallbacks {
   onCameraUserMove?: () => void;
+  /** Button-free orbiting (right click) was entered or left. */
+  onMouseOrbitChange?: (active: boolean) => void;
   onMagicImageError?: (msg: string) => void;
   onPaperImageError?: (msg: string) => void;
   onMagicBurnChange?: (burnState: MagicBurnRuntimeState) => void;
@@ -172,6 +175,7 @@ export class StudioEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: StudioOrbitControls;
+  private mouseOrbit: MouseOrbit;
   private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
   private textures: TextureBundle;
@@ -374,6 +378,9 @@ export class StudioEngine {
     this.controls.addEventListener('end', () => {
       this.controlsActive = false;
     });
+    this.mouseOrbit = new MouseOrbit(this.camera, this.controls, canvas, (active) =>
+      this.callbacks.onMouseOrbitChange?.(active),
+    );
 
     // Procedural PBR Textures & Classroom Geometry
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -1071,6 +1078,7 @@ export class StudioEngine {
   }
 
   public moveCameraToPose(pose: CameraPose, instant = false): void {
+    this.mouseOrbit.stop();
     if (instant || this.isSoftwareGl) {
       this.transitionActive = false;
       this.camera.position.set(...pose.position);
@@ -2339,6 +2347,7 @@ export class StudioEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
+    this.mouseOrbit.dispose();
     this.controls.dispose();
 
     const canvas = this.renderer.domElement;
