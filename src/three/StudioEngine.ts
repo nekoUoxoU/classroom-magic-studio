@@ -9,6 +9,7 @@ import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
 import { MouseOrbit } from './MouseOrbit';
 import { StudioOrbitControls } from './StudioOrbitControls';
+import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -256,10 +257,6 @@ export class StudioEngine {
   private readonly dynRes = createDynResState();
   /** Pixel ratio the renderer currently uses (= currentPixelRatio x dynamic scale). */
   private appliedPixelRatio = 1;
-  private controlsActive = false;
-  private readonly lastCamPos = new THREE.Vector3();
-  private readonly lastCamQuat = new THREE.Quaternion();
-  private lastCamFov = 0;
 
   // Camera transition state
   private transitionActive = false;
@@ -338,6 +335,8 @@ export class StudioEngine {
   /** Visible casters the wind sways (curtains, trees), collected with the checksum. */
   private readonly sunShadowMoving: THREE.Mesh[] = [];
   private readonly sunShadowCache: SunShadowCache;
+  /** Draws the students' desks and chairs (not the ritual ones) part by part, all copies at once. */
+  private readonly deskMirror: InstancedMirror;
   /** Live frame rate for the on-screen meter (wall-clock, averaged over ~1 s). */
   private perfWindowStartMs = performance.now();
   private perfWindowFrames = 0;
@@ -444,11 +443,7 @@ export class StudioEngine {
       }
       // Grabbing the view while an animation is shown: carry on from right there.
       this.exitAnimation();
-      this.controlsActive = true;
       this.callbacks.onCameraUserMove?.();
-    });
-    this.controls.addEventListener('end', () => {
-      this.controlsActive = false;
     });
     this.mouseOrbit = new MouseOrbit(this.camera, this.controls, canvas, (active) =>
       this.callbacks.onMouseOrbitChange?.(active),
@@ -552,6 +547,14 @@ export class StudioEngine {
     // Apply initial state (initializes 14:9 parchment paper, magic circle, sliding windows, wind & lights)
     this.applyState(initialState);
     this.updateWindowsAndCurtainWind(0);
+
+    this.deskMirror = new InstancedMirror(() =>
+      [...this.classroom.deskSlots, ...this.classroom.chairSlots]
+        .filter((s) => !s.isRitual)
+        .flatMap((s) => [s.defaultGroup, s.customAnchor]),
+    );
+    this.scene.add(this.deskMirror.root);
+    this.updateDeskMirror();
 
     // Pre-compile shaders on GPU, hidden effects (smoke, embers, flash) included, so nothing
     // stutters on the first frame or when an effect first appears
@@ -672,19 +675,6 @@ export class StudioEngine {
     const ratio = this.currentPixelRatio * this.currentRenderScale();
     if (ratio === this.appliedPixelRatio) return;
     this.applyPixelRatio(width, height, ratio);
-  }
-
-  /** True while the camera moved since the last frame (drag, zoom, damping, transitions). */
-  private cameraMovedThisFrame(): boolean {
-    const cam = this.camera;
-    const moved =
-      cam.position.distanceToSquared(this.lastCamPos) > 1e-10 ||
-      1 - Math.abs(cam.quaternion.dot(this.lastCamQuat)) > 1e-10 ||
-      cam.fov !== this.lastCamFov;
-    this.lastCamPos.copy(cam.position);
-    this.lastCamQuat.copy(cam.quaternion);
-    this.lastCamFov = cam.fov;
-    return moved;
   }
 
   /** Embers, the flash or an appear / disappear animation are running. */
@@ -1535,6 +1525,7 @@ export class StudioEngine {
     assetId: string | null,
     options: { rotateWidthToZ?: boolean; disableTransparentShadows?: boolean } = {},
   ): { applied: boolean; scale?: [number, number, number]; dims?: [number, number, number] } {
+    this.deskMirror.invalidate();
     const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
     if (!record) {
       for (const s of slotAnchors) {
@@ -1923,6 +1914,7 @@ export class StudioEngine {
   private raycastSurface(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
     const rc = this.surfaceRaycaster;
     rc.set(origin, dir);
+    rc.layers.enable(MIRRORED_LAYER);
     rc.camera = this.camera; // sprites / lines need it to raycast
     rc.near = 0;
     rc.far = SURFACE_RANGE_M;
@@ -2253,6 +2245,13 @@ export class StudioEngine {
     }
   }
 
+  /** World matrices first: the mirror and the shadow checksum both read them. */
+  private updateDeskMirror(): void {
+    this.scene.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+    this.deskMirror.update(this.camera);
+  }
+
   private renderCurrentFrame(dt = 0): void {
     const qCfg =
       QUALITY_CONFIGS[this.state.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
@@ -2331,6 +2330,7 @@ export class StudioEngine {
     const shadowMap = this.renderer.shadowMap;
     const prevAutoUpdate = shadowMap.autoUpdate;
     shadowMap.autoUpdate = false;
+    this.updateDeskMirror();
     const shadowPlan = shadowsActive ? this.updateSunShadowPlan() : 'none';
     this.sunShadowCache.prepare(shadowPlan, this.sunShadowMoving);
     shadowMap.needsUpdate = shadowPlan !== 'none';
@@ -2344,6 +2344,8 @@ export class StudioEngine {
   private readonly accumulateShadowCaster = (o: THREE.Object3D): void => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !mesh.castShadow) return;
+    // Copies: their originals are counted, and their data also changes with the view.
+    if (mesh.parent === this.deskMirror.root) return;
     if (SunShadowCache.isMoving(mesh)) this.sunShadowMoving.push(mesh);
     const e = mesh.matrixWorld.elements;
     const k = ++this.sunShadowCount;
@@ -2361,7 +2363,6 @@ export class StudioEngine {
    * while wind moves the curtains or trees (vertex animation the checksum cannot see).
    */
   private updateSunShadowPlan(): SunShadowPlan {
-    this.scene.updateMatrixWorld();
     this.sunShadowAcc = 0;
     this.sunShadowCount = 0;
     this.sunShadowMoving.length = 0;
@@ -2780,14 +2781,12 @@ export class StudioEngine {
       this.updateCandleFlicker(dt);
       this.updateWindowsAndCurtainWind(dt);
     }
-    // Dynamic resolution (light-weight mode): lower while the camera moves or the frame
-    // rate drops during the effects, full again once things are still.
-    const camMoved = this.cameraMovedThisFrame();
+    // Dynamic resolution (light-weight mode): lower while the frame rate drops
+    // during the magic effects, full again once they end. Never lowered by camera moves.
     if (this.lightweight) {
       // Wall-clock time (the animation dt is capped), so its timers are real seconds.
       const changed = stepDynRes(this.dynRes, {
         dt: wallDt,
-        interacting: this.controlsActive || this.transitionActive || camMoved,
         effectsActive: this.magicEffectsActive(),
       });
       if (changed) this.applyRenderScale();
@@ -2813,6 +2812,7 @@ export class StudioEngine {
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.deskMirror.dispose();
     this.sunShadowCache.dispose();
     this.postProcess.dispose();
     this.volumetricRig.dispose();

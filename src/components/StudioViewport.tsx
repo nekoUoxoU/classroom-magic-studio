@@ -413,7 +413,7 @@ const PerfMeter: React.FC<{ engineRef: React.RefObject<StudioEngine | null> }> =
     <button
       type="button"
       id="perf-meter"
-      title="描画速度と描画解像度（クリックで表示切替）。解像度はカメラ操作中や負荷が高いときだけ下がります（軽量化オン時）"
+      title="描画速度と描画解像度（クリックで表示切替）。解像度は魔法陣の演出中に負荷が高いときだけ下がります（軽量化オン時）"
       onClick={() => setShown((v) => !v)}
       className={`absolute bottom-3 right-4 z-10 hidden md:block rounded-md border border-white/8 bg-[#10131a]/88 px-2.5 py-1 font-mono text-[11px] text-zinc-300 cursor-pointer ${
         shown ? '' : 'opacity-40'
