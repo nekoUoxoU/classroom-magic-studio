@@ -160,13 +160,15 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           disabled={animation.keys.length === 0 && animation.cues.length === 0}
           aria-label={playing ? '一時停止' : '再生'}
           title={`${playing ? '一時停止' : '再生'}（Pキー）`}
-          className="flex h-8 w-10 items-center justify-center rounded-md bg-[#e5a93c] text-zinc-950 hover:bg-[#eeb955] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          className="flex h-8 w-10 shrink-0 items-center justify-center rounded-md bg-[#e5a93c] text-zinc-950 hover:bg-[#eeb955] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
         >
           {playing ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
         </button>
-        <IconButton label="くり返し再生" pressed={loop} onClick={onToggleLoop}>
-          <Repeat className="h-4 w-4" aria-hidden="true" />
-        </IconButton>
+        <span className="hidden sm:block">
+          <IconButton label="くり返し再生" pressed={loop} onClick={onToggleLoop}>
+            <Repeat className="h-4 w-4" aria-hidden="true" />
+          </IconButton>
+        </span>
         <div className="ml-1 whitespace-nowrap font-mono-tabular text-xs text-zinc-400">
           <span ref={timeRef} id="animation-time" className="text-sm font-semibold text-zinc-100">
             0.00
@@ -180,7 +182,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           aria-pressed={keyCapture}
           aria-label="キーで演出を打ち込む"
           title="オンの間は、再生しながら Space・Enter・K・L・M を押した瞬間に、その演出がタイムラインに入ります"
-          className={`flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs whitespace-nowrap cursor-pointer ${
+          className={`hidden sm:flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs whitespace-nowrap cursor-pointer ${
             keyCapture
               ? 'border-rose-400/70 bg-rose-500/20 text-rose-100'
               : 'border-white/10 text-zinc-300 hover:bg-white/8'
