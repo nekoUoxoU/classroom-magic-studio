@@ -46,7 +46,7 @@ export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFro
                 {PACE_LABELS[id]}
               </option>
             ))}
-            <option value="total">全体の長さを指定</option>
+            <option value="total">長さを指定</option>
           </select>
           {pace === 'total' && (
             <NumberField
