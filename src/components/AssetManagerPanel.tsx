@@ -96,6 +96,9 @@ interface AssetManagerPanelProps {
   slotAdjustments?: SlotAdjustmentMap;
   onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
   candleFlameOffset?: CandleFlameOffset;
+  /** Whether the replacement candle model stands on the built-in saucer. */
+  candleSaucer?: boolean;
+  onToggleCandleSaucer?: (show: boolean) => void;
   onAdjustCandleFlame?: (patch: Partial<CandleFlameOffset> | null) => void;
 }
 
@@ -182,6 +185,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   slotAdjustments,
   onAdjustSlot,
   candleFlameOffset,
+  candleSaucer = true,
+  onToggleCandleSaucer,
   onAdjustCandleFlame,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -786,6 +791,29 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     </div>
                   );
                 })()}
+                {slot === 'candle' && currentId && onToggleCandleSaucer && (
+                  <div className="pt-1.5 border-t border-white/8 flex items-center justify-between gap-2">
+                    <label htmlFor="candle-saucer" className="text-[11px] text-zinc-300 cursor-pointer">
+                      受け皿を残す
+                    </label>
+                    <button
+                      id="candle-saucer"
+                      type="button"
+                      role="switch"
+                      aria-checked={candleSaucer}
+                      onClick={() => onToggleCandleSaucer(!candleSaucer)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                        candleSaucer ? 'bg-[#e5a93c] border-[#e5a93c]' : 'bg-zinc-800 border-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          candleSaucer ? 'translate-x-4.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
                 {slot === 'candle' && currentId && onAdjustCandleFlame && (() => {
                   const f = resolveCandleFlameOffset(candleFlameOffset);
                   const h = CANDLE_FLAME_OFFSET_LIMITS.horizontal;
