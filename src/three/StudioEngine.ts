@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
+import { MouseOrbit } from './MouseOrbit';
 import { StudioOrbitControls } from './StudioOrbitControls';
 import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
@@ -154,6 +155,8 @@ function detectSoftwareWebGL(): boolean {
 
 export interface StudioEngineCallbacks {
   onCameraUserMove?: () => void;
+  /** Button-free orbiting (right click) was entered or left. */
+  onMouseOrbitChange?: (active: boolean) => void;
   onMagicImageError?: (msg: string) => void;
   onPaperImageError?: (msg: string) => void;
   onMagicBurnChange?: (burnState: MagicBurnRuntimeState) => void;
@@ -163,12 +166,17 @@ export interface StudioEngineCallbacks {
 const _flashColor = new THREE.Color();
 const _flashTmp = new THREE.Color();
 
+/** Built-in candle saucer (createSaucerGeometry): height of its floor and radius of the flat part. */
+const SAUCER_FLOOR_M = 0.0035;
+const SAUCER_FLAT_RADIUS_M = 0.018;
+
 export class StudioEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: StudioOrbitControls;
+  private mouseOrbit: MouseOrbit;
   private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
   private textures: TextureBundle;
@@ -373,6 +381,9 @@ export class StudioEngine {
     this.controls.addEventListener('end', () => {
       this.controlsActive = false;
     });
+    this.mouseOrbit = new MouseOrbit(this.camera, this.controls, canvas, (active) =>
+      this.callbacks.onMouseOrbitChange?.(active),
+    );
 
     // Procedural PBR Textures & Classroom Geometry
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -1078,6 +1089,7 @@ export class StudioEngine {
   }
 
   public moveCameraToPose(pose: CameraPose, instant = false): void {
+    this.mouseOrbit.stop();
     if (instant || this.isSoftwareGl) {
       this.transitionActive = false;
       this.camera.position.set(...pose.position);
@@ -1622,7 +1634,9 @@ export class StudioEngine {
       const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
       this.classroom.candles.forEach((c, idx) => {
         this.clearGroupChildren(c.customBodyAnchor);
+        c.customBodyAnchor.position.y = 0; // measured without the saucer, see placeCandleFlame
         this.candleCustomTopY[idx] = null;
+        this.candleCustomRadius[idx] = 0;
         const clone = record ? this.assetLibrary.cloneTemplate(record.meta.id) : null;
         if (!record || !clone) {
           c.defaultBodyGroup.visible = true;
@@ -1643,6 +1657,8 @@ export class StudioEngine {
         if (!box.isEmpty()) {
           box.applyMatrix4(new THREE.Matrix4().copy(c.group.matrixWorld).invert());
           topY = box.max.y;
+          const width = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+          this.candleCustomRadius[idx] = width / 2;
         }
         // A model with its own wick gets the flame around the wick, as deep as on the built-in
         // candle; otherwise the flame stands on the top of the model.
@@ -1658,13 +1674,23 @@ export class StudioEngine {
 
   /** Flame spot on each replacement candle model (null = the built-in candle). */
   private candleCustomTopY: (number | null)[] = [];
+  private candleCustomRadius: number[] = [];
+  /** Whether replacement candle models stand on the built-in saucer. */
+  private candleSaucer = true;
   private candleFlameOffset: CandleFlameOffset = { ...DEFAULT_CANDLE_FLAME_OFFSET };
 
   /** Puts the flame, its smoke and its light on the wick: the built-in candle, or a replacement model plus the user's offset. */
   private placeCandleFlame(c: CandleRig, idx: number): void {
     const topY = this.candleCustomTopY[idx] ?? null;
     const o = topY === null ? DEFAULT_CANDLE_FLAME_OFFSET : this.candleFlameOffset;
-    const flameY = (topY ?? c.baseY) + o.y;
+    const onSaucer = topY !== null && this.candleSaucer;
+    c.saucer.visible = topY === null || onSaucer;
+    // A model wider than the flat middle of the saucer gets a wider saucer.
+    const spread = onSaucer ? Math.max(1, (this.candleCustomRadius[idx] ?? 0) / SAUCER_FLAT_RADIUS_M) : 1;
+    c.saucer.scale.set(spread, 1, spread);
+    const lift = onSaucer ? SAUCER_FLOOR_M : 0;
+    c.customBodyAnchor.position.y = lift;
+    const flameY = (topY ?? c.baseY) + lift + o.y;
     c.flameGroup.position.set(o.x, flameY, o.z);
     c.smokePoints.position.set(
       c.wickTipPos.x + o.x,
@@ -1673,6 +1699,14 @@ export class StudioEngine {
     );
     c.light.position.set(c.defaultLightPos.x + o.x, flameY + (c.defaultLightPos.y - c.baseY), c.defaultLightPos.z + o.z);
     this.classroom.ritualPaperRig.markCircleShadowDirty();
+  }
+
+  /** Shows or hides the saucer under replacement candle models (the built-in candle always has it). */
+  public syncCandleSaucer(show: boolean): void {
+    if (show === this.candleSaucer) return;
+    this.candleSaucer = show;
+    this.classroom.candles.forEach((c, idx) => this.placeCandleFlame(c, idx));
+    this.sunShadowDirty = true;
   }
 
   /** Moves the flame on replacement candle models (no effect on the built-in candle). */
@@ -2335,6 +2369,7 @@ export class StudioEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
+    this.mouseOrbit.dispose();
     this.controls.dispose();
 
     const canvas = this.renderer.domElement;

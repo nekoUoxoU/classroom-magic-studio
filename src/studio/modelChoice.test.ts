@@ -4,6 +4,7 @@ import { DEFAULT_SLOT_REPLACEMENTS } from './assets';
 import {
   activeSlotAdjustments,
   addToHistory,
+  candleSaucerFor,
   emptyModelChoice,
   flameOffsetFor,
   sanitizeModelChoice,
@@ -16,6 +17,7 @@ test('each model keeps its own tweaks; the built-in object has none', () => {
   const tweaks = {
     slots: { [tweakKey('studentDesk', 'a')]: { rotationDeg: 180, scale: 1.5, offsetY: 0 } },
     flames: { c: { x: 0, y: 0.05, z: 0 } },
+    saucers: { c: false },
   };
   assert.equal(slotAdjustmentFor(tweaks, 'studentDesk', 'a').scale, 1.5);
   assert.equal(slotAdjustmentFor(tweaks, 'studentDesk', 'b').scale, 1);
@@ -23,6 +25,9 @@ test('each model keeps its own tweaks; the built-in object has none', () => {
   assert.equal(slotAdjustmentFor(tweaks, 'studentDesk', null).rotationDeg, 0);
   assert.equal(flameOffsetFor(tweaks, 'c').y, 0.05);
   assert.equal(flameOffsetFor(tweaks, null).y, 0);
+  assert.equal(candleSaucerFor(tweaks, 'c'), false);
+  assert.equal(candleSaucerFor(tweaks, 'd'), true);
+  assert.equal(candleSaucerFor(tweaks, null), true);
   const active = activeSlotAdjustments(tweaks, { ...DEFAULT_SLOT_REPLACEMENTS, studentDesk: 'a' });
   assert.equal(active.studentDesk?.rotationDeg, 180);
   assert.equal(active.studentChair?.scale, 1);
@@ -40,6 +45,7 @@ test('saved choice drops deleted models and malformed values', () => {
     tweaks: {
       slots: { 'studentDesk|a': { scale: 99 }, 'studentDesk|gone': { scale: 2 }, 'nope|a': {} },
       flames: { a: { y: 'x' }, gone: {} },
+      saucers: { a: false, gone: false, b: 'x' },
     },
   };
   const got = sanitizeModelChoice(choice, (id) => id === 'a');
@@ -47,6 +53,7 @@ test('saved choice drops deleted models and malformed values', () => {
   assert.equal(got.replacements.candle, null);
   assert.deepEqual(got.history, { studentDesk: ['a'] });
   assert.deepEqual(got.tweaks.slots, { 'studentDesk|a': { rotationDeg: 0, scale: 3, offsetY: 0 } });
+  assert.deepEqual(got.tweaks.saucers, { a: false });
   assert.deepEqual(got.tweaks.flames, { a: { x: 0, y: 0, z: 0 } });
   assert.deepEqual(sanitizeModelChoice(JSON.parse(JSON.stringify(got)), () => true), got);
   for (const raw of [null, 1, [], {}]) assert.deepEqual(sanitizeModelChoice(raw, () => true), emptyModelChoice());

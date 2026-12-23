@@ -67,6 +67,8 @@ export interface CandleRig {
   group: THREE.Group;
   defaultBodyGroup: THREE.Group;
   customBodyAnchor: THREE.Group;
+  /** Brass dish, apart from the candle body so that a replacement model can stand on it. */
+  saucer: THREE.Mesh;
   waxMaterial: THREE.MeshStandardMaterial;
   flameGroup: THREE.Group;
   flameScalePivot: THREE.Group;
@@ -1315,7 +1317,7 @@ export function buildClassroomScene(
     const saucer = new THREE.Mesh(saucerGeo, saucerMat);
     saucer.castShadow = true;
     saucer.receiveShadow = true;
-    defaultBodyGroup.add(saucer);
+    cGroup.add(saucer);
 
     // 2. Wax pillar (slightly translucent warm wax feel, with a glossy sheen on top)
     const waxMat = track(
@@ -1359,6 +1361,7 @@ export function buildClassroomScene(
       group: cGroup,
       defaultBodyGroup,
       customBodyAnchor,
+      saucer,
       waxMaterial: waxMat,
       flameGroup: flameBundle.flameGroup,
       flameScalePivot: flameBundle.flameScalePivot,

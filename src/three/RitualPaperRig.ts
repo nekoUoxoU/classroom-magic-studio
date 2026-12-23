@@ -1131,7 +1131,7 @@ export class RitualPaperRig {
     for (let i = 0; i < CANDLE_SHADOW_SLOTS; i++) {
       const c = this.latestCandles[i];
       if (!c) {
-        for (let j = 0; j < 7; j++) put(0);
+        for (let j = 0; j < 8; j++) put(0);
         continue;
       }
       put(c.group.position.x);
@@ -1141,6 +1141,7 @@ export class RitualPaperRig {
       put(c.flameGroup.position.y);
       put(c.defaultBodyGroup.visible ? 1 : 0);
       put(c.customBodyAnchor.children.length);
+      put(c.saucer.visible ? c.saucer.scale.x : 0);
     }
     if (!changed) return;
     this.candleShadowDirty = false;
@@ -1155,10 +1156,9 @@ export class RitualPaperRig {
         continue;
       }
       let radius = DEFAULT_CANDLE_RADIUS_M;
-      let saucer = DEFAULT_SAUCER_RADIUS_M;
+      const saucer = c.saucer.visible ? DEFAULT_SAUCER_RADIUS_M * c.saucer.scale.x : 0;
       if (!c.defaultBodyGroup.visible && c.customBodyAnchor.children.length > 0) {
         this.tmpBox.setFromObject(c.customBodyAnchor);
-        saucer = 0;
         if (!this.tmpBox.isEmpty()) {
           this.tmpBox.getSize(this.tmpVec);
           radius = Math.max(0.006, Math.min(0.05, Math.min(this.tmpVec.x, this.tmpVec.z) / 2));
