@@ -2195,14 +2195,17 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
           <ExteriorPanel
             timeOfDay={state.environment.timeOfDay}
             exterior={state.exterior}
-            treeModels={(slotHistory?.exteriorTree ?? []).flatMap((id) => assets.find((a) => a.id === id) ?? [])}
-            treeModelId={loadingSlots?.exteriorTree ?? slotReplacements.exteriorTree}
-            onPickTreeModel={(id) => onReplaceSlot('exteriorTree', id)}
-            isImportingTree={isImportingTree}
-            treeImportError={treeImportError}
+            treeModelName={
+              assets.find((a) => a.id === (loadingSlots?.exteriorTree ?? slotReplacements.exteriorTree))?.name ?? null
+            }
+            onOpenTreeModels={() => {
+              onChangeTab('ASSET MANAGER');
+              requestAnimationFrame(() =>
+                document.getElementById('slot-card-exteriorTree')?.scrollIntoView({ block: 'center' }),
+              );
+            }}
             onSelectTimeOfDay={onSelectTimeOfDay}
             onUpdateExterior={onUpdateExterior}
-            onImportTreeFiles={onImportTreeFiles}
           />
         )}
 
@@ -2237,6 +2240,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onImportFiles={onImportModelFiles}
             exteriorBuilding={resolveExteriorBuilding(state.exterior.building)}
             onUpdateExteriorBuilding={(patch) => onUpdateExterior({ building: patch })}
+            treeSpeciesId={state.exterior.trees.selectedTreeId}
+            onPickTreeSpecies={(sp) => {
+              onReplaceSlot('exteriorTree', null);
+              onUpdateExterior({ trees: { selectedTreeId: sp.id, leafColor: sp.defaultLeafColor } });
+            }}
+            isImportingTree={isImportingTree}
+            treeImportError={treeImportError}
+            onImportTreeFiles={onImportTreeFiles}
             onSelectAsset={onSelectAsset}
             onUpdateAssetMeta={onUpdateAssetMeta}
             onUpdateAssetMaterial={onUpdateAssetMaterial}

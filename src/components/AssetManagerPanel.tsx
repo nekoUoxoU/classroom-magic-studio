@@ -23,6 +23,7 @@ import {
   evaluateAssetBudget,
   formatBytes,
 } from '../studio/assets';
+import { BUILTIN_TREE_SPECIES, type TreeSpeciesOption } from '../studio/exterior';
 import type { SlotModelHistory } from '../studio/modelChoice';
 import { DESK_DIMENSIONS } from '../studio/presets';
 import {
@@ -93,6 +94,12 @@ interface AssetManagerPanelProps {
   slotHistory?: SlotModelHistory;
   exteriorBuilding?: ExteriorBuildingSettings;
   onUpdateExteriorBuilding?: (patch: Partial<ExteriorBuildingSettings>) => void;
+  /** Trees outside the window: the built-in species, and models imported straight onto them. */
+  treeSpeciesId: string;
+  onPickTreeSpecies: (species: TreeSpeciesOption) => void;
+  isImportingTree: boolean;
+  treeImportError: string | null;
+  onImportTreeFiles: (files: FileList | File[]) => void;
   slotAdjustments?: SlotAdjustmentMap;
   onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
   candleFlameOffset?: CandleFlameOffset;
@@ -182,6 +189,11 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   slotHistory,
   exteriorBuilding,
   onUpdateExteriorBuilding,
+  treeSpeciesId,
+  onPickTreeSpecies,
+  isImportingTree,
+  treeImportError,
+  onImportTreeFiles,
   slotAdjustments,
   onAdjustSlot,
   candleFlameOffset,
@@ -190,6 +202,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onAdjustCandleFlame,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const treeFileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [unitMode, setUnitMode] = useState<ModelUnitMode>('auto');
@@ -662,6 +675,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
             return (
               <div
                 key={slot}
+                id={`slot-card-${slot}`}
                 className="bg-[#171b24] border border-white/10 rounded-md p-2 space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -682,9 +696,33 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   )}
                 </div>
 
+                {slot === 'exteriorTree' && (
+                  <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="標準の木の種類">
+                    {BUILTIN_TREE_SPECIES.map((sp) => {
+                      const active = !shownId && treeSpeciesId === sp.id;
+                      return (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => onPickTreeSpecies(sp)}
+                          className={`min-w-0 text-left px-2 py-1.5 rounded border cursor-pointer ${
+                            active
+                              ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                              : 'border-white/10 text-zinc-300 bg-[#12151c] hover:bg-[#222836]'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">{sp.labelJa}</div>
+                          <div className="text-[10px] text-zinc-400 truncate">{sp.descJa}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {usedModels.length > 0 && (
                   <div className="flex flex-wrap gap-1" role="group" aria-label={`${info.labelJa}のモデル`}>
-                    {[{ id: '', name: '標準' }, ...usedModels].map((m) => (
+                    {[...(slot === 'exteriorTree' ? [] : [{ id: '', name: '標準' }]), ...usedModels].map((m) => (
                       <button
                         key={m.id}
                         type="button"
@@ -719,6 +757,38 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     </option>
                   ))}
                 </select>
+                {slot === 'exteriorTree' && (
+                  <>
+                    <input
+                      ref={treeFileInputRef}
+                      type="file"
+                      accept={MODEL_FILE_ACCEPT}
+                      multiple
+                      onChange={(e) => {
+                        if (e.target.files?.length) onImportTreeFiles(e.target.files);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                      aria-label="樹木3Dモデルファイルを選択"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => treeFileInputRef.current?.click()}
+                      disabled={isImportingTree}
+                      className="w-full flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] rounded border border-white/10 text-zinc-200 bg-[#12151c] hover:bg-[#222836] cursor-pointer disabled:opacity-50"
+                    >
+                      {isImportingTree ? (
+                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Upload className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      <span>木のモデルを追加して使う</span>
+                    </button>
+                    {treeImportError && (
+                      <p className="text-[11px] text-rose-400 leading-snug">{treeImportError}</p>
+                    )}
+                  </>
+                )}
                 <p className="text-[10px] text-zinc-400">{info.hint}</p>
                 {currentId && onAdjustSlot && ADJUSTABLE_SLOTS.includes(slot) && (() => {
                   const adj = resolveSlotAdjustment(slotAdjustments?.[slot]);

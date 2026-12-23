@@ -1,15 +1,12 @@
-import React, { useRef } from 'react';
-import { MODEL_FILE_ACCEPT } from '../studio/modelFiles';
+import React from 'react';
 import {
   Cloud,
   Compass,
-  Loader2,
   Mountain,
   RotateCcw,
   Sparkles,
   Sun,
   Trees,
-  Upload,
   Wind,
 } from 'lucide-react';
 import {
@@ -29,19 +26,16 @@ import type {
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
-  ImportedAssetMeta,
   TimeOfDay,
 } from '../studio/types';
 
 interface ExteriorPanelProps {
   timeOfDay: TimeOfDay;
   exterior: ExteriorSettings;
-  /** Imported models used as trees before, and the one in use (null = built-in species). */
-  treeModels: ImportedAssetMeta[];
-  treeModelId: string | null;
-  onPickTreeModel: (assetId: string | null) => void;
-  isImportingTree: boolean;
-  treeImportError: string | null;
+  /** Name of the imported model in use as the trees (null = built-in species). */
+  treeModelName: string | null;
+  /** The kind of tree is picked in ASSET MANAGER, with the other models. */
+  onOpenTreeModels: () => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
   onUpdateExterior: (patch: {
     sky?: Partial<ExteriorSkySettings>;
@@ -51,7 +45,6 @@ interface ExteriorPanelProps {
     mountains?: Partial<ExteriorMountainSettings>;
     makai?: MakaiSkyPatch;
   }) => void;
-  onImportTreeFiles: (files: FileList | File[]) => void;
 }
 
 const SKY_SWATCHES = [
@@ -158,26 +151,14 @@ const MiniToggle: React.FC<MiniToggleProps> = ({
 export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
   timeOfDay,
   exterior,
-  treeModels,
-  treeModelId,
-  onPickTreeModel,
-  isImportingTree,
-  treeImportError,
+  treeModelName,
+  onOpenTreeModels,
   onSelectTimeOfDay,
   onUpdateExterior,
-  onImportTreeFiles,
 }) => {
-  const treeFileInputRef = useRef<HTMLInputElement | null>(null);
   const todPreset = TIME_OF_DAY_PRESETS[timeOfDay];
   const mountainHeight = resolveExteriorMountains(exterior.mountains).heightScale;
   const todMood = EXTERIOR_TIME_MOODS[timeOfDay];
-
-  const handleTreeFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      onImportTreeFiles(e.target.files);
-    }
-    e.target.value = '';
-  };
 
   return (
     <section className="space-y-5">
@@ -314,106 +295,21 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           </span>
         </div>
 
-        {/* Species Selector */}
-        <div className="grid grid-cols-2 gap-1.5">
-          {BUILTIN_TREE_SPECIES.map((sp) => {
-            const active = !treeModelId && exterior.trees.selectedTreeId === sp.id;
-            return (
-              <button
-                key={sp.id}
-                type="button"
-                onClick={() => {
-                  onPickTreeModel(null);
-                  onUpdateExterior({
-                    trees: {
-                      selectedTreeId: sp.id,
-                      leafColor: sp.defaultLeafColor,
-                    },
-                  });
-                }}
-                className={`text-left px-2.5 py-2 rounded-md border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#e5a93c]/16 border-[#e5a93c] text-white'
-                    : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25'
-                }`}
-              >
-                <div className="text-[11px] font-semibold">{sp.labelJa}</div>
-                <div className="text-[10px] text-zinc-400 truncate">{sp.descJa}</div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* External GLB / glTF Tree Model Import & Library */}
-        <div className="bg-[#0d1016] border border-white/10 rounded-lg p-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              外部樹木モデル (GLB / glTF / FBX)
-            </span>
-            <input
-              ref={treeFileInputRef}
-              type="file"
-              accept={MODEL_FILE_ACCEPT}
-              multiple
-              onChange={handleTreeFileChange}
-              className="hidden"
-              aria-label="樹木3Dモデルファイルを選択"
-            />
-            <button
-              type="button"
-              onClick={() => treeFileInputRef.current?.click()}
-              disabled={isImportingTree}
-              className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[#e5a93c] text-zinc-950 rounded hover:bg-[#eeb955] transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {isImportingTree ? (
-                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-              ) : (
-                <Upload className="w-3 h-3" aria-hidden="true" />
-              )}
-              <span>モデル追加</span>
-            </button>
-          </div>
-
-          {treeImportError && (
-            <p className="text-[11px] text-rose-400 leading-snug">
-              {treeImportError}
-            </p>
-          )}
-
-          {treeModels.length === 0 ? (
-            <p className="text-[10px] text-zinc-400">
-              モデルを追加すると、窓の外の木をすべて置き換えます。上の樹種を選ぶと標準の木に戻ります
-            </p>
-          ) : (
-            <div className="space-y-1">
-              {treeModels.map((ct) => {
-                const active = treeModelId === ct.id;
-                return (
-                  <div
-                    key={ct.id}
-                    className={`flex items-center justify-between gap-2 rounded border px-2 py-1.5 ${
-                      active
-                        ? 'bg-[#e5a93c]/14 border-[#e5a93c]'
-                        : 'bg-[#171b24] border-white/8'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onPickTreeModel(ct.id)}
-                      className="flex-1 min-w-0 text-left cursor-pointer"
-                    >
-                      <div className="text-[11px] font-medium text-zinc-100 truncate">
-                        {ct.name}
-                      </div>
-                      <div className="text-[10px] text-zinc-400 font-mono-tabular">
-                        {ct.format.toUpperCase()} · {ct.stats.triangles.toLocaleString()} tris
-                      </div>
-                    </button>
-                  </div>
-                );
-              })}
+        <div className="flex items-center justify-between gap-2 bg-[#171b24] border border-white/10 rounded-md px-2.5 py-2">
+          <div className="min-w-0">
+            <div className="text-[10px] text-zinc-400">木の種類</div>
+            <div className="text-[11px] font-semibold text-zinc-100 truncate">
+              {treeModelName ??
+                BUILTIN_TREE_SPECIES.find((sp) => sp.id === exterior.trees.selectedTreeId)?.labelJa}
             </div>
-          )}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenTreeModels}
+            className="text-[11px] text-[#e5a93c] hover:underline whitespace-nowrap cursor-pointer"
+          >
+            ASSET MANAGER で選ぶ
+          </button>
         </div>
 
         {/* Tree Parameters */}
