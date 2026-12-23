@@ -571,7 +571,7 @@ export class StudioEngine {
    * Light-weight mode: lights whose intensity is 0 are taken out of the shaders' light loop
    * (a one-off shader update when a light turns on / off, e.g. on a preset change). The
    * magic circle light is not touched: it stays in, so a flash never causes a recompile.
-   * Candle lights already do this themselves.
+   * Neither are the candle lights, so lighting / putting out a candle never does either.
    */
   private syncUnlitLights(): void {
     // While thunder is on, the lights the flash raises stay in the shaders even at 0, so a
@@ -1809,8 +1809,7 @@ export class StudioEngine {
       // Skip flame & light math when flame is completely unlit
       if (c.runtime.phase === 'unlit') {
         c.flameGroup.visible = false;
-        c.light.visible = false;
-        c.light.intensity = 0;
+        c.light.intensity = 0; // stays visible, see below
         c.waxMaterial.emissiveIntensity = 0;
         c.laggedTiltX = 0;
         c.laggedTiltZ = 0;
@@ -1901,8 +1900,10 @@ export class StudioEngine {
       const swayMag = Math.sqrt(activeTiltX * activeTiltX + activeTiltZ * activeTiltZ);
       const swayIntensityMod = 1.0 + (swayMag * 28.0 - 0.05) * 0.35 * visuals.flickerBlend;
 
+      // Never toggle light.visible: a different number of lights makes three.js recompile
+      // every lit shader, which froze the view at each ignition / extinction. An unlit
+      // candle's light stays in the shaders with intensity 0 (same image).
       const lightVisible = visuals.lightFactor > 0.002;
-      c.light.visible = lightVisible;
       c.light.intensity = lightVisible
         ? Math.max(
             0.0,
