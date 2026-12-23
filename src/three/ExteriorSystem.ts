@@ -1722,6 +1722,25 @@ export class ExteriorSystem {
     this.foregroundGroup.visible = !externalActive || keepProceduralForeground;
   }
 
+  /** Sky, cloud and wind time, so an animation can start from the same moment every time. */
+  public getClocks() {
+    return {
+      sky: this.skyClockSec,
+      cloud: this.cloudClockSec,
+      wind: this.windClockSec,
+      offsetX: this.cloudOffset.x,
+      offsetY: this.cloudOffset.y,
+    };
+  }
+
+  public setClocks(c: ReturnType<ExteriorSystem['getClocks']>): void {
+    this.skyClockSec = c.sky;
+    this.cloudClockSec = c.cloud;
+    this.windClockSec = c.wind;
+    this.cloudOffset.x = c.offsetX;
+    this.cloudOffset.y = c.offsetY;
+  }
+
   public update(
     dt: number,
     settings: ExteriorSettings,

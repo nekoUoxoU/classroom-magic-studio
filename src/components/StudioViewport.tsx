@@ -21,6 +21,7 @@ import type {
   SlotReplacementMap,
   StudioState,
 } from '../studio/types';
+import { SHORTCUT_HINTS } from '../studio/shortcuts';
 import { StudioEngine } from '../three/StudioEngine';
 
 export interface StudioEngineApi {
@@ -31,7 +32,25 @@ export interface StudioEngineApi {
   triggerMagicAppear: () => void;
   triggerMagicBurnAction: (action: MagicBurnAction) => void;
   triggerMagicFlash: () => void;
-  triggerThunder: () => void;
+  triggerThunder: () => boolean;
+  /** Camera animation, recording and the held zoom keys (see StudioEngine). */
+  animation: Pick<
+    StudioEngine,
+    | 'setAnimation'
+    | 'playAnimation'
+    | 'pauseAnimation'
+    | 'seekAnimation'
+    | 'exitAnimation'
+    | 'setAnimationCursor'
+    | 'setAnimationLoop'
+    | 'getAnimationStatus'
+    | 'fireAnimationCue'
+    | 'getToggleState'
+    | 'setViewFrame'
+    | 'recordAnimation'
+    | 'cancelRecording'
+    | 'setZoomInput'
+  >;
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;
   replayMagicBurn: () => void;
@@ -76,6 +95,8 @@ interface StudioViewportProps {
   onPaperImageError: (msg: string) => void;
   onMagicImageError: (msg: string) => void;
   onMagicBurnChange: (burnState: MagicBurnRuntimeState) => void;
+  /** Panel along the bottom edge (the animation timeline); hides the hints there. */
+  dock?: React.ReactNode;
 }
 
 const CAMERA_MODES: CameraMode[] = ['overhead', 'angle', 'closeup', 'free'];
@@ -95,6 +116,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   onPaperImageError,
   onMagicImageError,
   onMagicBurnChange,
+  dock,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StudioEngine | null>(null);
@@ -140,9 +162,8 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       triggerMagicAppear: () => engine.triggerMagicAppearAnimation(),
       triggerMagicBurnAction: (action) => engine.triggerMagicBurnAction(action),
       triggerMagicFlash: () => engine.triggerMagicFlash(),
-      triggerThunder: () => {
-        engine.triggerThunderNow();
-      },
+      triggerThunder: () => engine.triggerThunderNow(),
+      animation: engine,
       playMagicBurn: () => engine.playMagicBurn(),
       pauseMagicBurn: () => engine.pauseMagicBurn(),
       replayMagicBurn: () => engine.replayMagicBurn(),
@@ -302,7 +323,9 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       </header>
 
       {/* Bottom-Left Subtle Camera Control Legend (desktop) */}
-      <div className="pointer-events-none absolute bottom-3 left-4 z-10 hidden sm:flex items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
+      <div
+        className={`pointer-events-none absolute bottom-3 left-4 z-10 hidden ${dock ? '' : 'sm:flex'} items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300`}
+      >
         <span>左ドラッグ: 回転</span>
         <span aria-hidden="true" className="text-zinc-600">·</span>
         <span>スクロール: ズーム</span>
@@ -310,13 +333,28 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         <span>右ドラッグ: 平行移動</span>
       </div>
 
+      {/* Keyboard shortcuts (desktop) */}
+      {!dock && (
+        <ul className="pointer-events-none absolute bottom-12 left-4 z-10 hidden md:flex items-center gap-3 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
+          {SHORTCUT_HINTS.map((h) => (
+            <li key={h.keys} className="flex items-center gap-1.5 whitespace-nowrap">
+              <kbd className="rounded border border-white/15 bg-white/8 px-1 font-mono text-[10px] text-zinc-100">
+                {h.keys}
+              </kbd>
+              {h.label}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Performance meter (frames per second); tap to hide / show */}
-      <PerfMeter engineRef={engineRef} />
+      {!dock && <PerfMeter engineRef={engineRef} />}
+      {dock}
 
       {/* Mobile Compact Camera Mode Strip */}
       <nav
         aria-label="モバイル撮影モード"
-        className="md:hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1"
+        className={`${dock ? 'hidden' : 'md:hidden'} absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1`}
       >
         {CAMERA_MODES.map((mode) => {
           const active = state.camera.mode === mode;

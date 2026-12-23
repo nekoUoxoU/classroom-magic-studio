@@ -216,11 +216,14 @@ interface StudioInspectorProps {
   onApplySkyboxToAllTimes: (assetId: string) => void;
   onRemoveSkyboxAsset: (assetId: string) => void;
   onClearSkyboxError: () => void;
+  /** Content of the ANIMATION tab. */
+  animationPanel: React.ReactNode;
 }
 
 const TABS: Array<{ id: InspectorTab; label: string; colSpan?: number }> = [
   { id: 'SCENE', label: 'SCENE' },
   { id: 'CAMERA', label: 'CAMERA' },
+  { id: 'ANIMATION', label: 'カメラ動画' },
   { id: 'LIGHTING', label: 'LIGHTING' },
   { id: 'CANDLES', label: 'CANDLES' },
   { id: 'MAGIC', label: '紙・魔法陣' },
@@ -233,6 +236,7 @@ const TABS: Array<{ id: InspectorTab; label: string; colSpan?: number }> = [
 const TAB_SUBTITLES: Record<InspectorTab, string> = {
   SCENE: '教室・家具・備品',
   CAMERA: 'カメラアングル・登録',
+  ANIMATION: 'カメラアニメーション・録画',
   LIGHTING: '太陽光・シャドウ・光の筋・AO・映像効果',
   CANDLES: '儀式用蝋燭（4本）',
   MAGIC: '14:9 羊皮紙・質感・魔法陣レイヤー',
@@ -453,6 +457,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onApplySkyboxToAllTimes,
   onRemoveSkyboxAsset,
   onClearSkyboxError,
+  animationPanel,
 }) => {
   const [bookmarkName, setBookmarkName] = useState('');
   const [showIndividualWindows, setShowIndividualWindows] = useState(false);
@@ -1424,6 +1429,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
           </section>
         )}
+
+        {activeTab === 'ANIMATION' && animationPanel}
 
         {activeTab === 'LIGHTING' && (
           <section className="space-y-5">

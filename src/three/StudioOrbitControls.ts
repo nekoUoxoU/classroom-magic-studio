@@ -63,6 +63,11 @@ export class StudioOrbitControls extends OrbitControls {
     return super.update(deltaTime);
   }
 
+  /** Zoom by a (fractional) number of wheel notches with the next update(); > 0 moves in. */
+  zoomByNotches(notches: number): void {
+    (this as unknown as OrbitInternals)._scale *= Math.pow(0.95, notches);
+  }
+
   /** Rewrites the pending zoom (`_scale`) so close-range zoom keeps a usable speed. */
   private applyCloseRangeDolly(): void {
     const self = this as unknown as OrbitInternals;

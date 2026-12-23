@@ -13,6 +13,7 @@ export type QualityPreset = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
 export type InspectorTab =
   | 'SCENE'
   | 'CAMERA'
+  | 'ANIMATION'
   | 'LIGHTING'
   | 'CANDLES'
   | 'MAGIC'

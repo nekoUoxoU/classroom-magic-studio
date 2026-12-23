@@ -726,6 +726,14 @@ export class PostProcessPipeline {
     this.composer.setSize(width, height);
   }
 
+  /**
+   * Bloom spreads by a fixed number of its own pixels, so a recording that is much larger than
+   * the screen would glow less. Computing it at screen size keeps the glow as in the preview.
+   */
+  public setBloomSize(width: number, height: number): void {
+    this.bloomPass.setSize(width, height);
+  }
+
   /** Prepares all scene shaders ahead of the first frame. */
   public compileScene(): void {
     this.beautyPass.compile(this.composer.renderer);
