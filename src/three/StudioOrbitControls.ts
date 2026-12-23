@@ -33,6 +33,8 @@ export interface StudioOrbitControlsOptions {
 interface OrbitInternals {
   _scale: number;
   _pan(deltaX: number, deltaY: number): void;
+  _rotateLeft(angle: number): void;
+  _rotateUp(angle: number): void;
 }
 
 const NOTCH_LOG = Math.abs(Math.log(0.95));
@@ -66,6 +68,14 @@ export class StudioOrbitControls extends OrbitControls {
   /** Zoom by a (fractional) number of wheel notches with the next update(); > 0 moves in. */
   zoomByNotches(notches: number): void {
     (this as unknown as OrbitInternals)._scale *= Math.pow(0.95, notches);
+  }
+
+  /** Orbits as a left drag of this many pixels would (same speed and damping). */
+  rotateByPixels(dx: number, dy: number): void {
+    const self = this as unknown as OrbitInternals;
+    const k = (2 * Math.PI * this.rotateSpeed) / Math.max(1, this.domElement?.clientHeight ?? 1);
+    self._rotateLeft(dx * k);
+    self._rotateUp(dy * k);
   }
 
   /** Rewrites the pending zoom (`_scale`) so close-range zoom keeps a usable speed. */

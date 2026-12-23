@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   BUILTIN_TREE_SPECIES,
   EXTERIOR_TIME_MOODS,
@@ -39,10 +39,16 @@ interface ProceduralSpeciesTemplate {
   modelHeight: number;
 }
 
+/** Trees of an imported model drawn together, and how far the wind can move a leaf off its place. */
+const TREE_GROUP_SIZE = 4;
+const TREE_SWAY_MARGIN_M = 1.2;
+
 interface CustomTreeMeshPart {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
   depthMaterial: THREE.MeshDepthMaterial;
+  /** Cut-out leaves only: draws their depth first, so that `material` shades each pixel once. */
+  prepassMaterial: THREE.MeshDepthMaterial | null;
   isFoliage: boolean;
   windUniforms: WindUniformSet;
   /** The imported model's own material, which the user can edit. */
@@ -545,6 +551,15 @@ function buildSakuraGeometry(): {
   return { trunkGeo, foliageGeo, sprigsGeo, height: 4.9 };
 }
 
+/**
+ * three.js' lighting, minus the work for point lights that do not reach the pixel. The candles and
+ * the magic circle never reach the trees, yet each of them cost as much there as the sun does.
+ */
+const LIGHTS_SKIPPING_UNREACHED = THREE.ShaderChunk.lights_fragment_begin.replace(
+  /(getPointLightInfo\([^;]*;[\s\S]*?)(RE_Direct\()/,
+  '$1if ( directLight.visible ) $2',
+);
+
 function attachWindAndDensityShader(
   material: THREE.Material,
   uniforms: WindUniformSet,
@@ -570,7 +585,15 @@ function attachWindAndDensityShader(
       attribute float aBranchWeight;
     `;
 
-    shader.vertexShader = header + shader.vertexShader;
+    if (!options.isDepth) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_begin>',
+        LIGHTS_SKIPPING_UNREACHED,
+      );
+    }
+
+    // `invariant`: the depth pre-pass and the shaded pass must agree on every depth to the last bit.
+    shader.vertexShader = `invariant gl_Position;\n${header}${shader.vertexShader}`;
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       options.isFoliage
@@ -714,7 +737,8 @@ function buildLeafMaps(source: THREE.Texture, hasAlpha: boolean): LeafMaps | nul
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
-    tex.anisotropy = source.anisotropy;
+    // Small cards seen from afar: more samples cost a lot across the many layers and show no difference.
+    tex.anisotropy = 1;
     tex.needsUpdate = true;
     return tex;
   };
@@ -1391,6 +1415,7 @@ export class ExteriorSystem {
       part.geometry.dispose();
       part.material.dispose();
       part.depthMaterial.dispose();
+      part.prepassMaterial?.dispose();
       part.leafMaps?.natural.dispose();
       part.leafMaps?.neutral.dispose();
     }
@@ -1445,8 +1470,11 @@ export class ExteriorSystem {
     }
 
     return [...groups.values()].map(({ source: src, isFoliage, geoms }) => {
-      const geometry = mergeGeometries(geoms, false);
+      const merged = mergeGeometries(geoms, false);
       for (const g of geoms) g.dispose();
+      // Shared corners are computed once instead of once per triangle.
+      const geometry = mergeVertices(merged);
+      merged.dispose();
 
       const std = src as THREE.MeshStandardMaterial | undefined;
       const leafMaps =
@@ -1485,7 +1513,23 @@ export class ExteriorSystem {
       }
       attachWindAndDensityShader(depthMaterial, windUniforms, { isFoliage, isDepth: true });
 
-      return { geometry, material, depthMaterial, isFoliage, windUniforms, source: std, leafMaps };
+      let prepassMaterial: THREE.MeshDepthMaterial | null = null;
+      if (material.alphaTest > 0 && !material.transparent) {
+        prepassMaterial = new THREE.MeshDepthMaterial({
+          map: material.map,
+          alphaMap: material.alphaMap,
+          alphaTest: material.alphaTest,
+          side: material.side,
+          colorWrite: false,
+        });
+        attachWindAndDensityShader(prepassMaterial, windUniforms, { isFoliage, isDepth: true });
+        // The pre-pass has cut the leaves out already.
+        material.alphaTest = 0;
+        material.depthFunc = THREE.EqualDepth;
+        material.depthWrite = false;
+      }
+
+      return { geometry, material, depthMaterial, prepassMaterial, isFoliage, windUniforms, source: std, leafMaps };
     });
   }
 
@@ -1681,36 +1725,60 @@ export class ExteriorSystem {
     // A species' own default colour means "not chosen": the model keeps its natural leaf colour.
     const natural = BUILTIN_TREE_SPECIES.some((sp) => sp.defaultLeafColor === leafColorHex.toLowerCase());
 
+    // Neighbouring trees are drawn together, so that groups out of view (or out of the sun's
+    // shadow area) are skipped.
+    const order = placements.map((_, i) => i).sort((i, j) => placements[i].z - placements[j].z);
+    const groups: number[][] = [];
+    for (let i = 0; i < order.length; i += TREE_GROUP_SIZE) groups.push(order.slice(i, i + TREE_GROUP_SIZE));
+
     for (const part of parts) {
       if (part.leafMaps) part.material.map = natural ? part.leafMaps.natural : part.leafMaps.neutral;
       if (natural && part.material.map) _tmpColorA.set('#ffffff');
       else _tmpColorA.set(leafColorHex);
-      const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
-      inst.customDepthMaterial = part.depthMaterial;
-      // The AO pass ignores cut-out leaves and would shade their whole cards.
-      if (part.material.alphaTest > 0 || part.material.transparent) inst.userData.excludeFromAO = true;
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      inst.frustumCulled = false;
 
-      placements.forEach((p, idx) => {
-        _dummyObj.position.set(p.x, p.y, p.z);
-        _dummyObj.rotation.set(p.tiltX, p.yawRad, p.tiltZ);
-        _dummyObj.scale.set(p.scaleXZ, p.scaleY, p.scaleXZ);
-        _dummyObj.updateMatrix();
-        inst.setMatrixAt(idx, _dummyObj.matrix);
-
-        if (part.isFoliage) {
-          _tmpColorB.copy(_tmpColorA).multiplyScalar(p.colorShade);
-          inst.setColorAt(idx, _tmpColorB);
+      for (const group of groups) {
+        const inst = new THREE.InstancedMesh(part.geometry, part.material, group.length);
+        inst.customDepthMaterial = part.depthMaterial;
+        // The AO pass ignores cut-out leaves and would shade their whole cards.
+        if (part.prepassMaterial || part.material.alphaTest > 0 || part.material.transparent) {
+          inst.userData.excludeFromAO = true;
         }
-      });
+        inst.castShadow = true;
+        inst.receiveShadow = true;
+        // After the room: the walls hide most of the trees, and hidden pixels are not shaded.
+        inst.renderOrder = part.prepassMaterial ? 2 : 1;
 
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      inst.computeBoundingSphere();
-      this.treesGroup.add(inst);
-      this.activeTreeMeshes.push(inst);
+        group.forEach((placementIdx, idx) => {
+          const p = placements[placementIdx];
+          _dummyObj.position.set(p.x, p.y, p.z);
+          _dummyObj.rotation.set(p.tiltX, p.yawRad, p.tiltZ);
+          _dummyObj.scale.set(p.scaleXZ, p.scaleY, p.scaleXZ);
+          _dummyObj.updateMatrix();
+          inst.setMatrixAt(idx, _dummyObj.matrix);
+
+          if (part.isFoliage) {
+            _tmpColorB.copy(_tmpColorA).multiplyScalar(p.colorShade);
+            inst.setColorAt(idx, _tmpColorB);
+          }
+        });
+
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.boundingSphere!.radius += TREE_SWAY_MARGIN_M;
+        this.treesGroup.add(inst);
+        this.activeTreeMeshes.push(inst);
+
+        if (part.prepassMaterial) {
+          const prepass = new THREE.InstancedMesh(part.geometry, part.prepassMaterial, group.length);
+          prepass.instanceMatrix = inst.instanceMatrix;
+          prepass.boundingSphere = inst.boundingSphere;
+          prepass.renderOrder = 1;
+          prepass.userData.excludeFromAO = true;
+          this.treesGroup.add(prepass);
+          this.activeTreeMeshes.push(prepass);
+        }
+      }
     }
   }
 
