@@ -1,8 +1,7 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { detectModelFormat, sanitizeAssetName } from '../studio/assets';
 import {
+  BUILTIN_TREE_SPECIES,
   EXTERIOR_TIME_MOODS,
   type TreeInstancePlacement,
   generateTreePlacements,
@@ -10,9 +9,9 @@ import {
   ridgeLayerPlacement,
 } from '../studio/exterior';
 import { makaiMoonDirection, resolveMakaiSky, type MakaiSkySettings } from '../studio/makaiSky';
+import { cutLeafBackground, neutralizeLeafColor } from '../studio/leafTexture';
 import { TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
-  CustomTreeAssetMeta,
   ExteriorSettings,
   TimeOfDay,
 } from '../studio/types';
@@ -44,16 +43,23 @@ interface CustomTreeMeshPart {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
   depthMaterial: THREE.MeshDepthMaterial;
-  baseColor: THREE.Color;
   isFoliage: boolean;
   windUniforms: WindUniformSet;
-  modelHeight: number;
+  /** The imported model's own material, which the user can edit. */
+  source: THREE.MeshStandardMaterial | undefined;
+  /** Leaf textures made for this tree: `neutral` is used while a leaf colour is chosen. */
+  leafMaps: LeafMaps | null;
 }
 
-interface CustomTreeTemplate {
-  meta: CustomTreeAssetMeta;
-  parts: CustomTreeMeshPart[];
+interface LeafMaps {
+  natural: THREE.Texture;
+  neutral: THREE.Texture;
+  /** The transparency was lost in the file and has been cut out again. */
+  cut: boolean;
 }
+
+/** Imported trees are brought to this height (m) before the user's height / size settings. */
+const TREE_MODEL_HEIGHT = 5.4;
 
 const _dummyObj = new THREE.Object3D();
 /** Places a ridge layer for the given mountain height (see ridgeLayerPlacement). */
@@ -656,6 +662,83 @@ function ensureWindAttributesOnImportedGeometry(
   return g;
 }
 
+/** Copies what the trees draw with into plain float attributes, so that any two pieces can be merged. */
+function plainTreeGeometry(source: THREE.BufferGeometry, matrix: THREE.Matrix4): THREE.BufferGeometry {
+  const flat = source.index ? source.toNonIndexed() : source;
+  if (!flat.attributes.normal) flat.computeVertexNormals();
+  const count = flat.attributes.position.count;
+  const out = new THREE.BufferGeometry();
+  for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]] as const) {
+    const src = flat.attributes[name];
+    const arr = new Float32Array(count * size);
+    for (let i = 0; src && i < count; i++) {
+      for (let k = 0; k < size; k++) arr[i * size + k] = src.getComponent(i, k);
+    }
+    out.setAttribute(name, new THREE.BufferAttribute(arr, size));
+  }
+  out.applyMatrix4(matrix);
+  if (flat !== source) flat.dispose();
+  return out;
+}
+
+/** Leaf textures of an imported tree (see leafTexture.ts), or null if the picture can't be read. */
+function buildLeafMaps(source: THREE.Texture, hasAlpha: boolean): LeafMaps | null {
+  const image = source.image as (CanvasImageSource & { width: number; height: number }) | null;
+  if (!image?.width || !image.height) return null;
+  const shrink = Math.min(1, 2048 / Math.max(image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * shrink));
+  const height = Math.max(1, Math.round(image.height * shrink));
+  let pixels: ArrayLike<number>;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    ctx.drawImage(image, 0, 0, width, height);
+    pixels = ctx.getImageData(0, 0, width, height).data;
+  } catch {
+    return null;
+  }
+  const cutPixels = hasAlpha ? null : cutLeafBackground(pixels, width, height);
+  const toTexture = (data: Uint8Array<ArrayBuffer>) => {
+    const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = source.flipY;
+    tex.wrapS = source.wrapS;
+    tex.wrapT = source.wrapT;
+    tex.channel = source.channel;
+    tex.offset.copy(source.offset);
+    tex.repeat.copy(source.repeat);
+    tex.center.copy(source.center);
+    tex.rotation = source.rotation;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = source.anisotropy;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  const natural = cutPixels ?? pixels;
+  return {
+    natural: toTexture(Uint8Array.from(natural)),
+    neutral: toTexture(Uint8Array.from(neutralizeLeafColor(natural))),
+    cut: cutPixels !== null,
+  };
+}
+
+function copyTreeMaterialLook(
+  source: THREE.MeshStandardMaterial | undefined,
+  target: THREE.MeshStandardMaterial,
+  isFoliage: boolean,
+): void {
+  if (!source?.color) return;
+  target.color.copy(source.color);
+  // Leaves stay matte: seen from the classroom, glossy ones turn into flickering white dots.
+  target.roughness = isFoliage ? Math.max(0.85, source.roughness ?? 1) : (source.roughness ?? target.roughness);
+  target.metalness = isFoliage ? 0 : (source.metalness ?? target.metalness);
+  if (source.normalScale) target.normalScale.copy(source.normalScale);
+}
+
 /** Lightning as seen in the sky: level already includes strength × 空への影響. */
 export interface ExteriorFlashState {
   level: number;
@@ -730,7 +813,8 @@ export class ExteriorSystem {
   private readonly foregroundGroup: THREE.Group;
   private readonly treesGroup: THREE.Group;
   private readonly proceduralSpecies: Record<'zelkova' | 'cedar' | 'sakura', ProceduralSpeciesTemplate>;
-  private readonly customTrees = new Map<string, CustomTreeTemplate>();
+  /** Imported model used for every tree (null = the built-in species). */
+  private treeModel: CustomTreeMeshPart[] | null = null;
   private activeTreeMeshes: THREE.InstancedMesh[] = [];
   private currentInstancedConfigKey = '';
 
@@ -1285,194 +1369,124 @@ export class ExteriorSystem {
   }
 
   /**
-   * Imports an external .glb / .gltf tree model, normalizes it to bottom-center (0,0,0),
-   * preserves embedded PBR textures/materials, and equips sub-meshes with wind shaders.
+   * Plants an imported model as every tree outside the windows, or brings the built-in trees
+   * back when `source` is null. The model is brought to tree height with its foot at the origin,
+   * its meshes are merged per material (tree models often come in thousands of pieces, each of
+   * which would be a draw call), and it gets the same wind as the built-in trees.
+   * The source keeps its own geometry and textures.
    */
-  public async importTreeFiles(
-    fileList: FileList | File[],
-  ): Promise<CustomTreeAssetMeta> {
-    const files = Array.from(fileList);
-    if (files.length === 0) {
-      throw new Error('樹木モデルファイルが選択されていません。');
+  public setTreeModel(source: THREE.Object3D | null): void {
+    this.disposeTreeModel();
+    if (source) this.treeModel = this.buildTreeModel(source);
+    this.currentInstancedConfigKey = '';
+  }
+
+  /** Follows colour / roughness edits made to the imported model's own materials. */
+  public refreshTreeModelMaterials(): void {
+    for (const part of this.treeModel ?? []) copyTreeMaterialLook(part.source, part.material, part.isFoliage);
+  }
+
+  private disposeTreeModel(): void {
+    for (const part of this.treeModel ?? []) {
+      part.geometry.dispose();
+      part.material.dispose();
+      part.depthMaterial.dispose();
+      part.leafMaps?.natural.dispose();
+      part.leafMaps?.neutral.dispose();
     }
+    this.treeModel = null;
+  }
 
-    const primaryFile =
-      files.find((f) => detectModelFormat(f.name) === 'glb') ??
-      files.find((f) => detectModelFormat(f.name) === 'gltf');
-    if (!primaryFile) {
-      throw new Error('対応形式は .glb または .gltf ファイルです。');
-    }
-
-    const format = detectModelFormat(primaryFile.name) as 'glb' | 'gltf';
-    const blobUrls = new Map<string, string>();
-    const createdUrls: string[] = [];
-
-    for (const f of files) {
-      const url = URL.createObjectURL(f);
-      createdUrls.push(url);
-      blobUrls.set(f.name.toLowerCase(), url);
-      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
-      if (rel) {
-        blobUrls.set(rel.toLowerCase(), url);
-      }
-    }
-
-    const manager = new THREE.LoadingManager();
-    manager.setURLModifier((requestedUrl: string) => {
-      if (requestedUrl.startsWith('data:') || requestedUrl.startsWith('blob:')) {
-        return requestedUrl;
-      }
-      const cleanName = decodeURIComponent(requestedUrl.split('?')[0])
-        .replace(/^\.\//, '')
-        .toLowerCase();
-      const baseName = cleanName.split('/').pop() ?? cleanName;
-      return blobUrls.get(cleanName) ?? blobUrls.get(baseName) ?? requestedUrl;
+  private buildTreeModel(source: THREE.Object3D): CustomTreeMeshPart[] {
+    source.updateMatrixWorld(true);
+    const meshes: Array<{ mesh: THREE.Mesh; box: THREE.Box3; material: THREE.Material | undefined }> = [];
+    source.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry?.attributes.position) return;
+      const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      meshes.push({ mesh, material, box: new THREE.Box3().setFromObject(mesh) });
     });
+    const full = new THREE.Box3();
+    for (const m of meshes) full.union(m.box);
+    // Leave out a patch of lawn / soil shown under the tree: the courtyard has its own ground.
+    const groundTop = full.min.y + (full.max.y - full.min.y) * 0.1;
+    const tree = meshes.filter(
+      (m) =>
+        m.box.max.y > groundTop ||
+        !/grass|ground|soil|terrain|mulch|lawn/i.test(`${m.mesh.name} ${m.material?.name ?? ''}`),
+    );
+    const used = tree.length > 0 ? tree : meshes;
 
-    const loader = new GLTFLoader(manager);
-    try {
-      const gltf = await new Promise<GLTF>((resolve, reject) => {
-        if (format === 'glb') {
-          primaryFile
-            .arrayBuffer()
-            .then((buf) => loader.parse(buf, '', resolve, reject))
-            .catch(reject);
-        } else {
-          loader.load(blobUrls.get(primaryFile.name.toLowerCase())!, resolve, undefined, reject);
-        }
-      });
+    const box = new THREE.Box3();
+    for (const m of used) box.union(m.box);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const scale = TREE_MODEL_HEIGHT / Math.max(size.y, 1e-4);
+    const normalize = new THREE.Matrix4()
+      .makeScale(scale, scale, scale)
+      .multiply(new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
 
-      const rootObj = gltf.scene;
-      rootObj.updateMatrixWorld(true);
+    const groups = new Map<string, { source: THREE.Material | undefined; isFoliage: boolean; geoms: THREE.BufferGeometry[] }>();
+    for (const { mesh, material, box: worldBox } of used) {
+      const label = `${mesh.name} ${material?.name ?? ''}`;
+      const looksFoliage =
+        /leaf|leaves|foliage|canopy|crown|blossom|petal|needle|twig|bush|frond|shrub|green/i.test(label);
+      const looksTrunk = /trunk|bark|wood|stem|log|root/i.test(label);
+      const isHigh = (worldBox.min.y - box.min.y) * scale > TREE_MODEL_HEIGHT * 0.28;
+      const isFoliage = looksFoliage || (!looksTrunk && (isHigh || Boolean(material?.alphaTest)));
 
-      const totalBox = new THREE.Box3().setFromObject(rootObj);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      if (!totalBox.isEmpty()) {
-        totalBox.getSize(size);
-        totalBox.getCenter(center);
-      } else {
-        size.set(3, 5, 3);
-        center.set(0, 2.5, 0);
-      }
-
-      const targetHeight = 5.4;
-      const normScale = targetHeight / Math.max(0.2, size.y);
-      const rootInverse = new THREE.Matrix4().makeTranslation(
-        -center.x * normScale,
-        -totalBox.min.y * normScale,
-        -center.z * normScale,
-      );
-      const scaleMat = new THREE.Matrix4().makeScale(normScale, normScale, normScale);
-      const normTransform = new THREE.Matrix4().multiplyMatrices(rootInverse, scaleMat);
-
-      const parts: CustomTreeMeshPart[] = [];
-      let totalTriangles = 0;
-
-      rootObj.traverse((node) => {
-        const mesh = node as THREE.Mesh;
-        if (!mesh.isMesh || !mesh.geometry) return;
-
-        const worldMat = new THREE.Matrix4().multiplyMatrices(normTransform, mesh.matrixWorld);
-        const bakedGeom = mesh.geometry.clone();
-        bakedGeom.applyMatrix4(worldMat);
-
-        const partBox = new THREE.Box3().setFromBufferAttribute(
-          bakedGeom.attributes.position as THREE.BufferAttribute,
-        );
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        const primaryMat = mats[0];
-        const meshLabel = `${mesh.name} ${primaryMat?.name ?? ''}`;
-        const nameLooksFoliage =
-          /leaf|leaves|foliage|canopy|crown|blossom|petal|needle|twig|bush|frond|shrub|green/i.test(
-            meshLabel,
-          );
-        const nameLooksTrunk = /trunk|bark|wood|stem|log|root/i.test(meshLabel);
-        const isHighEnough = partBox.min.y > targetHeight * 0.28;
-        const isFoliage =
-          nameLooksFoliage || (!nameLooksTrunk && (isHighEnough || Boolean((primaryMat as THREE.MeshStandardMaterial)?.alphaTest)));
-
-        const finalGeom = ensureWindAttributesOnImportedGeometry(
-          bakedGeom,
-          targetHeight,
-          isFoliage,
-        );
-        bakedGeom.dispose();
-
-        if (finalGeom.index) {
-          totalTriangles += Math.round(finalGeom.index.count / 3);
-        } else if (finalGeom.attributes.position) {
-          totalTriangles += Math.round(finalGeom.attributes.position.count / 3);
-        }
-
-        const srcStd = primaryMat as THREE.MeshStandardMaterial | undefined;
-        const clonedMat = new THREE.MeshStandardMaterial({
-          color: srcStd?.color ? srcStd.color.clone() : new THREE.Color(isFoliage ? 0x4b703d : 0x5a4636),
-          map: srcStd?.map ?? null,
-          normalMap: srcStd?.normalMap ?? null,
-          roughnessMap: srcStd?.roughnessMap ?? null,
-          metalnessMap: srcStd?.metalnessMap ?? null,
-          emissiveMap: srcStd?.emissiveMap ?? null,
-          roughness: srcStd?.roughness ?? (isFoliage ? 0.85 : 0.92),
-          metalness: srcStd?.metalness ?? 0.0,
-          alphaMap: srcStd?.alphaMap ?? null,
-          alphaTest: srcStd?.alphaTest ?? 0,
-          transparent: srcStd?.transparent ?? false,
-          side: isFoliage ? THREE.DoubleSide : (srcStd?.side ?? THREE.FrontSide),
-        });
-        if (clonedMat.map) {
-          clonedMat.map.colorSpace = THREE.SRGBColorSpace;
-          clonedMat.map.anisotropy = Math.min(8, Math.max(1, this.maxAnisotropy));
-        }
-
-        const windUniforms: WindUniformSet = {
-          uWindTime: { value: this.windClockSec },
-          uWindStrength: { value: 0.85 },
-          uWindDir: { value: new THREE.Vector2(0.82, 0.57) },
-          uLeafDensity: { value: 1.0 },
-          uTreeModelHeight: { value: targetHeight },
-        };
-        attachWindAndDensityShader(clonedMat, windUniforms, { isFoliage });
-
-        const depthMat = new THREE.MeshDepthMaterial({
-          depthPacking: THREE.RGBADepthPacking,
-        });
-        attachWindAndDensityShader(depthMat, windUniforms, {
-          isFoliage,
-          isDepth: true,
-        });
-
-        parts.push({
-          geometry: finalGeom,
-          material: clonedMat,
-          depthMaterial: depthMat,
-          baseColor: clonedMat.color.clone(),
-          isFoliage,
-          windUniforms,
-          modelHeight: targetHeight,
-        });
-      });
-
-      if (parts.length === 0) {
-        throw new Error('モデル内に描画可能なメッシュが見つかりませんでした。');
-      }
-
-      const id = `tree-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const meta: CustomTreeAssetMeta = {
-        id,
-        name: sanitizeAssetName(primaryFile.name),
-        format,
-        triangles: totalTriangles,
-        meshCount: parts.length,
-      };
-      this.customTrees.set(id, { meta, parts });
-      this.currentInstancedConfigKey = '';
-      return meta;
-    } finally {
-      for (const u of createdUrls) {
-        URL.revokeObjectURL(u);
-      }
+      const toTree = new THREE.Matrix4().multiplyMatrices(normalize, mesh.matrixWorld);
+      const geom = plainTreeGeometry(mesh.geometry, toTree);
+      const key = `${material?.uuid ?? 'none'}|${isFoliage}`;
+      const group = groups.get(key) ?? { source: material, isFoliage, geoms: [] };
+      group.geoms.push(ensureWindAttributesOnImportedGeometry(geom, TREE_MODEL_HEIGHT, isFoliage));
+      groups.set(key, group);
+      geom.dispose();
     }
+
+    return [...groups.values()].map(({ source: src, isFoliage, geoms }) => {
+      const geometry = mergeGeometries(geoms, false);
+      for (const g of geoms) g.dispose();
+
+      const std = src as THREE.MeshStandardMaterial | undefined;
+      const leafMaps =
+        isFoliage && std?.map
+          ? buildLeafMaps(std.map, Boolean(std.alphaMap) || std.transparent || std.alphaTest > 0)
+          : null;
+      const material = new THREE.MeshStandardMaterial({
+        color: isFoliage ? 0x4b703d : 0x5a4636,
+        map: leafMaps?.natural ?? std?.map ?? null,
+        normalMap: std?.normalMap ?? null,
+        roughnessMap: isFoliage ? null : (std?.roughnessMap ?? null),
+        metalnessMap: isFoliage ? null : (std?.metalnessMap ?? null),
+        roughness: isFoliage ? 0.85 : 0.92,
+        metalness: 0,
+        alphaMap: std?.alphaMap ?? null,
+        // A low threshold keeps the crown full at a distance, where leaves blend with the gaps.
+        alphaTest: leafMaps?.cut ? 0.3 : (std?.alphaTest ?? 0),
+        transparent: std?.transparent ?? false,
+        side: isFoliage ? THREE.DoubleSide : (std?.side ?? THREE.FrontSide),
+      });
+      copyTreeMaterialLook(std, material, isFoliage);
+
+      const windUniforms: WindUniformSet = {
+        uWindTime: { value: this.windClockSec },
+        uWindStrength: { value: 0.85 },
+        uWindDir: { value: new THREE.Vector2(0.82, 0.57) },
+        uLeafDensity: { value: 1.0 },
+        uTreeModelHeight: { value: TREE_MODEL_HEIGHT },
+      };
+      attachWindAndDensityShader(material, windUniforms, { isFoliage });
+      const depthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      if (material.alphaTest > 0) {
+        depthMaterial.map = material.map;
+        depthMaterial.alphaMap = material.alphaMap;
+        depthMaterial.alphaTest = material.alphaTest;
+      }
+      attachWindAndDensityShader(depthMaterial, windUniforms, { isFoliage, isDepth: true });
+
+      return { geometry, material, depthMaterial, isFoliage, windUniforms, source: std, leafMaps };
+    });
   }
 
   /**
@@ -1517,18 +1531,6 @@ export class ExteriorSystem {
     if (!box.isEmpty() && box.max.x > maxNearX) g.position.x -= box.max.x - maxNearX;
   }
 
-  public removeCustomTree(treeId: string): void {
-    const entry = this.customTrees.get(treeId);
-    if (!entry) return;
-    for (const part of entry.parts) {
-      part.geometry.dispose();
-      part.material.dispose();
-      part.depthMaterial.dispose();
-    }
-    this.customTrees.delete(treeId);
-    this.currentInstancedConfigKey = '';
-  }
-
   private clearActiveTreeMeshes(): void {
     for (const inst of this.activeTreeMeshes) {
       this.treesGroup.remove(inst);
@@ -1547,7 +1549,6 @@ export class ExteriorSystem {
       spacing: trees.spacing,
       distanceFromWindow: trees.distanceFromWindow,
       leafColor: trees.leafColor,
-      customLoaded: this.customTrees.has(trees.selectedTreeId),
     });
     if (configKey === this.currentInstancedConfigKey) return;
     this.currentInstancedConfigKey = configKey;
@@ -1556,9 +1557,8 @@ export class ExteriorSystem {
     const placements = generateTreePlacements(trees);
     if (placements.length === 0) return;
 
-    const customTemplate = this.customTrees.get(trees.selectedTreeId);
-    if (customTemplate) {
-      this.spawnCustomInstancedBatch(customTemplate, placements, trees.leafColor);
+    if (this.treeModel) {
+      this.spawnCustomInstancedBatch(this.treeModel, placements, trees.leafColor);
       return;
     }
 
@@ -1674,23 +1674,24 @@ export class ExteriorSystem {
   }
 
   private spawnCustomInstancedBatch(
-    template: CustomTreeTemplate,
+    parts: CustomTreeMeshPart[],
     placements: TreeInstancePlacement[],
     leafColorHex: string,
   ): void {
-    _tmpColorA.set(leafColorHex);
+    // A species' own default colour means "not chosen": the model keeps its natural leaf colour.
+    const natural = BUILTIN_TREE_SPECIES.some((sp) => sp.defaultLeafColor === leafColorHex.toLowerCase());
 
-    for (const part of template.parts) {
+    for (const part of parts) {
+      if (part.leafMaps) part.material.map = natural ? part.leafMaps.natural : part.leafMaps.neutral;
+      if (natural && part.material.map) _tmpColorA.set('#ffffff');
+      else _tmpColorA.set(leafColorHex);
       const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
       inst.customDepthMaterial = part.depthMaterial;
+      // The AO pass ignores cut-out leaves and would shade their whole cards.
+      if (part.material.alphaTest > 0 || part.material.transparent) inst.userData.excludeFromAO = true;
       inst.castShadow = true;
       inst.receiveShadow = true;
       inst.frustumCulled = false;
-
-      if (part.isFoliage) {
-        // Tint foliage cleanly while preserving embedded texture color when leafColor is adjusted
-        part.material.color.set('#ffffff');
-      }
 
       placements.forEach((p, idx) => {
         _dummyObj.position.set(p.x, p.y, p.z);
@@ -1764,11 +1765,7 @@ export class ExteriorSystem {
       updateUniformSet(species.trunkWindUniforms);
       updateUniformSet(species.foliageWindUniforms);
     }
-    for (const custom of this.customTrees.values()) {
-      for (const part of custom.parts) {
-        updateUniformSet(part.windUniforms);
-      }
-    }
+    for (const part of this.treeModel ?? []) updateUniformSet(part.windUniforms);
 
     // 3. Sky Dome, Clouds, Sun/Moon & Time-of-day Backdrop Mood
     this.skyUniforms.uTopColor.value.set(preset.skyTopColor);
@@ -1875,9 +1872,7 @@ export class ExteriorSystem {
 
   public dispose(): void {
     this.clearActiveTreeMeshes();
-    for (const id of Array.from(this.customTrees.keys())) {
-      this.removeCustomTree(id);
-    }
+    this.disposeTreeModel();
     for (const d of this.disposables) {
       d.dispose();
     }

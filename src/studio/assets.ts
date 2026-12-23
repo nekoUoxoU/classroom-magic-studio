@@ -36,6 +36,7 @@ export const DEFAULT_SLOT_REPLACEMENTS: SlotReplacementMap = {
   window: null,
   curtain: null,
   exteriorBuilding: null,
+  exteriorTree: null,
 };
 
 export const REPLACEMENT_SLOT_INFO: Record<
@@ -76,6 +77,11 @@ export const REPLACEMENT_SLOT_INFO: Record<
     labelJa: '窓の外の建物（向かいの校舎）',
     targetDims: [6.2, 7.2, 18],
     hint: '窓の外に見えている校舎を置き換え。長い辺を窓と平行にして、同じ場所・同じくらいの大きさに合わせます（向き・大きさ・位置は下で調整）',
+  },
+  exteriorTree: {
+    labelJa: '窓の外の木',
+    targetDims: [4.5, 5.4, 4.5],
+    hint: '窓の外の木をすべて置き換え。風でも揺れます（本数・高さ・葉の色は「EXTERIOR」タブで調整）',
   },
 };
 

@@ -101,7 +101,6 @@ import type {
   CameraBookmark,
   CameraMode,
   CurtainWindSettings,
-  CustomTreeAssetMeta,
   ExteriorAtmosphereSettings,
   ExteriorMountainSettings,
   ExteriorBuildingSettings,
@@ -165,8 +164,6 @@ export default function App() {
   const [assetImportError, setAssetImportError] = useState<string | null>(null);
   const [assetImportProgress, setAssetImportProgress] = useState<ModelLoadProgress | null>(null);
 
-  // Exterior Custom Tree Models state
-  const [customTrees, setCustomTrees] = useState<CustomTreeAssetMeta[]>([]);
   const [isImportingTree, setIsImportingTree] = useState(false);
   const [treeImportError, setTreeImportError] = useState<string | null>(null);
 
@@ -576,49 +573,6 @@ export default function App() {
     [],
   );
 
-  const handleImportTreeFiles = useCallback(async (files: FileList | File[]) => {
-    const api = engineApiRef.current;
-    if (!api) return;
-    setIsImportingTree(true);
-    setTreeImportError(null);
-    try {
-      const meta = await api.importTreeFiles(files);
-      setCustomTrees((prev) => [meta, ...prev]);
-      setState((prev) => ({
-        ...prev,
-        exterior: clampExteriorSettings(prev.exterior, {
-          trees: { selectedTreeId: meta.id },
-        }),
-      }));
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? `樹木モデルの読み込みに失敗しました（フォールバック樹木を維持します）: ${err.message}`
-          : '樹木モデルの読み込みに失敗しました（フォールバック樹木を維持します）。';
-      setTreeImportError(msg);
-    } finally {
-      setIsImportingTree(false);
-    }
-  }, []);
-
-  const handleRemoveCustomTree = useCallback((treeId: string) => {
-    engineApiRef.current?.removeCustomTree(treeId);
-    setCustomTrees((prev) => prev.filter((t) => t.id !== treeId));
-    setState((prev) => ({
-      ...prev,
-      exterior:
-        prev.exterior.trees.selectedTreeId === treeId
-          ? {
-              ...prev.exterior,
-              trees: {
-                ...prev.exterior.trees,
-                selectedTreeId: 'builtin:mixed',
-              },
-            }
-          : prev.exterior,
-    }));
-  }, []);
-
   const handleUpdateSkybox = useCallback((patch: Partial<SkyboxSettings>) => {
     setState((prev) => ({
       ...prev,
@@ -756,24 +710,19 @@ export default function App() {
     return load;
   }, []);
 
-  const handleImportModelFiles = useCallback(async (
-    files: FileList | File[],
-    options?: { unitMode: ModelUnitMode },
-  ) => {
-    const api = engineApiRef.current;
-    if (!api) return;
-    setIsImportingAsset(true);
-    setAssetImportError(null);
-    setNotice(null);
-    const unitMode = options?.unitMode ?? 'auto';
+  /** Adds models to the library (and this browser's storage). Returns what loaded and what went wrong. */
+  const importModels = useCallback(async (files: FileList | File[], unitMode: ModelUnitMode) => {
+    const metas: ImportedAssetMeta[] = [];
     const errors: string[] = [];
+    const api = engineApiRef.current;
+    if (!api) return { metas, errors };
     for (const group of splitModelSelection(Array.from(files), filePathOf)) {
       setAssetImportProgress({ stage: 'parse', ratio: null });
       try {
         const meta = await api.importModelFiles(group, { unitMode, onProgress: setAssetImportProgress });
         modelLoadsRef.current.set(meta.id, Promise.resolve(true));
         setAssets((prev) => [meta, ...prev]);
-        setSelectedAssetId(meta.id);
+        metas.push(meta);
         if (!(await saveModel(meta, group, unitMode))) {
           errors.push(`「${meta.name}」は使えますが、このブラウザに保存できなかったため、再読み込みすると消えます。`);
         }
@@ -782,10 +731,22 @@ export default function App() {
         errors.push(`3Dモデルの読み込みに失敗しました（既存の教室モデルは維持されています）${reason}`);
       }
     }
-    if (errors.length > 0) setAssetImportError(errors.join(' '));
-    setIsImportingAsset(false);
     setAssetImportProgress(null);
+    return { metas, errors };
   }, []);
+
+  const handleImportModelFiles = useCallback(
+    async (files: FileList | File[], options?: { unitMode: ModelUnitMode }) => {
+      setIsImportingAsset(true);
+      setAssetImportError(null);
+      setNotice(null);
+      const { metas, errors } = await importModels(files, options?.unitMode ?? 'auto');
+      if (metas.length > 0) setSelectedAssetId(metas[metas.length - 1].id);
+      if (errors.length > 0) setAssetImportError(errors.join(' '));
+      setIsImportingAsset(false);
+    },
+    [importModels],
+  );
 
   const handleUpdateAssetMeta = useCallback(
     (
@@ -914,6 +875,18 @@ export default function App() {
       void pickSlotModel(slot, assets.find((a) => a.id === assetId) ?? null);
     },
     [assets, pickSlotModel],
+  );
+
+  const handleImportTreeFiles = useCallback(
+    async (files: FileList | File[]) => {
+      setIsImportingTree(true);
+      setTreeImportError(null);
+      const { metas, errors } = await importModels(files, 'auto');
+      if (metas.length > 0) await pickSlotModel('exteriorTree', metas[0]);
+      if (errors.length > 0) setTreeImportError(errors.join(' '));
+      setIsImportingTree(false);
+    },
+    [importModels, pickSlotModel],
   );
 
   // Bring back the saved models and the last choice, then keep both saved.
@@ -1295,12 +1268,10 @@ export default function App() {
         onSelectTimeOfDay={handleSelectTimeOfDay}
         onUpdateWeather={handleUpdateWeather}
         onTriggerThunder={handleTriggerThunder}
-        customTrees={customTrees}
         isImportingTree={isImportingTree}
         treeImportError={treeImportError}
         onUpdateExterior={handleUpdateExterior}
         onImportTreeFiles={handleImportTreeFiles}
-        onRemoveCustomTree={handleRemoveCustomTree}
         assets={assets}
         placedInstances={placedInstances}
         slotReplacements={slotReplacements}

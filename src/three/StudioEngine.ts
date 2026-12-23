@@ -95,7 +95,6 @@ import type {
   CameraBookmark,
   CameraMode,
   CameraPose,
-  CustomTreeAssetMeta,
   ImportedAssetMeta,
   MagicBurnAction,
   PlacedAssetInstance,
@@ -1121,16 +1120,6 @@ export class StudioEngine {
     return this.assetLibrary.importFiles(files, options);
   }
 
-  public async importTreeFiles(
-    files: FileList | File[],
-  ): Promise<CustomTreeAssetMeta> {
-    return this.exteriorSystem.importTreeFiles(files);
-  }
-
-  public removeCustomTree(treeId: string): void {
-    this.exteriorSystem.removeCustomTree(treeId);
-  }
-
   private syncSkyboxAndEnvironment(): void {
     const activeAssetId = resolveActiveSkyboxAssetId(
       this.state.skybox,
@@ -1248,6 +1237,7 @@ export class StudioEngine {
     override: AssetMaterialOverride,
   ): void {
     this.assetLibrary.applyMaterialOverride(assetId, override);
+    if (this.appliedSlotAssets.exteriorTree === assetId) this.exteriorSystem.refreshTreeModelMaterials();
   }
 
   public removeImportedAsset(assetId: string): void {
@@ -1356,6 +1346,7 @@ export class StudioEngine {
       'window',
       'curtain',
       'exteriorBuilding',
+      'exteriorTree',
     ];
 
     for (const slot of slotKeys) {
@@ -1574,6 +1565,13 @@ export class StudioEngine {
       return;
     }
 
+    if (slot === 'exteriorTree') {
+      const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
+      this.exteriorSystem.setTreeModel(record?.templateScene ?? null);
+      this.sunShadowDirty = true;
+      return;
+    }
+
     if (slot === 'exteriorBuilding') {
       const record = assetId ? this.assetLibrary.getRecord(assetId) : undefined;
       const clone = record ? this.assetLibrary.cloneTemplate(record.meta.id) : null;
@@ -1628,7 +1626,13 @@ export class StudioEngine {
           box.applyMatrix4(new THREE.Matrix4().copy(c.group.matrixWorld).invert());
           topY = box.max.y;
         }
-        this.candleCustomTopY[idx] = Math.max(0.025, topY) + 0.002;
+        // A model with its own wick gets the flame around the wick, as deep as on the built-in
+        // candle; otherwise the flame stands on the top of the model.
+        let hasWick = false;
+        clone.traverse((o) => {
+          hasWick ||= /wick|芯/i.test(o.name);
+        });
+        this.candleCustomTopY[idx] = Math.max(0.025, topY) + (hasWick ? c.baseY - c.wickTipPos.y : 0.002);
         this.placeCandleFlame(c, idx);
       });
     }

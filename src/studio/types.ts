@@ -28,7 +28,8 @@ export type ReplacementSlot =
   | 'chalkboard'
   | 'window'
   | 'curtain'
-  | 'exteriorBuilding';
+  | 'exteriorBuilding'
+  | 'exteriorTree';
 
 export interface AssetStats {
   triangles: number;
@@ -376,14 +377,6 @@ export interface EnvironmentSettings {
   windowReflection: number; // 0.1 - 1.0
 }
 
-export interface CustomTreeAssetMeta {
-  id: string;
-  name: string;
-  format: 'glb' | 'gltf';
-  triangles: number;
-  meshCount: number;
-}
-
 export interface ExteriorSkySettings {
   skyColorOverride: string | null;
   cloudsEnabled: boolean;
@@ -391,7 +384,7 @@ export interface ExteriorSkySettings {
 }
 
 export interface ExteriorTreeSettings {
-  selectedTreeId: string; // 'builtin:mixed' | 'builtin:zelkova' | 'builtin:cedar' | 'builtin:sakura' | custom tree id
+  selectedTreeId: string; // 'builtin:mixed' | 'builtin:zelkova' | 'builtin:cedar' | 'builtin:sakura'
   count: number; // 0 - 64
   heightScale: number; // 0.5 - 2.2
   sizeScale: number; // 0.5 - 2.0
