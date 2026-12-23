@@ -59,6 +59,17 @@ class SceneBeautyPass extends Pass {
     this.beautyRT.setSize(width, height);
   }
 
+  /**
+   * Prepares the shaders of everything in the scene, hidden objects included. Shaders differ
+   * by render target (tone mapping, colour space), so this must use the one frames draw into.
+   */
+  public compile(renderer: THREE.WebGLRenderer): void {
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.beautyRT);
+    renderer.compile(this.scene, this.camera);
+    renderer.setRenderTarget(previous);
+  }
+
   public override render(
     renderer: THREE.WebGLRenderer,
     _writeBuffer: THREE.WebGLRenderTarget,
@@ -713,6 +724,11 @@ export class PostProcessPipeline {
   public setSize(width: number, height: number, pixelRatio: number): void {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
+  }
+
+  /** Prepares all scene shaders ahead of the first frame. */
+  public compileScene(): void {
+    this.beautyPass.compile(this.composer.renderer);
   }
 
   public render(): void {

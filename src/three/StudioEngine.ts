@@ -8,6 +8,7 @@ import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../st
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { LoadModelOptions } from './loaders/modelLoaders';
 import { StudioOrbitControls } from './StudioOrbitControls';
+import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
@@ -225,7 +226,7 @@ export class StudioEngine {
   private lastTimeMs = performance.now();
   private elapsedSimSec = 0;
   private elapsedWallSec = 0;
-  /** Sun shadow map: redrawn only when something it sees changed (see updateSunShadowNeed). */
+  /** Sun shadow map: redrawn only when something it sees changed (see updateSunShadowPlan). */
   private sunShadowDirty = true;
   private readonly posterRig: PosterRig;
   private readonly phoneLike: boolean = detectPhoneLike();
@@ -258,6 +259,9 @@ export class StudioEngine {
   private sunShadowFrame = 0;
   private sunShadowAcc = 0;
   private sunShadowCount = 0;
+  /** Visible casters the wind sways (curtains, trees), collected with the checksum. */
+  private readonly sunShadowMoving: THREE.Mesh[] = [];
+  private readonly sunShadowCache: SunShadowCache;
   /** Live frame rate for the on-screen meter (wall-clock, averaged over ~1 s). */
   private perfWindowStartMs = performance.now();
   private perfWindowFrames = 0;
@@ -429,6 +433,7 @@ export class StudioEngine {
     this.sunLight.target.position.set(...SUN_TARGET_CENTER);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+    this.sunShadowCache = new SunShadowCache(this.renderer, this.sunLight);
 
     this.hemiLight = new THREE.HemisphereLight(
       envPreset.hemiSkyColor,
@@ -466,9 +471,10 @@ export class StudioEngine {
     this.applyState(initialState);
     this.updateWindowsAndCurtainWind(0);
 
-    // Pre-compile shaders on GPU to eliminate first-frame stutter
+    // Pre-compile shaders on GPU, hidden effects (smoke, embers, flash) included, so nothing
+    // stutters on the first frame or when an effect first appears
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      this.postProcess.compileScene();
     }
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -2121,11 +2127,14 @@ export class StudioEngine {
     // The frame renders the scene more than once (beauty pass, GTAO normals, ...). With
     // shadowMap.autoUpdate every one of those renders redrew every shadow map (the sun's has
     // ~1,200 casters). Draw the shadow maps at most once per frame, and only when something
-    // they see has changed; while only the wind sways curtains / trees, every 3rd frame.
+    // they see has changed; while only the wind sways curtains / trees, every 3rd frame and
+    // only those (the rest comes from SunShadowCache).
     const shadowMap = this.renderer.shadowMap;
     const prevAutoUpdate = shadowMap.autoUpdate;
     shadowMap.autoUpdate = false;
-    shadowMap.needsUpdate = shadowsActive && this.updateSunShadowNeed();
+    const shadowPlan = shadowsActive ? this.updateSunShadowPlan() : 'none';
+    this.sunShadowCache.prepare(shadowPlan, this.sunShadowMoving);
+    shadowMap.needsUpdate = shadowPlan !== 'none';
     try {
       this.postProcess.render();
     } finally {
@@ -2136,6 +2145,7 @@ export class StudioEngine {
   private readonly accumulateShadowCaster = (o: THREE.Object3D): void => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || !mesh.castShadow) return;
+    if (SunShadowCache.isMoving(mesh)) this.sunShadowMoving.push(mesh);
     const e = mesh.matrixWorld.elements;
     const k = ++this.sunShadowCount;
     let v = e[12] * 1.3 + e[13] * 1.7 + e[14] * 1.1 + e[0] + e[5] * 0.7 + e[10] * 0.9 + e[2] * 0.3 + e[8] * 0.5;
@@ -2146,15 +2156,16 @@ export class StudioEngine {
   };
 
   /**
-   * Whether the sun shadow map must be redrawn this frame: after any state change, when a
-   * shadow caster moved / appeared / disappeared, when the sun or its shadow settings changed
-   * (cheap checksum of their world matrices, no allocation), or every 3rd frame while wind
-   * sways the curtains or trees (vertex animation the checksum cannot see).
+   * What of the sun shadow map must be redrawn this frame. Everything: after any state change,
+   * when a shadow caster moved / appeared / disappeared, or when the sun or its shadow settings
+   * changed (cheap checksum of their world matrices). Only the swaying casters: every 3rd frame
+   * while wind moves the curtains or trees (vertex animation the checksum cannot see).
    */
-  private updateSunShadowNeed(): boolean {
+  private updateSunShadowPlan(): SunShadowPlan {
     this.scene.updateMatrixWorld();
     this.sunShadowAcc = 0;
     this.sunShadowCount = 0;
+    this.sunShadowMoving.length = 0;
     this.scene.traverseVisible(this.accumulateShadowCaster);
     const sun = this.sunLight;
     const se = sun.matrixWorld.elements;
@@ -2168,7 +2179,11 @@ export class StudioEngine {
       sun.shadow.mapSize.x * 0.37 +
       (sc.left - sc.right) * 2.3 + (sc.top - sc.bottom) * 2.9 + sc.near * 1.9 + sc.far * 0.7 +
       (sun.castShadow ? 11 : 0);
-    let need = this.sunShadowDirty || sun.shadow.map === null || sum !== this.sunShadowSum;
+    const all =
+      this.sunShadowDirty ||
+      sun.shadow.map === null ||
+      this.sunShadowCache.empty ||
+      sum !== this.sunShadowSum;
     this.sunShadowSum = sum;
     this.sunShadowDirty = false;
     this.sunShadowFrame = (this.sunShadowFrame + 1) % 3;
@@ -2178,8 +2193,8 @@ export class StudioEngine {
       this.state.exterior.wind.enabled &&
       this.state.exterior.wind.strength > 0 &&
       this.state.exterior.trees.count > 0;
-    if ((curtainWind || treeWind) && this.sunShadowFrame === 0) need = true;
-    return need;
+    if (all) return 'all';
+    return (curtainWind || treeWind) && this.sunShadowFrame === 0 ? 'moving' : 'none';
   }
 
   /** On-screen performance meter: frames per second and average frame time (ms). */
@@ -2300,6 +2315,7 @@ export class StudioEngine {
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.sunShadowCache.dispose();
     this.postProcess.dispose();
     this.volumetricRig.dispose();
     this.exteriorSystem.dispose();
