@@ -81,7 +81,7 @@ export const REPLACEMENT_SLOT_INFO: Record<
   exteriorTree: {
     labelJa: '窓の外の木',
     targetDims: [4.5, 5.4, 4.5],
-    hint: '窓の外の木をすべて置き換え。風でも揺れます（本数・高さ・葉の色は「EXTERIOR」タブで調整）',
+    hint: '窓の外の木をすべて置き換え。風でも揺れます（本数・高さ・葉の色は EXTERIOR タブで調整）',
   },
 };
 
