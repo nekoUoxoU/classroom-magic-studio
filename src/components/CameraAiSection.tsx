@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, Play, Send, Settings2, Square, Timer, Undo2 } from 'lucide-react';
+import { Check, Copy, KeyRound, Play, Send, Settings2, Square, Timer, Undo2 } from 'lucide-react';
 import { CAMERA_AI_MODELS, CameraAiError, type CameraAiModel } from '../studio/cameraAiClient';
 import { PACE_LABELS, autoTimeAnimation, type CameraPace } from '../studio/cameraTiming';
 import { ANIMATION_MAX_SEC, ANIMATION_MIN_SEC } from '../studio/cameraAnimation';
 import { NumberField } from './CameraAnimationPanel';
-import type { CameraAi } from './useCameraAi';
+import type { CameraAi, ChatLine } from './useCameraAi';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
 interface AiSectionProps {
@@ -196,6 +196,55 @@ const AiSettings: React.FC<{ ai: CameraAi }> = ({ ai }) => (
   </div>
 );
 
+const SPEAKERS: Record<ChatLine['from'], string> = { user: '自分', ai: 'Gemini', error: 'エラー' };
+const conversationText = (lines: ChatLine[]) =>
+  lines
+    .map((l) => `${SPEAKERS[l.from]}：${l.text}${l.note ? `\n（${l.note}）` : ''}`)
+    .join('\n\n');
+
+/** Copies `text`; says so on the button for a moment. */
+const CopyButton: React.FC<{ text: string; label: string; showLabel?: boolean }> = ({
+  text,
+  label,
+  showLabel = false,
+}) => {
+  const [result, setResult] = useState<'done' | 'failed' | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult('done');
+    } catch {
+      setResult('failed');
+    }
+  };
+  const said = result === 'done' ? 'コピーしました' : result === 'failed' ? 'コピーできませんでした' : label;
+  return (
+    <button
+      type="button"
+      aria-label={said}
+      title={said}
+      onClick={() => void copy()}
+      className={
+        showLabel
+          ? SMALL_BUTTON
+          : 'shrink-0 rounded p-1 text-zinc-500 hover:bg-white/8 hover:text-white cursor-pointer'
+      }
+    >
+      {result === 'done' ? (
+        <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+      ) : (
+        <Copy className={`h-3.5 w-3.5 ${result === 'failed' ? 'text-rose-300' : ''}`} aria-hidden="true" />
+      )}
+      {showLabel && said}
+    </button>
+  );
+};
+
 const Chat: React.FC<{ ai: CameraAi; onPlayFromStart: () => void }> = ({ ai, onPlayFromStart }) => {
   const { lines, busy, connected } = ai;
   const [text, setText] = useState('');
@@ -222,9 +271,9 @@ const Chat: React.FC<{ ai: CameraAi; onPlayFromStart: () => void }> = ({ ai, onP
           className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-white/8 bg-[#0d1016] p-2"
         >
           {lines.map((l) => (
-            <div key={l.id} className={l.from === 'user' ? 'flex justify-end' : ''}>
+            <div key={l.id} className={`flex items-end gap-0.5 ${l.from === 'user' ? 'flex-row-reverse' : ''}`}>
               <div
-                className={`w-fit max-w-[92%] whitespace-pre-wrap break-words rounded-lg px-2.5 py-1.5 text-xs leading-relaxed ${
+                className={`w-fit min-w-0 max-w-[90%] select-text whitespace-pre-wrap break-words rounded-lg px-2.5 py-1.5 text-xs leading-relaxed ${
                   l.from === 'user'
                     ? 'bg-[#e5a93c]/20 text-[#ffe2ab]'
                     : l.from === 'error'
@@ -241,6 +290,7 @@ const Chat: React.FC<{ ai: CameraAi; onPlayFromStart: () => void }> = ({ ai, onP
                   </button>
                 )}
               </div>
+              <CopyButton text={l.text} label="この発言をコピー" />
             </div>
           ))}
           {busy && (
@@ -248,6 +298,11 @@ const Chat: React.FC<{ ai: CameraAi; onPlayFromStart: () => void }> = ({ ai, onP
               カメラワークを考えています…
             </p>
           )}
+        </div>
+      )}
+      {lines.length > 0 && (
+        <div className="flex justify-end">
+          <CopyButton text={conversationText(lines)} label="会話をすべてコピー" showLabel />
         </div>
       )}
       {lines.length === 0 && (
