@@ -212,6 +212,7 @@ const Chat: React.FC<{ ai: CameraAi; onPlayFromStart: () => void }> = ({ ai, onP
                 }`}
               >
                 {l.text}
+                {l.note && <p className="mt-1 text-[10px] text-zinc-400">{l.note}</p>}
                 {l.id === lastChange && (
                   <button type="button" className={`${SMALL_BUTTON} mt-1.5`} onClick={onPlayFromStart}>
                     <Play className="h-3 w-3 text-[#e5a93c]" aria-hidden="true" />

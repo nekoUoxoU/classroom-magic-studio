@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CAMERA_AI_MODELS,
   CameraAiChat,
   CameraAiError,
   checkApiKey,
@@ -19,6 +20,8 @@ export interface ChatLine {
   text: string;
   /** The answer changed or made a route. */
   changed?: boolean;
+  /** Said when another model than the chosen one answered. */
+  note?: string;
 }
 
 export type CameraAi = ReturnType<typeof useCameraAi>;
@@ -90,7 +93,7 @@ export function useCameraAi(
         latest.current.getStudioNow(),
       );
       try {
-        const reply = await chatRef.current.send(text, context.description, {
+        const { reply, model: answeredBy } = await chatRef.current.send(text, context.description, {
           apiKey,
           model,
           signal: abort.signal,
@@ -106,7 +109,15 @@ export function useCameraAi(
           now.store.applyStep(next, 'AIの変更');
           changed = true;
         }
-        addLine({ from: 'ai', text: reply.message, changed });
+        addLine({
+          from: 'ai',
+          text: reply.message,
+          changed,
+          note:
+            answeredBy === model
+              ? undefined
+              : `混み合っていたため、${CAMERA_AI_MODELS[answeredBy].replace(/（.*/, '')} が答えました`,
+        });
         return true;
       } catch (error) {
         if (!abort.signal.aborted) {

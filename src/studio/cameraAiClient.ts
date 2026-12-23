@@ -79,12 +79,12 @@ function explain(error: unknown, sdk: Sdk): CameraAiError {
   }
   if (error.status === 429) {
     return new CameraAiError(
-      '利用回数の上限に達しました。少し待つか、設定で別のモデルに切り替えてください。',
+      'どのモデルも利用回数の上限に達しています（429）。しばらく待ってからもう一度送ってください。',
     );
   }
   if (error.status >= 500) {
     return new CameraAiError(
-      'Geminiが混み合っています。少し待つか、設定で別のモデルに切り替えてください。',
+      `Geminiのどのモデルも応答できませんでした（${error.status}）。少し待ってからもう一度送ってください。`,
     );
   }
   return new CameraAiError(`Geminiがエラーを返しました（${error.status}）：${error.message.slice(0, 200)}`);
@@ -146,30 +146,71 @@ zooms と cues の時刻は、shot（0 から数えたショットの番号）�
 - 足りないところは良いと思う形で決めて作り、message で一言添えます。質問や相談だけのとき、またはこの道具ではできないことを頼まれたときは、plan を null にして message で答えます。
 - message は、何をどう撮るようにしたかをやさしい言葉で2〜3文。内部の用語（azimuth、P1、smooth など）や記号、箇条書きは使わず、「開始」「2番目の地点」「回り込み」のように書きます。`;
 
-/** One conversation. Earlier answers are sent back unchanged, as Gemini asks for. */
+export interface CameraAiAnswer {
+  reply: CameraReply;
+  /** The model that answered: another one than chosen when that was busy. */
+  model: CameraAiModel;
+}
+
+const RETRY_AFTER_MS = 1500;
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+/** Earlier turns for `model`; another model's thought signatures mean nothing to it. */
+function historyFor(turns: Turn[], model: CameraAiModel): Content[] {
+  return turns.flatMap(({ user, answer, model: author }) => [
+    user,
+    author === model
+      ? answer
+      : {
+          ...answer,
+          parts: answer.parts
+            ?.filter((part) => !part.thought)
+            .map(({ thoughtSignature: _signature, ...part }) => part),
+        },
+  ]);
+}
+
+interface Turn {
+  user: Content;
+  answer: Content;
+  model: CameraAiModel;
+}
+
+/** One conversation. A model's earlier answers go back to it unchanged, as Gemini asks for. */
 export class CameraAiChat {
-  private history: Content[] = [];
+  private turns: Turn[] = [];
+  /** Stands in for the chosen model, which was busy last time. */
+  private standIn: { chosen: CameraAiModel; model: CameraAiModel } | null = null;
 
   reset(): void {
-    this.history = [];
+    this.turns = [];
+    this.standIn = null;
   }
 
   async send(
     text: string,
     route: string,
     options: { apiKey: string; model: CameraAiModel; signal: AbortSignal },
-  ): Promise<CameraReply> {
+  ): Promise<CameraAiAnswer> {
+    const { signal, model: chosen } = options;
     const { sdk, client } = await connect(options.apiKey);
     const user: Content = {
       role: 'user',
       parts: [{ text: `<今のルート>\n${route}\n</今のルート>` }, { text }],
     };
-    const ask = (withSchema: boolean) =>
+    const ask = (model: CameraAiModel, withSchema: boolean) =>
       client.models.generateContent({
-        model: options.model,
-        contents: [...this.history, user],
+        model,
+        contents: [...historyFor(this.turns, model), user],
         config: {
-          abortSignal: options.signal,
+          abortSignal: signal,
           systemInstruction: withSchema
             ? SYSTEM
             : `${SYSTEM}\n\n次のJSON Schemaに合うJSONだけを返してください。\n${JSON.stringify(CAMERA_REPLY_SCHEMA)}`,
@@ -178,16 +219,46 @@ export class CameraAiChat {
           ...(withSchema ? { responseJsonSchema: CAMERA_REPLY_SCHEMA } : {}),
         },
       });
-    let response: Awaited<ReturnType<typeof ask>>;
-    try {
-      response = await ask(true).catch((error: unknown) => {
-        // Gemini may turn a schema down as too complex; it can also follow it as text.
-        if (isApiError(error, sdk) && error.status === 400 && !isKeyError(error)) return ask(false);
-        throw error;
-      });
-    } catch (error) {
-      throw explain(error, sdk);
+    type Response = Awaited<ReturnType<typeof ask>>;
+
+    /** Gemini may turn a schema down as too complex; it can also follow it as text. */
+    const askModel = async (model: CameraAiModel): Promise<Response> => {
+      try {
+        return await ask(model, true);
+      } catch (error) {
+        if (!isApiError(error, sdk) || error.status !== 400 || isKeyError(error)) throw error;
+        return ask(model, false);
+      }
+    };
+
+    // A busy or used-up model must not stop the work: ask once more, then the other models.
+    const first = this.standIn?.chosen === chosen ? this.standIn.model : chosen;
+    const others = (Object.keys(CAMERA_AI_MODELS) as CameraAiModel[]).filter((m) => m !== first);
+    let answered: { response: Response; model: CameraAiModel } | null = null;
+    let firstError: unknown = null;
+    for (const model of [first, first, ...others]) {
+      if (signal.aborted) break;
+      try {
+        answered = { response: await askModel(model), model };
+        break;
+      } catch (error) {
+        const passing = isApiError(error, sdk) && !isKeyError(error) && error.status !== 400;
+        if (!passing) throw explain(error, sdk);
+        const again = firstError === null;
+        firstError ??= error;
+        if (again && error.status >= 500) await pause(RETRY_AFTER_MS, signal);
+      }
     }
+    if (!answered && !signal.aborted && isApiError(firstError, sdk) && firstError.status >= 500) {
+      // Every model failing alike can also mean that they stumble over the schema.
+      const model: CameraAiModel = 'gemini-3.8-flash';
+      const response = await ask(model, false).catch(() => null);
+      if (response) answered = { response, model };
+    }
+    if (!answered) throw explain(firstError, sdk);
+    const { response, model } = answered;
+    this.standIn = model === chosen ? null : { chosen, model };
+
     const answer = response.candidates?.[0];
     const { SAFETY, PROHIBITED_CONTENT, BLOCKLIST } = sdk.FinishReason;
     if (
@@ -200,7 +271,7 @@ export class CameraAiChat {
     if (!reply || !answer?.content) {
       throw new CameraAiError('うまく組み立てられませんでした。もう一度送ってください。');
     }
-    this.history.push(user, answer.content);
-    return reply;
+    this.turns.push({ user, answer: answer.content, model });
+    return { reply, model };
   }
 }
