@@ -201,6 +201,9 @@ interface StudioInspectorProps {
   slotAdjustments?: SlotAdjustmentMap;
   onAdjustSlot?: (slot: ReplacementSlot, patch: Partial<SlotAdjustment> | null) => void;
   candleFlameOffset?: CandleFlameOffset;
+  /** Whether the replacement candle model stands on the built-in saucer. */
+  candleSaucer?: boolean;
+  onToggleCandleSaucer?: (show: boolean) => void;
   onAdjustCandleFlame?: (patch: Partial<CandleFlameOffset> | null) => void;
   // Skybox & HDRI props
   skyboxAssets: SkyboxAssetMeta[];
@@ -437,6 +440,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   slotAdjustments,
   onAdjustSlot,
   candleFlameOffset,
+  candleSaucer = true,
+  onToggleCandleSaucer,
   onAdjustCandleFlame,
   skyboxAssets,
   isSkyboxLoading,
@@ -2249,6 +2254,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             slotAdjustments={slotAdjustments}
             onAdjustSlot={onAdjustSlot}
             candleFlameOffset={candleFlameOffset}
+            candleSaucer={candleSaucer}
+            onToggleCandleSaucer={onToggleCandleSaucer}
             onAdjustCandleFlame={onAdjustCandleFlame}
           />
         )}

@@ -18,6 +18,8 @@ export interface ModelTweaks {
   slots: Record<string, SlotAdjustment>;
   /** Keyed by assetId. */
   flames: Record<string, CandleFlameOffset>;
+  /** Candle models that stand on the built-in saucer or not, keyed by assetId. Missing = they do. */
+  saucers: Record<string, boolean>;
 }
 
 /** Models already used for each object, in the order they were first picked (one-tap buttons). */
@@ -33,7 +35,7 @@ export interface ModelChoice {
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {} } };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} } };
 }
 
 export function tweakKey(slot: ReplacementSlot, assetId: string): string {
@@ -50,6 +52,10 @@ export function activeSlotAdjustments(tweaks: ModelTweaks, replacements: SlotRep
 
 export function flameOffsetFor(tweaks: ModelTweaks, assetId: string | null): CandleFlameOffset {
   return resolveCandleFlameOffset(assetId ? tweaks.flames[assetId] : undefined);
+}
+
+export function candleSaucerFor(tweaks: ModelTweaks, assetId: string | null): boolean {
+  return assetId ? (tweaks.saucers[assetId] ?? true) : true;
 }
 
 export function addToHistory(history: SlotModelHistory, slot: ReplacementSlot, assetId: string): SlotModelHistory {
@@ -76,6 +82,9 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
   }
   for (const [id, value] of Object.entries(data.tweaks?.flames ?? {})) {
     if (known(id)) out.tweaks.flames[id] = resolveCandleFlameOffset(value);
+  }
+  for (const [id, value] of Object.entries(data.tweaks?.saucers ?? {})) {
+    if (known(id) && typeof value === 'boolean') out.tweaks.saucers[id] = value;
   }
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;

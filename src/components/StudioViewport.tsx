@@ -67,6 +67,7 @@ interface StudioViewportProps {
   slotReplacements: SlotReplacementMap;
   slotAdjustments?: SlotAdjustmentMap;
   candleFlameOffset?: CandleFlameOffset;
+  candleSaucer?: boolean;
   isPanelOpen: boolean;
   onTogglePanel: () => void;
   onSelectCameraMode: (mode: CameraMode) => void;
@@ -85,6 +86,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   slotReplacements,
   slotAdjustments,
   candleFlameOffset,
+  candleSaucer = true,
   isPanelOpen,
   onTogglePanel,
   onSelectCameraMode,
@@ -184,6 +186,10 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   useEffect(() => {
     engineRef.current?.syncCandleFlameOffset(candleFlameOffset);
   }, [candleFlameOffset]);
+
+  useEffect(() => {
+    engineRef.current?.syncCandleSaucer(candleSaucer);
+  }, [candleSaucer]);
 
   useEffect(() => {
     if (slotAdjustments) engineRef.current?.syncSlotAdjustments(slotAdjustments);

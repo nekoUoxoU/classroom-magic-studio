@@ -16,6 +16,7 @@ import {
 import {
   activeSlotAdjustments,
   addToHistory,
+  candleSaucerFor,
   emptyModelChoice,
   flameOffsetFor,
   loadModelChoice,
@@ -960,6 +961,15 @@ export default function App() {
     [candleModelId],
   );
 
+  const candleSaucer = candleSaucerFor(modelTweaks, candleModelId);
+  const handleToggleCandleSaucer = useCallback(
+    (show: boolean) => {
+      if (!candleModelId) return;
+      setModelTweaks((prev) => ({ ...prev, saucers: { ...prev.saucers, [candleModelId]: show } }));
+    },
+    [candleModelId],
+  );
+
   const slotAdjustments = useMemo(
     () => activeSlotAdjustments(modelTweaks, slotReplacements),
     [modelTweaks, slotReplacements],
@@ -1162,6 +1172,7 @@ export default function App() {
         slotReplacements={slotReplacements}
         slotAdjustments={slotAdjustments}
         candleFlameOffset={candleFlameOffset}
+        candleSaucer={candleSaucer}
         isPanelOpen={isPanelOpen}
         onTogglePanel={() => setIsPanelOpen((o) => !o)}
         onSelectCameraMode={handleSelectCameraMode}
@@ -1298,6 +1309,8 @@ export default function App() {
         slotAdjustments={slotAdjustments}
         onAdjustSlot={handleAdjustSlot}
         candleFlameOffset={candleFlameOffset}
+        candleSaucer={candleSaucer}
+        onToggleCandleSaucer={handleToggleCandleSaucer}
         onAdjustCandleFlame={handleAdjustCandleFlame}
         skyboxAssets={skyboxAssets}
         isSkyboxLoading={isSkyboxLoading}
