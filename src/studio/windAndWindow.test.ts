@@ -54,7 +54,7 @@ test('clampCurtainWindSettings bounds strength, speed, and inflow angle', () => 
     directionDeg: 180,
   });
   assert.equal(res.enabled, false);
-  assert.equal(res.strength, 2.0);
+  assert.equal(res.strength, 4.0);
   assert.equal(res.speed, 0.2);
   assert.equal(res.directionDeg, 65);
 });
@@ -122,6 +122,7 @@ test('getTargetBayOpenness respects individual overrides and wind presets match 
   assert.equal(matchWindStrengthPreset(0.38), 'weak');
   assert.equal(matchWindStrengthPreset(0.85), 'medium');
   assert.equal(matchWindStrengthPreset(1.55), 'strong');
+  assert.equal(matchWindStrengthPreset(3.2), 'storm');
   assert.equal(matchWindStrengthPreset(1.2), null);
 });
 

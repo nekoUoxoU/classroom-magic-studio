@@ -478,7 +478,7 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           valueText={`${exterior.wind.strength.toFixed(2)}`}
           value={exterior.wind.strength}
           min={0}
-          max={2.0}
+          max={4.0}
           step={0.05}
           disabled={!exterior.wind.enabled}
           onChange={(v) => onUpdateExterior({ wind: { strength: v } })}

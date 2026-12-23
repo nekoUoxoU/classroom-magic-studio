@@ -41,7 +41,8 @@ interface ProceduralSpeciesTemplate {
 
 /** Trees of an imported model drawn together, and how far the wind can move a leaf off its place. */
 const TREE_GROUP_SIZE = 4;
-const TREE_SWAY_MARGIN_M = 1.2;
+// Covers the strongest wind (4.0); was 1.2 m when the limit was 2.0.
+const TREE_SWAY_MARGIN_M = 2.4;
 
 interface CustomTreeMeshPart {
   geometry: THREE.BufferGeometry;

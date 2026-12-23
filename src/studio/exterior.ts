@@ -190,7 +190,7 @@ export function clampExteriorSettings(
     ...prev.wind,
     ...patch.wind,
     speed: clamp(patch.wind?.speed ?? prev.wind.speed, 0, 3.0),
-    strength: clamp(patch.wind?.strength ?? prev.wind.strength, 0, 2.0),
+    strength: clamp(patch.wind?.strength ?? prev.wind.strength, 0, 4.0),
     directionDeg:
       ((Math.round(patch.wind?.directionDeg ?? prev.wind.directionDeg) % 360) + 360) %
       360,

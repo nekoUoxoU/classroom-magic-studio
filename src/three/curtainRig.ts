@@ -116,6 +116,23 @@ vec3 evalCurtainWindOffset(vec3 p, float pin, vec3 meta, float panelCoupling) {
   float swingDist = length(vec2(dx * uCurtainWidthScale, max(0.0, dz)));
   float dy = min(0.085, swingDist * swingDist * 0.62) * pinCurve;
 
+  // Strong winds (above the old 2.0 limit): the cloth cannot stretch, so a point never swings
+  // further than the cloth hanging above it, and a big swing lifts it like a pendulum (the hem
+  // rises and streams into the room). Fades in from 1.5, so the usual strengths look unchanged.
+  float strongW = smoothstep(1.5, 2.5, uWindStrength);
+  if (strongW > 0.0) {
+    float hangLen = max(0.06, vDown * 1.85);
+    float maxSwing = mix(hangLen * 4.0, hangLen * 0.94, strongW);
+    if (swingDist > maxSwing) {
+      float k = maxSwing / swingDist;
+      dx *= k;
+      if (dz > 0.0) dz *= k;
+      swingDist = maxSwing;
+    }
+    float pendRise = hangLen - sqrt(max(0.0, hangLen * hangLen - swingDist * swingDist));
+    dy = mix(dy, max(dy, pendRise), strongW);
+  }
+
   return vec3(dx, dy, dz);
 }
 `;
