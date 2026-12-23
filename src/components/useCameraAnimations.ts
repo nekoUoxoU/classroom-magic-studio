@@ -113,6 +113,17 @@ export function useCameraAnimations(onSaveFailed: () => void) {
     [applyStep],
   );
 
+  /** Adds routes read from a text and opens the first. */
+  const addAll = useCallback((routes: CameraAnimation[]) => {
+    dispatch({
+      type: 'change',
+      label: 'ルートの読み込み',
+      gesture: null,
+      change: (s) => ({ animations: [...s.animations, ...routes], currentId: routes[0].id }),
+    });
+    setSelected(null);
+  }, []);
+
   const select = useCallback((id: string) => {
     dispatch({ type: 'open', id });
     setSelected(null);
@@ -148,6 +159,7 @@ export function useCameraAnimations(onSaveFailed: () => void) {
     setSelected,
     update,
     add,
+    addAll,
     select,
     duplicate,
     remove,

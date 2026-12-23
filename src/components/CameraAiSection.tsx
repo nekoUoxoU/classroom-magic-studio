@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, KeyRound, Play, Send, Settings2, Square, Timer } from 'lucide-react';
+import { KeyRound, Play, Send, Settings2, Square, Timer } from 'lucide-react';
 import { CAMERA_AI_MODELS, CameraAiError, type CameraAiModel } from '../studio/cameraAiClient';
 import { PACE_LABELS, autoTimeAnimation, type CameraPace } from '../studio/cameraTiming';
 import { ANIMATION_MAX_SEC, ANIMATION_MIN_SEC } from '../studio/cameraAnimation';
-import { NumberField, SMALL_BUTTON } from './panelControls';
+import { CopyButton, NumberField, SMALL_BUTTON } from './panelControls';
 import type { CameraAi, ChatLine } from './useCameraAi';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
@@ -192,49 +192,6 @@ const conversationText = (lines: ChatLine[]) =>
   lines
     .map((l) => `${SPEAKERS[l.from]}：${l.text}${l.note ? `\n（${l.note}）` : ''}`)
     .join('\n\n');
-
-/** Copies `text`; says so on the button for a moment. */
-const CopyButton: React.FC<{ text: string; label: string; showLabel?: boolean }> = ({
-  text,
-  label,
-  showLabel = false,
-}) => {
-  const [result, setResult] = useState<'done' | 'failed' | null>(null);
-  useEffect(() => {
-    if (!result) return;
-    const timer = window.setTimeout(() => setResult(null), 1800);
-    return () => window.clearTimeout(timer);
-  }, [result]);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setResult('done');
-    } catch {
-      setResult('failed');
-    }
-  };
-  const said = result === 'done' ? 'コピーしました' : result === 'failed' ? 'コピーできませんでした' : label;
-  return (
-    <button
-      type="button"
-      aria-label={said}
-      title={said}
-      onClick={() => void copy()}
-      className={
-        showLabel
-          ? SMALL_BUTTON
-          : 'shrink-0 rounded p-1 text-zinc-500 hover:bg-white/8 hover:text-white cursor-pointer'
-      }
-    >
-      {result === 'done' ? (
-        <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-      ) : (
-        <Copy className={`h-3.5 w-3.5 ${result === 'failed' ? 'text-rose-300' : ''}`} aria-hidden="true" />
-      )}
-      {showLabel && said}
-    </button>
-  );
-};
 
 const Chat: React.FC<{ ai: CameraAi; onPlayFromStart: () => void }> = ({ ai, onPlayFromStart }) => {
   const { lines, busy, connected } = ai;

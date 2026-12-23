@@ -698,6 +698,39 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
   });
 }
 
+/** Marks a copied text as camera routes of this app. */
+const ROUTES_TEXT_KIND = 'classroom-studio-camera-routes';
+
+/** Routes as text to paste elsewhere: complete, but without ids and needless digits. */
+export function routesToText(animations: CameraAnimation[]): string {
+  const routes = animations.map((a) =>
+    JSON.parse(
+      JSON.stringify(a, (name, value) =>
+        name === 'id' ? undefined : typeof value === 'number' ? Math.round(value * 1000) / 1000 : value,
+      ),
+    ),
+  );
+  return JSON.stringify({ kind: ROUTES_TEXT_KIND, version: 1, routes });
+}
+
+/** Reads such a text, also with other words around it. Empty when it holds no route. */
+export function routesFromText(text: string): CameraAnimation[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+  } catch {
+    return [];
+  }
+  const { kind, routes } = raw as Record<string, unknown>;
+  if (kind !== ROUTES_TEXT_KIND) return [];
+  return records(routes)
+    .map((route) =>
+      // New ids: the same text may be read in twice.
+      sanitizeAnimation(JSON.parse(JSON.stringify(route, (name, v) => (name === 'id' ? undefined : v)))),
+    )
+    .filter((a): a is CameraAnimation => a !== null && a.keys.length > 0);
+}
+
 export function loadAnimations(): CameraAnimation[] {
   try {
     const raw = JSON.parse(window.localStorage.getItem(ANIMATIONS_STORAGE_KEY) ?? '[]');

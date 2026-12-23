@@ -9,6 +9,8 @@ import {
   normalizeAnimation,
   orbitTurn,
   resolveStart,
+  routesFromText,
+  routesToText,
   keyDistance,
   moveKeyToDistance,
   reframeKey,
@@ -291,4 +293,16 @@ test('undo and redo go one step at a time; one drag is one step', () => {
   assert.equal(s.future.length, 0);
   s = routeHistory(s, { type: 'undo' });
   assert.equal(name(), 'b');
+});
+
+test('copied routes come back the same, with new ids, also from inside other text', () => {
+  const sample = createSampleAnimation({ x: -1.2, z: 0.05 });
+  const text = routesToText([sample, sample]);
+  const [a, b, ...more] = routesFromText('この軌道です:\n```\n' + text + '\n```\nどう？');
+  assert.equal(more.length, 0);
+  assert.deepEqual(JSON.parse(routesToText([a, b])), JSON.parse(text));
+  assert.equal(new Set([sample, a, b].flatMap((r) => [r.id, ...r.keys.map((k) => k.id)])).size, 3 * (1 + sample.keys.length));
+  assert.deepEqual(routesFromText(text.slice(0, -20)), []);
+  assert.deepEqual(routesFromText('こんにちは'), []);
+  assert.deepEqual(routesFromText('{"routes":[]}'), []);
 });

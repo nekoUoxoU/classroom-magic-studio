@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 
 export const SMALL_BUTTON =
   'flex items-center justify-center gap-1 rounded-md border border-white/10 bg-[#171b24] px-2 py-1.5 text-[11px] text-zinc-200 hover:border-white/25 hover:text-white cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
@@ -38,5 +39,48 @@ export const NumberField: React.FC<{
       />
       {unit}
     </span>
+  );
+};
+
+/** Copies `text`; says so on the button for a moment. */
+export const CopyButton: React.FC<{ text: string; label: string; showLabel?: boolean }> = ({
+  text,
+  label,
+  showLabel = false,
+}) => {
+  const [result, setResult] = useState<'done' | 'failed' | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult('done');
+    } catch {
+      setResult('failed');
+    }
+  };
+  const said = result === 'done' ? 'コピーしました' : result === 'failed' ? 'コピーできませんでした' : label;
+  return (
+    <button
+      type="button"
+      aria-label={said}
+      title={said}
+      onClick={() => void copy()}
+      className={
+        showLabel
+          ? SMALL_BUTTON
+          : 'shrink-0 rounded p-1 text-zinc-500 hover:bg-white/8 hover:text-white cursor-pointer'
+      }
+    >
+      {result === 'done' ? (
+        <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+      ) : (
+        <Copy className={`h-3.5 w-3.5 ${result === 'failed' ? 'text-rose-300' : ''}`} aria-hidden="true" />
+      )}
+      {showLabel && said}
+    </button>
   );
 };

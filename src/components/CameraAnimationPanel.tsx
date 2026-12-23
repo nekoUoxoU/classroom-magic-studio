@@ -30,6 +30,7 @@ import { CLASSROOM_DESK_COLUMNS, CLASSROOM_DESK_ROWS, RITUAL_DESK_POS } from '..
 import type { AnimationStatus } from './CameraAnimationDock';
 import { CameraKeyEditor } from './CameraKeyEditor';
 import { NumberField, SMALL_BUTTON } from './panelControls';
+import { RouteTransfer } from './RouteTransfer';
 import { RecordSection, type RecordSectionProps } from './RecordSection';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
@@ -186,6 +187,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
             やり直す Ctrl+Y
           </button>
         </div>
+        <RouteTransfer store={store} />
         <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
           <span>全体の長さ</span>
           <NumberField
