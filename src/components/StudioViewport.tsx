@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { LoadModelOptions } from '../three/loaders/modelLoaders';
-import { Camera, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { Camera, PanelRightClose, PanelRightOpen, RectangleHorizontal } from 'lucide-react';
 import { CAMERA_MODE_LABELS, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
@@ -99,6 +99,16 @@ interface StudioViewportProps {
   dock?: React.ReactNode;
 }
 
+const WIDESCREEN_STORAGE_KEY = 'classroom-studio-lock-16-9';
+
+function loadWidescreenLock(): boolean {
+  try {
+    return window.localStorage.getItem(WIDESCREEN_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 const CAMERA_MODES: CameraMode[] = ['overhead', 'angle', 'closeup', 'free'];
 
 export const StudioViewport: React.FC<StudioViewportProps> = ({
@@ -138,6 +148,15 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
   const [contextLost, setContextLost] = useState(false);
   const [mouseOrbit, setMouseOrbit] = useState(false);
+  // Keeps the 3D view at 16:9 whatever the window size (black bars fill the rest).
+  const [widescreen, setWidescreen] = useState(loadWidescreenLock);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WIDESCREEN_STORAGE_KEY, widescreen ? '1' : '0');
+    } catch {
+      // Private mode etc.: the button still works, it is just not remembered.
+    }
+  }, [widescreen]);
 
   // Mount WebGLRenderer & Three.js scene exactly once
   useEffect(() => {
@@ -238,11 +257,18 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   const todPreset = TIME_OF_DAY_PRESETS[state.environment.timeOfDay];
 
   return (
-    <div className="relative flex-1 min-w-0 h-full bg-[#090b0f] overflow-hidden">
+    <div className={`relative flex-1 min-w-0 h-full overflow-hidden [container-type:size] ${
+        widescreen ? 'bg-black' : 'bg-[#090b0f]'
+      }`}
+    >
       {/* Isolated WebGL Mount Container */}
       <div
         ref={mountRef}
-        className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
+        className={`absolute cursor-grab active:cursor-grabbing ${
+          widescreen
+            ? 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 aspect-video w-[min(100cqw,calc(100cqh*16/9))]'
+            : 'inset-0 w-full h-full'
+        }`}
         aria-label="3D教室スタジオ ビューポート"
       />
 
@@ -303,6 +329,30 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
           >
             <Camera className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
             <span className="hidden sm:inline">静止画撮影</span>
+          </button>
+
+          <button
+            type="button"
+            id="widescreen-lock"
+            onClick={() => setWidescreen((v) => !v)}
+            aria-pressed={widescreen}
+            aria-label="画面を16:9に固定"
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              widescreen
+                ? 'bg-[#e5a93c] text-zinc-950 border-[#e5a93c]'
+                : 'text-zinc-100 bg-[#10131a]/92 border-white/10 hover:bg-[#1c212c]'
+            }`}
+            title={
+              widescreen
+                ? '16:9の固定を解除して、画面いっぱいに表示'
+                : '3D画面を常に16:9に固定（静止画も16:9になります）'
+            }
+          >
+            <RectangleHorizontal
+              className={`w-3.5 h-3.5 ${widescreen ? '' : 'text-[#e5a93c]'}`}
+              aria-hidden="true"
+            />
+            <span>16:9</span>
           </button>
 
           <button
