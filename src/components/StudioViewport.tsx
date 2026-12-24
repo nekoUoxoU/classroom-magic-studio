@@ -150,6 +150,8 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   const [mouseOrbit, setMouseOrbit] = useState(false);
   // Keeps the 3D view at 16:9 whatever the window size (black bars fill the rest).
   const [widescreen, setWidescreen] = useState(loadWidescreenLock);
+  // With the timeline open, the recording's own frame decides the shape instead.
+  const widescreenShown = widescreen && !dock;
   useEffect(() => {
     try {
       window.localStorage.setItem(WIDESCREEN_STORAGE_KEY, widescreen ? '1' : '0');
@@ -258,14 +260,14 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
   return (
     <div className={`relative flex-1 min-w-0 h-full overflow-hidden [container-type:size] ${
-        widescreen ? 'bg-black' : 'bg-[#090b0f]'
+        widescreenShown ? 'bg-black' : 'bg-[#090b0f]'
       }`}
     >
       {/* Isolated WebGL Mount Container */}
       <div
         ref={mountRef}
         className={`absolute cursor-grab active:cursor-grabbing ${
-          widescreen
+          widescreenShown
             ? 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 aspect-video w-[min(100cqw,calc(100cqh*16/9))]'
             : 'inset-0 w-full h-full'
         }`}
@@ -336,14 +338,17 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
             id="widescreen-lock"
             onClick={() => setWidescreen((v) => !v)}
             aria-pressed={widescreen}
+            disabled={Boolean(dock)}
             aria-label="画面を16:9に固定"
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
               widescreen
                 ? 'bg-[#e5a93c] text-zinc-950 border-[#e5a93c]'
                 : 'text-zinc-100 bg-[#10131a]/92 border-white/10 hover:bg-[#1c212c]'
             }`}
             title={
-              widescreen
+              dock
+                ? 'カメラ動画の表示中は、録画の枠の形で表示します'
+                : widescreen
                 ? '16:9の固定を解除して、画面いっぱいに表示'
                 : '3D画面を常に16:9に固定（静止画も16:9になります）'
             }
