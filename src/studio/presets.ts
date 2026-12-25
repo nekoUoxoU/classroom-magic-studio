@@ -75,25 +75,42 @@ export function computeStudentDeskPose(
 }
 
 /**
- * Which student chairs are pushed in under their desk ('i') and which are pulled out ('o').
+ * Which student chairs are pushed in under their desk ('i'), which are pulled out ('o') and
+ * which were left askew by someone who just got up ('a', see ASKEW_CHAIRS).
  * One line per row from the chalkboard, one letter per column from the windows. The ritual
  * chair ('-') has its own place (see ritualPlacement.ts).
  *
  * The user's low camera route passes under the desks at (3,0), (4,2) and (4,4), where a
  * pushed-in chair would be in its way: keep those three pulled out.
+ * It also passes right behind (2,5), which must not be askew.
+ * Chairs just in front of a desk the ritual props can be moved to (row 2, columns 0 to 2)
+ * must not be askew: that desk can be shifted forward by up to 0.4 m.
  */
 const STUDENT_CHAIR_LAYOUT = [
-  'iiooi',
-  'oiioi',
+  'iiaoi',
+  'aiioi',
   'iooio',
-  'i-ioi',
-  'oiiio',
-  'ioooi',
+  'i-iai',
+  'aiiio',
+  'iaooi',
   'oiioi',
 ] as const;
 
 /** Distance from the desk's centre back to the centre of a pushed-in chair. */
 const TUCKED_CHAIR_DISTANCE = 0.125;
+
+/** Askew chairs by 'col,row': shift from the desk's centre (metres) and turn (radians). */
+const ASKEW_CHAIRS: Record<string, { dx: number; dz: number; turn: number }> = {
+  '2,0': { dx: -0.07, dz: 0.55, turn: -0.42 },
+  '0,1': { dx: 0.08, dz: 0.58, turn: 0.55 },
+  '3,3': { dx: 0.06, dz: 0.52, turn: 0.38 },
+  '0,4': { dx: 0.1, dz: 0.54, turn: 0.7 },
+  '1,5': { dx: -0.08, dz: 0.6, turn: -0.6 },
+};
+
+export function isStudentChairAskew(col: number, row: number): boolean {
+  return STUDENT_CHAIR_LAYOUT[row]?.[col] === 'a';
+}
 
 export function isStudentChairTucked(col: number, row: number): boolean {
   return STUDENT_CHAIR_LAYOUT[row]?.[col] === 'i';
@@ -111,6 +128,10 @@ export function computeStudentChairPose(
   const { jitterX } = computeStudentDeskPose(col, row);
   const x = CLASSROOM_DESK_COLUMNS[col] + jitterX * 1.5;
   const deskZ = CLASSROOM_DESK_ROWS[row];
+  const askew = isStudentChairAskew(col, row) ? ASKEW_CHAIRS[`${col},${row}`] : undefined;
+  if (askew) {
+    return { x: CLASSROOM_DESK_COLUMNS[col] + askew.dx, z: deskZ + askew.dz, rotationY: askew.turn };
+  }
   const turn = ((row + col * 2) % 5) - 2;
   if (isStudentChairTucked(col, row)) {
     return {

@@ -14,6 +14,7 @@ import {
   computeStudentDeskPose,
   createCameraBookmark,
   getEnvironmentPreset,
+  isStudentChairAskew,
   isStudentChairTucked,
   normalizeFov,
   sanitizeBookmarkName,
@@ -132,6 +133,7 @@ test('computeClassroomDeskGrid generates exactly 35 desks and chairs inside clas
 test('student chairs: pushed-in and pulled-out ones are mixed, and none runs into its desk or the next', () => {
   // Half depth of the built-in chair, and the front face of its backrest behind its centre.
   const chairHalfDepth = 0.2;
+  const chairHalfWidth = 0.2;
   const backrestFront = 0.164;
   const deskHalfDepth = DESK_DIMENSIONS.depth / 2;
   const others = computeClassroomDeskGrid().filter((d) => !d.isRitual);
@@ -139,11 +141,16 @@ test('student chairs: pushed-in and pulled-out ones are mixed, and none runs int
   const tucked = others.filter((d) => isStudentChairTucked(d.col, d.row));
   assert.ok(tucked.length >= 12 && tucked.length <= 22, `${tucked.length} of 34 pushed in`);
 
+  assert.equal(others.filter((d) => isStudentChairAskew(d.col, d.row)).length, 5);
+
   for (const d of others) {
     const pose = computeStudentChairPose(d.col, d.row);
     const back = pose.z - d.z;
+    const turn = Math.abs(pose.rotationY);
+    const reach = chairHalfDepth * Math.cos(turn) + chairHalfWidth * Math.sin(turn);
     assert.ok(back + backrestFront > deskHalfDepth + 0.03, 'the backrest stays behind the desk top');
-    assert.ok(back + chairHalfDepth < 1.3 - deskHalfDepth, 'clear of the desk behind');
+    assert.ok(back + reach < 1.3 - deskHalfDepth - 0.05, 'clear of the desk behind');
+    assert.equal(turn > 0.3, isStudentChairAskew(d.col, d.row), 'only the askew chairs are turned a lot');
     if (isStudentChairTucked(d.col, d.row)) {
       assert.ok(back < deskHalfDepth, 'most of the seat is under the desk');
       const legReach = Math.abs(pose.x - computeStudentDeskPose(d.col, d.row).x) + 0.2;
