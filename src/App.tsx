@@ -951,7 +951,9 @@ export default function App() {
           i.transform.droopDeg === undefined && isOnRearShelf(i) && engineApiRef.current?.canDroop(i.assetId)
             ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG } }
             : i,
-        );
+        )
+        // Saved before the initial values were kept: count from how it stands now.
+        .map((i) => ({ ...i, initialTransform: i.initialTransform ?? i.transform }));
       setPlacedInstances((prev) => [...restored, ...prev]);
       setModelsRestored(true);
     })();

@@ -81,6 +81,10 @@ test('saved placements survive a reload; broken ones and deleted models are drop
   };
   const placed = [vase, { ...vase, id: 'i2', assetId: 'gone' }, { ...vase, id: 'i3', transform: { scale: 1 } }, null];
   assert.deepEqual(sanitizeModelChoice({ placed, placedVersion: 3 }, (id) => id === 'a').placed, [vase]);
+  const adjusted = { ...vase, initialTransform: { ...vase.transform, scale: 2 } };
+  const keep = (i: unknown) => sanitizeModelChoice({ placed: [i], placedVersion: 3 }, () => true).placed;
+  assert.deepEqual(keep(adjusted), [adjusted]);
+  assert.deepEqual(keep({ ...vase, initialTransform: { scale: 1 } }), [vase]);
   // Saved before shelf decorations were enlarged.
   assert.equal(sanitizeModelChoice({ placed }, (id) => id === 'a').placed[0].transform.scale, 1.5);
   // Saved before the window side became the first spot.

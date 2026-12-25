@@ -5,6 +5,7 @@
  */
 import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
+  AssetTransform,
   CandleFlameOffset,
   ExteriorBuildingSettings,
   PlacedAssetInstance,
@@ -51,17 +52,20 @@ const FORMER_FIRST_SPOT_X = -0.75;
 function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
   if (!Array.isArray(raw)) return [];
   const isVec3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+  const isTransform = (t: AssetTransform | undefined): t is AssetTransform =>
+    !!t && isVec3(t.position) && isVec3(t.rotationDeg) && Number.isFinite(t.scale);
   const out = new Map<string, PlacedAssetInstance>();
   for (const item of raw as Array<Partial<PlacedAssetInstance> | null>) {
     const t = item?.transform;
     if (!item || typeof item.id !== 'string' || !item.assetId || !known(item.assetId)) continue;
-    if (!t || !isVec3(t.position) || !isVec3(t.rotationDeg) || !Number.isFinite(t.scale)) continue;
+    if (!isTransform(t)) continue;
     const zone = item.zone === 'exterior' ? item.zone : undefined;
     out.set(item.id, {
       id: item.id,
       assetId: item.assetId,
       label: typeof item.label === 'string' ? item.label : '',
       transform: clampTransform(t, zone),
+      ...(isTransform(item.initialTransform) && { initialTransform: clampTransform(item.initialTransform, zone) }),
       visible: item.visible !== false,
       ...(zone && { zone }),
     });
