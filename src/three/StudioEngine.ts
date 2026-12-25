@@ -120,6 +120,7 @@ import {
   resetDynRes,
   stepDynRes,
 } from '../studio/dynamicResolution';
+import { NO_WALK, walk, walkVelocity, type WalkInput } from '../studio/cameraWalk';
 import { AnimationDirector, type AnimationHost } from '../studio/animationDirector';
 import {
   applyZoomToFov,
@@ -209,6 +210,8 @@ interface AnimationOverlay {
 /** Zoom speed of the held ↑ / ↓ key, in wheel notches per second, and how softly it starts. */
 const KEY_ZOOM_NOTCHES_PER_SEC = 9;
 const KEY_ZOOM_SMOOTH_SEC = 0.16;
+/** How softly walking with W A S D starts and stops. */
+const KEY_WALK_SMOOTH_SEC = 0.12;
 /** How far ahead of the camera a surface is looked for when moving in (m). */
 const SURFACE_RANGE_M = 4;
 /** Same random numbers for every playback, so a recording matches the preview. */
@@ -284,6 +287,8 @@ export class StudioEngine {
   // ↑ / ↓ zoom: -1 out, 0 released, 1 in; the speed eases towards it.
   private zoomInput = 0;
   private zoomSpeed = 0;
+  private walkInput: WalkInput = NO_WALK;
+  private walkSpeed = { x: 0, z: 0 };
   private surfaceHit: { origin: THREE.Vector3; dir: THREE.Vector3; distance: number | null } | null = null;
 
   // Camera animation
@@ -2559,14 +2564,25 @@ export class StudioEngine {
 
   /** ↑ / ↓ held: 1 = move in (アップ), -1 = move out (ルーズ), 0 = released. */
   public setZoomInput(input: -1 | 0 | 1): void {
-    if (this.recording) return;
-    if (input !== 0 && this.zoomInput === 0) {
-      this.exitAnimation();
-      this.transitionActive = false;
-      this.surfaceHit = null;
-      this.callbacks.onCameraUserMove?.();
-    }
+    if (this.recording && input !== 0) return;
+    if (input !== 0 && this.zoomInput === 0) this.takeCameraByKey();
     this.zoomInput = input;
+  }
+
+  /** W A S D held; nothing held = NO_WALK. */
+  public setWalkInput(input: WalkInput): void {
+    const moves = input.x !== 0 || input.z !== 0;
+    if (this.recording && moves) return;
+    if (moves && this.walkInput.x === 0 && this.walkInput.z === 0) this.takeCameraByKey();
+    this.walkInput = input;
+  }
+
+  /** A key starts moving the camera: go on from what is shown, whatever moved it before. */
+  private takeCameraByKey(): void {
+    this.exitAnimation();
+    this.transitionActive = false;
+    this.surfaceHit = null;
+    this.callbacks.onCameraUserMove?.();
   }
 
   private stepKeyZoom(dt: number): void {
@@ -2574,6 +2590,31 @@ export class StudioEngine {
     this.zoomSpeed += (wanted - this.zoomSpeed) * (1 - Math.exp(-dt / KEY_ZOOM_SMOOTH_SEC));
     if (this.zoomInput === 0 && Math.abs(this.zoomSpeed) < 0.05) this.zoomSpeed = 0;
     if (this.zoomSpeed !== 0) this.controls.zoomByNotches(this.zoomSpeed * dt);
+  }
+
+  private stepKeyWalk(dt: number): void {
+    const speed = this.walkSpeed;
+    if (this.transitionActive) {
+      speed.x = speed.z = 0;
+      return;
+    }
+    // The camera's right-hand side; level, since the view never rolls.
+    const right = _tmpVec3A.setFromMatrixColumn(this.camera.matrix, 0);
+    const wanted = walkVelocity(this.walkInput, right);
+    const follow = 1 - Math.exp(-dt / KEY_WALK_SMOOTH_SEC);
+    speed.x += (wanted.x - speed.x) * follow;
+    speed.z += (wanted.z - speed.z) * follow;
+    if (wanted.x === 0 && wanted.z === 0 && Math.hypot(speed.x, speed.z) < 0.01) {
+      speed.x = speed.z = 0;
+      return;
+    }
+    const { position, target } = walk(
+      this.camera.position.toArray(),
+      this.controls.target.toArray(),
+      { x: speed.x * dt, z: speed.z * dt },
+    );
+    this.camera.position.set(...position);
+    this.controls.target.set(...target);
   }
 
   // ------------------------------------------------------------ camera animation
@@ -2706,6 +2747,7 @@ export class StudioEngine {
     this.mouseOrbit.stop(); // the animation moves the camera now
     this.transitionActive = false;
     this.zoomSpeed = 0;
+    this.walkSpeed = { x: 0, z: 0 };
     this.beforeAnimation = this.captureSceneRuntime();
     this.shownZoom = 1;
     this.director?.invalidate();
@@ -2901,6 +2943,7 @@ export class StudioEngine {
       this.director?.advance(Math.min(0.5, wallDt));
     } else {
       this.stepKeyZoom(dt);
+      this.stepKeyWalk(dt);
       this.controls.update();
       this.clampCameraInsideRoom();
       this.updateCandleFlicker(dt);

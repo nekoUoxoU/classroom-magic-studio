@@ -1292,6 +1292,7 @@ export default function App() {
       }
     },
     (input) => engineApiRef.current?.animation.setZoomInput(input),
+    (input) => engineApiRef.current?.animation.setWalkInput(input),
   );
 
   const [isRecording, setIsRecording] = useState(false);
