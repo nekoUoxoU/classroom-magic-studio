@@ -310,7 +310,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     curtainGapEdgeCm: 1.0,
     curtainGapHemCm: 3.0,
     curtainGapLightBoost: 1,
-    chalkboardNotesVisible: true,
+    chalkboardNotesVisible: false,
     showRitualChair: true,
     ritualPropsDesk: 'ritual',
     showRitualProps: true,
