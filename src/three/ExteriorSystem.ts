@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { getCinematicLook } from '../studio/cinematic';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   BUILTIN_TREE_SPECIES,
@@ -1955,6 +1954,7 @@ export class ExteriorSystem {
     sunColorHex: string,
     sunDiscIntensity: number,
     flash: ExteriorFlashState | null = null,
+    skyGain: readonly [number, number, number] = [1, 1, 1],
   ): void {
     const preset = TIME_OF_DAY_PRESETS[timeOfDay];
     const mood = EXTERIOR_TIME_MOODS[timeOfDay];
@@ -2003,7 +2003,7 @@ export class ExteriorSystem {
       this.skyUniforms.uSkyOverrideMix.value = 0.0;
     }
 
-    this.skyUniforms.uSkyGain.value.set(...getCinematicLook(timeOfDay).skyGain);
+    this.skyUniforms.uSkyGain.value.set(...skyGain);
     this.skyUniforms.uSunDir.value.copy(sunDirVec);
     this.skyUniforms.uSunColor.value.set(sunColorHex);
     this.skyUniforms.uSunIntensity.value = sunDiscIntensity;

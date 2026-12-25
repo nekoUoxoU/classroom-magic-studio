@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA } from './cinematic';
+import { DEFAULT_CINEMA, resolveMorningStyle } from './cinematic';
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
 import { DEFAULT_WEATHER_SETTINGS } from './weather';
@@ -7,6 +7,7 @@ import type {
   CameraBookmark,
   CameraMode,
   CameraPose,
+  EnvironmentSettings,
   StudioState,
   TimeOfDay,
   TimeOfDayPreset,
@@ -492,8 +493,41 @@ export function normalizeFov(fov: number): number {
   return Math.round(clamp(fov, 18, 85));
 }
 
-export function getEnvironmentPreset(timeOfDay: TimeOfDay): TimeOfDayPreset {
-  return TIME_OF_DAY_PRESETS[timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
+const DAWN_MORNING_PRESET: Partial<TimeOfDayPreset> = {
+  fogColor: '#8fa6cc',
+  sunColor: '#ffb78a',
+  sunIntensity: 5,
+  sunElevationDeg: 9,
+  sunAzimuthDeg: -22,
+  volumetricColor: '#ffc6a4',
+  hemiSkyColor: '#4f86d8',
+  hemiGroundColor: '#1f2a40',
+  hemiIntensity: 0.6,
+  windowFillIntensity: 0.1,
+  ambientColor: '#3f6cb8',
+  ambientIntensity: 0.14,
+  environmentLight: 0.085,
+  shadowDarknessNote: '深い青の陰と、淡い金色の夜明けの光',
+};
+
+const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
+  sunColor: '#ffe4be',
+  sunElevationDeg: 24,
+  sunAzimuthDeg: -14,
+  volumetricColor: '#ffecd0',
+  hemiSkyColor: '#b4cbd0',
+  ambientIntensity: 0.07,
+  shadowDarknessNote: '葉の間から差す細い光の筋と、明るい木漏れ日',
+};
+
+/** The light of an environment, including the switches of 朝 (see getCinematicLook). */
+export function getEnvironmentPreset(
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
+): TimeOfDayPreset {
+  const base = TIME_OF_DAY_PRESETS[environment.timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
+  const { dawn, leaves } = resolveMorningStyle(environment);
+  if (dawn) return { ...base, ...DAWN_MORNING_PRESET };
+  return leaves ? { ...base, ...LEAFY_MORNING_PRESET } : base;
 }
 
 /**

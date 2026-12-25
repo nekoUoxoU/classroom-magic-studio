@@ -43,13 +43,13 @@ test('computeSunPosition places sun outside left window wall (-X) and responds t
 
 test('time of day lighting patches differentiate evening warm low angle from day bright high angle', () => {
   for (const tod of TIME_OF_DAY_ORDER) {
-    const patch = getTimeOfDayLightingPatch(tod);
+    const patch = getTimeOfDayLightingPatch({ timeOfDay: tod });
     assert.ok(patch.sunIntensity > 0);
     assert.ok(patch.sunColor.startsWith('#'));
     assert.ok(patch.volumetricColor.startsWith('#'));
   }
-  const day = getTimeOfDayLightingPatch('day');
-  const evening = getTimeOfDayLightingPatch('evening');
+  const day = getTimeOfDayLightingPatch({ timeOfDay: 'day' });
+  const evening = getTimeOfDayLightingPatch({ timeOfDay: 'evening' });
   assert.ok(day.sunElevationDeg > evening.sunElevationDeg + 20);
   assert.ok(evening.volumetricIntensity > day.volumetricIntensity);
 });

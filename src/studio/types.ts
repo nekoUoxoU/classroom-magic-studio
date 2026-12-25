@@ -387,6 +387,10 @@ export interface EnvironmentSettings {
   sunIntensityMultiplier: number; // 0.2 - 2.0
   fogDensity: number; // 0 - 0.06
   windowReflection: number; // 0.1 - 1.0
+  /** 朝 only: 夜明けの青と金 (cool shade, pale gold sun). Can be combined with morningLeaves. */
+  morningDawn?: boolean;
+  /** 朝 only: 木漏れ日 (thin beams through swaying leaves; no leaf shade on surfaces). */
+  morningLeaves?: boolean;
 }
 
 export interface ExteriorSkySettings {
@@ -598,6 +602,8 @@ export interface TimeOfDayPreset {
   ambientIntensity: number;
   shadowDarknessNote: string;
   defaultCeilingLightsOn: boolean;
+  /** Strength of the reflected environment light, where it differs from the time of day's. */
+  environmentLight?: number;
 }
 
 export interface CameraPose {
