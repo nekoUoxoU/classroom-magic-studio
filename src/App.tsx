@@ -810,7 +810,7 @@ export default function App() {
         mode,
         getRitualOffset(state.scene),
       );
-      setPlacedInstances((prev) => [...prev, inst]);
+      setPlacedInstances((prev) => [...prev, { ...inst, initialTransform: inst.transform }]);
       setSelectedInstanceId(inst.id);
     },
     [assets, ensureModelLoaded, placedInstances, state.scene],

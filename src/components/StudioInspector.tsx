@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { NumericSlider } from './NumericSlider';
 import type { ModelUnitMode } from '../studio/modelFiles';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
@@ -584,20 +585,28 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <p className="text-[11px] text-zinc-400">
                 机・魔法陣の紙・蝋燭・椅子を一緒に移動します（周囲の机と重ならない範囲）。
               </p>
-              <SliderRow
+              <NumericSlider
                 id="slider-ritual-offset-x"
                 label="左右（窓側 − / 廊下側 +）"
-                valueText={`${ritualOffset.x >= 0 ? '+' : ''}${ritualOffset.x.toFixed(2)} m`}
+                size="md"
+                decimals={2}
+                unit=" m"
+                signed
+                defaultValue={0}
                 value={ritualOffset.x}
                 min={-RITUAL_OFFSET_LIMIT_X}
                 max={RITUAL_OFFSET_LIMIT_X}
                 step={0.01}
                 onChange={(v) => onUpdateScene({ ritualOffsetX: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-ritual-offset-z"
                 label="前後（黒板側 − / 後方 +）"
-                valueText={`${ritualOffset.z >= 0 ? '+' : ''}${ritualOffset.z.toFixed(2)} m`}
+                size="md"
+                decimals={2}
+                unit=" m"
+                signed
+                defaultValue={0}
                 value={ritualOffset.z}
                 min={-RITUAL_OFFSET_LIMIT_Z}
                 max={RITUAL_OFFSET_LIMIT_Z}
