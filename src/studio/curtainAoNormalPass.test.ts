@@ -1,3 +1,5 @@
+import { GTAOShader } from 'three/addons/shaders/GTAOShader.js';
+import { withSmallPropReach } from '../three/smallPropAo';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -198,4 +200,10 @@ test('passes without the GTAO internals are left untouched', () => {
   const other = { render: () => undefined };
   installCurtainAoDeformation(other);
   assert.equal(Object.keys(other).length, 1);
+});
+
+test('small props reach only nearby surfaces in the GTAO shader', () => {
+  const patched = withSmallPropReach(GTAOShader.fragmentShader);
+  assert.equal(patched.match(/propReach\(sampleSceneUvDepth/g)?.length, 2);
+  assert.ok(patched.indexOf('float propReach') < patched.indexOf('void main() {'));
 });

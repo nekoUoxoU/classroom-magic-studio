@@ -268,15 +268,20 @@ export const REAR_SHELF = {
   centerZ: 6.2,
   /** Usable depth between the front edge and the wall. */
   depth: 0.34,
+  /** Models are turned a quarter, so their X side runs along the depth of the shelf. */
+  yawDeg: 90,
   /** Clear spots between the bags on the shelf, in the order they are used. */
   spotsX: [-0.75, -1.35, -1.95, -2.55, -3.0],
 } as const;
 
-/** Real size is kept for anything that could stand on a shelf; bigger or tiny models are resized. */
+/** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */
+export const REAR_SHELF_ENLARGE = 1.5;
+
+/** Shelf-sized models are enlarged a little (up to 0.6 m); bigger or tiny models are resized to fit. */
 export function computeRearShelfScale(dims: readonly [number, number, number]): number {
   const largest = Math.max(...dims, 0.001);
-  const base = largest >= 0.05 && largest <= 0.6 ? 1 : 0.3 / largest;
-  return Number(clamp(Math.min(base, REAR_SHELF.depth / Math.max(dims[2], 0.001)), 0.02, 8).toFixed(4));
+  const base = largest >= 0.05 && largest <= 0.6 ? clamp(0.6 / largest, 1, REAR_SHELF_ENLARGE) : 0.3 / largest;
+  return Number(clamp(Math.min(base, REAR_SHELF.depth / Math.max(dims[0], 0.001)), 0.02, 8).toFixed(4));
 }
 
 /** Stands a model on the shelf at the back of the classroom, on the first spot nothing placed is using. */
@@ -298,7 +303,7 @@ export function createRearShelfInstance(
     ...base,
     transform: {
       position: [Number(x.toFixed(3)), REAR_SHELF.topY, REAR_SHELF.centerZ],
-      rotationDeg: [0, 0, 0],
+      rotationDeg: [0, REAR_SHELF.yawDeg, 0],
       scale: computeRearShelfScale(asset.stats.dimensions),
     },
   };

@@ -3,7 +3,7 @@
  * rotation / size / flame position, so switching back and forth never applies one model's tweaks
  * to another. Saved in localStorage; the model files are in modelLibraryStorage.
  */
-import { DEFAULT_SLOT_REPLACEMENTS, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
+import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
   CandleFlameOffset,
   ExteriorBuildingSettings,
@@ -33,12 +33,14 @@ export interface ModelChoice {
   exteriorBuilding?: Partial<ExteriorBuildingSettings>;
   /** Models standing in the classroom (floor, desk, shelf) or outside. */
   placed: PlacedAssetInstance[];
+  /** 2 = shelf decorations are saved with the enlarged size and quarter turn. Missing = without. */
+  placedVersion: 2;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [] };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 2 };
 }
 
 function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
@@ -111,6 +113,22 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
     if (known(id) && typeof value === 'boolean') out.tweaks.saucers[id] = value;
   }
   out.placed = sanitizePlaced(data.placed, known);
+  if (data.placedVersion !== 2) {
+    out.placed = out.placed.map((i) =>
+      i.transform.scale === 1 && i.transform.position[1] === REAR_SHELF.topY
+        ? {
+            ...i,
+            transform: {
+              ...i.transform,
+              scale: REAR_SHELF_ENLARGE,
+              rotationDeg: i.transform.rotationDeg.every((d) => d === 0)
+                ? [0, REAR_SHELF.yawDeg, 0]
+                : i.transform.rotationDeg,
+            },
+          }
+        : i,
+    );
+  }
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;
 }

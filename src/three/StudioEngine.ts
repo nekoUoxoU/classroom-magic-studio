@@ -2,6 +2,7 @@ import { PosterRig } from './posterRig';
 import { resolvePosterSettings } from '../studio/posters/settings';
 import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
+import { SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
@@ -189,7 +190,10 @@ export class StudioEngine {
   private placedAssetsGroup: THREE.Group;
   /** Imported buildings outside the window wall: no shadow casting, excluded from AO. */
   private exteriorAssetsGroup: THREE.Group;
-  private placedEntries = new Map<string, { root: THREE.Group; assetId: string; zone: AssetZone }>();
+  private placedEntries = new Map<
+    string,
+    { root: THREE.Group; assetId: string; zone: AssetZone; size: number; smallAo: boolean }
+  >();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
   private isSoftwareGl: boolean;
   private callbacks: StudioEngineCallbacks;
@@ -1312,7 +1316,8 @@ export class StudioEngine {
         } else {
           this.placedAssetsGroup.add(wrapper);
         }
-        entry = { root: wrapper, assetId: inst.assetId, zone };
+        const size = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
+        entry = { root: wrapper, assetId: inst.assetId, zone, size: Math.max(size.x, size.y, size.z), smallAo: false };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -1326,6 +1331,11 @@ export class StudioEngine {
       );
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
+      const smallAo = zone === 'interior' && entry.size * inst.transform.scale <= SMALL_PROP_MAX_SIZE;
+      if (smallAo !== entry.smallAo) {
+        entry.smallAo = smallAo;
+        setSmallPropAo(entry.root, smallAo);
+      }
       if (zone === 'exterior') {
         // Keep the building's nearest point outside the window wall whatever the
         // rotation and scale (the position slider alone cannot guarantee that).

@@ -487,7 +487,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onPlaceInstance(asset.id, 'rearShelf')}
-                      title="教室後方の棚（生徒ロッカー）の上の、空いている場所に実寸で置きます"
+                      title="教室後方の棚（生徒ロッカー）の上の、空いている場所に、見やすい大きさ（実寸の1.5倍まで）で置きます"
                       className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
                     >
                       後ろの棚に飾る

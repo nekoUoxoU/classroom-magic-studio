@@ -24,6 +24,11 @@ export function registerCurtainAoNormalMaterial(mesh: THREE.Mesh, material: THRE
   mesh.layers.enable(CURTAIN_AO_LAYER);
 }
 
+export function unregisterCurtainAoNormalMaterial(mesh: THREE.Mesh): void {
+  curtainAoMaterials.delete(mesh);
+  mesh.layers.disable(CURTAIN_AO_LAYER);
+}
+
 export function getCurtainAoNormalMaterial(object: THREE.Object3D): THREE.Material | undefined {
   return curtainAoMaterials.get(object);
 }
