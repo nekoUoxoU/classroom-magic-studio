@@ -80,9 +80,9 @@ test('saved placements survive a reload; broken ones and deleted models are drop
     visible: true,
   };
   const placed = [vase, { ...vase, id: 'i2', assetId: 'gone' }, { ...vase, id: 'i3', transform: { scale: 1 } }, null];
-  assert.deepEqual(sanitizeModelChoice({ placed, placedVersion: 3 }, (id) => id === 'a').placed, [vase]);
+  assert.deepEqual(sanitizeModelChoice({ placed, placedVersion: 4 }, (id) => id === 'a').placed, [vase]);
   const adjusted = { ...vase, initialTransform: { ...vase.transform, scale: 2 } };
-  const keep = (i: unknown) => sanitizeModelChoice({ placed: [i], placedVersion: 3 }, () => true).placed;
+  const keep = (i: unknown) => sanitizeModelChoice({ placed: [i], placedVersion: 4 }, () => true).placed;
   assert.deepEqual(keep(adjusted), [adjusted]);
   assert.deepEqual(keep({ ...vase, initialTransform: { scale: 1 } }), [vase]);
   // Saved before shelf decorations were enlarged.
@@ -90,4 +90,18 @@ test('saved placements survive a reload; broken ones and deleted models are drop
   // Saved before the window side became the first spot.
   const moved = sanitizeModelChoice({ placed, placedVersion: 2 }, (id) => id === 'a').placed[0].transform;
   assert.deepEqual([moved.position, moved.scale], [[-2.55, 1.053, 6.2], 1]);
+});
+
+test('flowers saved before they were enlarged become three times as large, hand-set sizes stay', () => {
+  const flower = (scale: number) => ({
+    id: `f${scale}`,
+    assetId: 'a',
+    label: 'flower',
+    transform: { position: [-2.55, 1.053, 6.2], rotationDeg: [0, 90, 0], scale, droopDeg: 50 },
+    initialTransform: { position: [-2.55, 1.053, 6.2], rotationDeg: [0, 90, 0], scale: 1.5, droopDeg: 50 },
+    visible: true,
+  });
+  const got = sanitizeModelChoice({ placed: [flower(1.5), flower(2)], placedVersion: 3 }, () => true).placed;
+  assert.deepEqual(got.map((i) => i.transform.scale), [4.5, 2]);
+  assert.deepEqual(got.map((i) => i.initialTransform?.scale), [4.5, 4.5]);
 });

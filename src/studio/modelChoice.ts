@@ -3,7 +3,7 @@
  * rotation / size / flame position, so switching back and forth never applies one model's tweaks
  * to another. Saved in localStorage; the model files are in modelLibraryStorage.
  */
-import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
+import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, REAR_SHELF_FLOWER_SCALE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
   AssetTransform,
   CandleFlameOffset,
@@ -36,15 +36,16 @@ export interface ModelChoice {
   placed: PlacedAssetInstance[];
   /**
    * What saved shelf decorations already have. 2 = enlarged size and quarter turn (missing =
-   * without), 3 = first spot at the window side instead of FORMER_FIRST_SPOT_X.
+   * without), 3 = first spot at the window side instead of FORMER_FIRST_SPOT_X,
+   * 4 = flowers three times as large.
    */
-  placedVersion: 3;
+  placedVersion: 4;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 3 };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 4 };
 }
 
 const FORMER_FIRST_SPOT_X = -0.75;
@@ -147,6 +148,19 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
       const [, y, z] = former.transform.position;
       former.transform = { ...former.transform, position: [firstX, y, z] };
     }
+  }
+  if (savedVersion < 4) {
+    const enlarge = (t: AssetTransform): AssetTransform =>
+      t.scale === REAR_SHELF_ENLARGE ? { ...t, scale: REAR_SHELF_FLOWER_SCALE } : t;
+    out.placed = out.placed.map((i) =>
+      isOnRearShelf(i) && i.transform.droopDeg !== undefined
+        ? {
+            ...i,
+            transform: enlarge(i.transform),
+            ...(i.initialTransform && { initialTransform: enlarge(i.initialTransform) }),
+          }
+        : i,
+    );
   }
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;
