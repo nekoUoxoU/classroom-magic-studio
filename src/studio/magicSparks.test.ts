@@ -71,7 +71,8 @@ test('burst size follows the amount; capped', () => {
   assert.equal(computeSparkBurstCount(1), 72);
   assert.equal(computeSparkBurstCount(0), 0);
   assert.equal(computeSparkBurstCount(2), 144);
-  assert.equal(computeSparkBurstCount(99), 144);
+  assert.equal(computeSparkBurstCount(5), 360);
+  assert.equal(computeSparkBurstCount(99), 360);
   assert.equal(computeSparkBurstCount(undefined), 72);
 });
 
@@ -213,4 +214,27 @@ test('hot (bloom) share of the tiniest embers: more when there are few embers', 
   assert.ok(Math.abs(computeHotEmberShare(0.5) - 0.3) < 1e-12);
   assert.equal(computeHotEmberShare(0), 0.4);
   assert.ok(Math.abs(computeHotEmberShare(undefined) - 0.2) < 1e-12);
+});
+
+test('pressing again keeps the earlier embers (default and maximum amount)', async () => {
+  const { computeSparkBurstCount, SPARK_AMOUNT_MAX, EMBER_LIFE_MIN_SEC } = await import('./magicSparks');
+  for (const amount of [1, SPARK_AMOUNT_MAX]) {
+    const pool = createSparkPool();
+    const rnd = lcg(21);
+    const n = computeSparkBurstCount(amount);
+    emitSparkBurst(pool, n, origin, rnd);
+    const first: number[] = [];
+    for (let i = 0; i < pool.capacity; i++) if (pool.life[i] > 0) first.push(i);
+    const firstLife = first.map((i) => pool.life[i]);
+    // Press every 0.3 s while the first embers are still alive.
+    const presses = amount === 1 ? 6 : 5;
+    for (let p = 0; p < presses; p++) {
+      for (let k = 0; k < 18; k++) stepSparks(pool, 1 / 60, field);
+      emitSparkBurst(pool, n, origin, rnd);
+    }
+    assert.ok(presses * 0.3 < EMBER_LIFE_MIN_SEC);
+    first.forEach((i, k) => {
+      assert.ok(pool.life[i] === firstLife[k] && pool.age[i] > 1.45, `amount ${amount}: ember ${i} kept`);
+    });
+  }
 });

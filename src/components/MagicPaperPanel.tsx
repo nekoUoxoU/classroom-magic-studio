@@ -18,7 +18,7 @@ import {
   computePaperDimensions,
   isSupportedImageFile,
 } from '../studio/magic';
-import { computeSparkBurstCount } from '../studio/magicSparks';
+import { SPARK_AMOUNT_MAX, computeSparkBurstCount } from '../studio/magicSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
@@ -1146,7 +1146,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               valueText={`${computeSparkBurstCount(magic.sparkAmount)}個`}
               value={magic.sparkAmount ?? 1}
               min={0}
-              max={2}
+              max={SPARK_AMOUNT_MAX}
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
