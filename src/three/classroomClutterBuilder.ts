@@ -440,7 +440,7 @@ export function buildClassroomClutter(
   // Locker top trim surface is at y = 1.053, z = [6.00..6.42] (clear of openStorageShelf at x >= 1.75)
   // Floor front of lockers is at y = 0, z = 5.80 (clear of last row chairs at z <= 4.98)
   const cubbyPropsCoords: Array<{ x: number; y: number; z: number; rotY: number; type: 'sports' | 'bag' | 'ball' | 'tray' }> = [
-    { x: -3.55, y: 1.135, z: 6.18, rotY: 0.14, type: 'sports' },
+    { x: -2.45, y: 1.135, z: 6.18, rotY: 0.14, type: 'sports' },
     { x: -0.02, y: 1.16, z: 6.19, rotY: -0.18, type: 'bag' },
     { x: 0.65, y: 1.158, z: 6.20, rotY: 0.0, type: 'ball' },
     { x: 1.28, y: 1.075, z: 6.18, rotY: 0.08, type: 'tray' },

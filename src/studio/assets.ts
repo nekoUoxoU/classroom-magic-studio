@@ -274,8 +274,9 @@ export const REAR_SHELF = {
   depth: 0.34,
   /** Models are turned a quarter, so their X side runs along the depth of the shelf. */
   yawDeg: 90,
-  /** Clear spots between the bags on the shelf, in the order they are used: window side first. */
-  spotsX: [-2.55, -3.0, -1.95, -1.35, -0.75],
+  /** Clear spots between the bags on the shelf, in the order they are used. The first one
+   * catches the evening sun, with bare wall next to it for the shadow. */
+  spotsX: [-3.7, -3.1, -1.85, -1.3, -0.75],
 } as const;
 
 /** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */

@@ -35,20 +35,20 @@ export interface ModelChoice {
   /** Models standing in the classroom (floor, desk, shelf) or outside. */
   placed: PlacedAssetInstance[];
   /**
-   * What saved shelf decorations already have. 2 = enlarged size and quarter turn (missing =
-   * without), 3 = first spot at the window side instead of FORMER_FIRST_SPOT_X,
-   * 4 = flowers three times as large.
+   * What saved shelf decorations already have (missing = nothing below). 2 = enlarged size and
+   * quarter turn, 4 = flowers three times as large, 5 = first spot in the evening sun instead of
+   * one of FORMER_FIRST_SPOTS_X.
    */
-  placedVersion: 4;
+  placedVersion: 5;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 4 };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 5 };
 }
 
-const FORMER_FIRST_SPOT_X = -0.75;
+const FORMER_FIRST_SPOTS_X = [-0.75, -2.55];
 
 function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
   if (!Array.isArray(raw)) return [];
@@ -140,13 +140,14 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
         : i,
     );
   }
-  if (savedVersion < 3) {
+  if (savedVersion < 5) {
     const onShelf = out.placed.filter(isOnRearShelf);
     const [firstX] = REAR_SHELF.spotsX;
-    const former = onShelf.find((i) => i.transform.position[0] === FORMER_FIRST_SPOT_X);
+    const former = onShelf.find((i) => FORMER_FIRST_SPOTS_X.includes(i.transform.position[0]));
     if (former && onShelf.every((i) => Math.abs(i.transform.position[0] - firstX) >= 0.25)) {
-      const [, y, z] = former.transform.position;
-      former.transform = { ...former.transform, position: [firstX, y, z] };
+      const toFirst = (t: AssetTransform): AssetTransform => ({ ...t, position: [firstX, t.position[1], t.position[2]] });
+      former.transform = toFirst(former.transform);
+      if (former.initialTransform) former.initialTransform = toFirst(former.initialTransform);
     }
   }
   if (savedVersion < 4) {
