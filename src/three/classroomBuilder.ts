@@ -4,7 +4,6 @@ import {
   DESK_DIMENSIONS,
   RITUAL_DESK_POS,
   computeClassroomDeskGrid,
-  computeStudentChairPose,
   computeStudentDeskPose,
 } from '../studio/presets';
 import { RITUAL_CHAIR_LOCAL_POS, RITUAL_CHAIR_ROTATION_Y } from '../studio/ritualPlacement';
@@ -1220,6 +1219,7 @@ export function buildClassroomScene(
       });
     } else {
       const deskPose = computeStudentDeskPose(spot.col, spot.row);
+      const jitterX = deskPose.jitterX;
 
       const deskHolder = new THREE.Group();
       deskHolder.name = `StudentDeskHolder_c${spot.col}_r${spot.row}`;
@@ -1237,9 +1237,8 @@ export function buildClassroomScene(
       deskSlots.push({ defaultGroup: desk, customAnchor: customDesk });
 
       const chairHolder = new THREE.Group();
-      const chairPose = computeStudentChairPose(spot.col, spot.row);
-      chairHolder.position.set(chairPose.x, 0, chairPose.z);
-      chairHolder.rotation.y = chairPose.rotationY;
+      chairHolder.position.set(spot.x + jitterX * 1.5, 0, spot.chairZ + ((spot.row + spot.col) % 3) * 0.015);
+      chairHolder.rotation.y = (((spot.row + spot.col * 2) % 5) - 2) * 0.035;
       chairHolder.userData.basePosition = [chairHolder.position.x, 0, chairHolder.position.z];
       const chair = createSchoolChair();
       const customChair = new THREE.Group();
