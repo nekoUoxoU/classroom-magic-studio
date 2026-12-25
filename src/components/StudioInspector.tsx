@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { ModelUnitMode } from '../studio/modelFiles';
+import { resolveCinemaCamera } from '../studio/cinematic';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
 import {
@@ -455,6 +456,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onClearSkyboxError,
 }) => {
   const [bookmarkName, setBookmarkName] = useState('');
+  const cinema = resolveCinemaCamera(state.camera);
   const [showIndividualWindows, setShowIndividualWindows] = useState(false);
 
   if (!isOpen) return null;
@@ -1292,6 +1294,46 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 step={0.01}
                 onChange={(v) => onUpdateCamera({ damping: v })}
               />
+            </div>
+
+            {/* Cinema camera: lens blur, warm glow, film grain (preview / snapshots only) */}
+            <div className="pt-3 border-t border-white/10 space-y-1">
+              <h3 className="text-xs font-semibold text-zinc-200">シネマカメラ</h3>
+              <ToggleRow
+                id="toggle-cinema-camera"
+                label="シネマカメラを使う"
+                description="背景のぼけ・光のにじみ・フィルムの粒子を加えます。魔法陣のPNG書き出しには入りません"
+                checked={cinema.enabled}
+                onChange={(v) => onUpdateCamera({ cinemaEnabled: v })}
+              />
+              <ToggleRow
+                id="toggle-cinema-focus-center"
+                label="ピントを常に画面の中央に合わせる"
+                description="オフのときは、儀式の机が近くに写っていれば机に、なければ画面の中央に合います"
+                checked={cinema.focus === 'center'}
+                disabled={!cinema.enabled}
+                onChange={(v) => onUpdateCamera({ cinemaFocus: v ? 'center' : 'auto' })}
+              />
+              {(
+                [
+                  ['cinemaBlur', '背景のぼけ', cinema.blur],
+                  ['cinemaGlow', '光のにじみ', cinema.glow],
+                  ['cinemaGrain', 'フィルムの粒子', cinema.grain],
+                ] as const
+              ).map(([key, label, value]) => (
+                <SliderRow
+                  key={key}
+                  id={`slider-${key}`}
+                  label={label}
+                  valueText={`${Math.round(value * 100)}%`}
+                  value={value}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  disabled={!cinema.enabled}
+                  onChange={(v) => onUpdateCamera({ [key]: v })}
+                />
+              ))}
             </div>
 
             {/* Camera filter ①: darken the frame towards its edges (preview / snapshots only) */}

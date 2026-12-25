@@ -34,6 +34,7 @@ import {
   normalizeFov,
   resolveCameraVignette,
 } from '../studio/presets';
+import { getCinematicLook, resolveCinemaCamera, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
 import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
@@ -880,7 +881,8 @@ export class StudioEngine {
     }
 
     this.sunLight.color.set(nextState.lighting.sunColor);
-    this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult;
+    const look = getCinematicLook(nextState.environment.timeOfDay);
+    this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
     this.sunLight.position.set(...sunPos);
     this.sunLight.target.position.set(...SUN_TARGET_CENTER);
     this.sunLight.castShadow = nextState.lighting.shadowsEnabled;
@@ -934,7 +936,7 @@ export class StudioEngine {
     }
 
     // 5. CLASSROOM ARTIFICIAL LIGHTING & EXPOSURE
-    this.renderer.toneMappingExposure = nextState.lighting.exposure;
+    this.renderer.toneMappingExposure = nextState.lighting.exposure * look.exposureGain;
     this.renderer.shadowMap.enabled = nextState.lighting.shadowsEnabled;
 
     _tmpColorA.setHex(0xe2eeff);
@@ -1161,7 +1163,7 @@ export class StudioEngine {
     );
 
     const envByTod: Record<string, number> = {
-      morning: 0.34,
+      morning: 0.24,
       day: 0.42,
       evening: 0.24,
       night: 0.14,
@@ -1747,13 +1749,13 @@ export class StudioEngine {
    * stops in front of the desk instead of passing through it). Effects (additive or
    * non-depth-writing materials), points and sprites are ignored.
    */
-  private firstSurfaceDistance(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+  private firstSurfaceDistance(origin: THREE.Vector3, dir: THREE.Vector3, far = 4): number | null {
     const rc = this.surfaceRaycaster;
     rc.set(origin, dir);
     rc.layers.enable(MIRRORED_LAYER);
     rc.camera = this.camera; // sprites / lines need it to raycast
     rc.near = 0;
-    rc.far = 4;
+    rc.far = far;
     const hits = rc.intersectObjects(this.scene.children, true);
     for (const hit of hits) {
       const obj = hit.object as THREE.Mesh;
@@ -1772,6 +1774,54 @@ export class StudioEngine {
       if (visible) return hit.distance;
     }
     return null;
+  }
+
+  /** Sharp distance of the cinema camera; 0 = not measured yet. */
+  private focusDistance = 0;
+  private focusGoal = 0;
+  private focusFrame = 0;
+  private readonly focusFlames = Array.from({ length: 4 }, () => new THREE.Vector4());
+
+  /**
+   * Follows what the cinema camera should keep sharp, easing like a focus puller. The middle
+   * of the frame is found with a ray, so only every 6th frame. A still (dt = 0) focuses at once.
+   */
+  private updateCinemaFocus(cinema: CinemaCamera, dt: number): void {
+    const cam = this.camera;
+    const forward = cam.getWorldDirection(_tmpVec3B);
+    const camDepth = cam.position.dot(forward);
+    const depthOf = (p: THREE.Vector3) => p.dot(forward) - camDepth;
+    const paper = this.classroom.ritualPaperRig.paperMesh.getWorldPosition(_tmpVec3A);
+    const paperDistance = depthOf(paper);
+    paper.project(cam);
+    const paperInView =
+      paperDistance > cam.near && paperDistance < 2.6 && Math.abs(paper.x) < 1 && Math.abs(paper.y) < 1;
+    if (cinema.focus === 'auto' && paperInView) {
+      this.focusGoal = Math.max(0.15, paperDistance);
+    } else if (dt === 0 || this.focusFrame++ % 6 === 0 || this.focusGoal <= 0) {
+      this.focusGoal = this.firstSurfaceDistance(cam.position, forward, 14) ?? 14;
+    }
+    this.focusDistance =
+      dt === 0 || this.focusDistance <= 0
+        ? this.focusGoal
+        : this.focusGoal + (this.focusDistance - this.focusGoal) * Math.exp(-dt * 5);
+
+    this.classroom.candles.forEach((c, i) => {
+      const slot = this.focusFlames[i];
+      if (!slot) return;
+      const p = c.flameGroup.getWorldPosition(_tmpVec3A);
+      const height = 0.05 * this.state.candles.flameScale;
+      p.y += height * 0.4;
+      const distance = depthOf(p);
+      if (distance <= cam.near || !c.flameGroup.visible) {
+        slot.set(0, 0, 0, 0);
+        return;
+      }
+      p.project(cam);
+      const radius = (height * 0.9) / (2 * distance * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
+      slot.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, radius, distance);
+    });
+    this.postProcess.setFocus(this.focusDistance, this.focusFlames);
   }
 
   private clampCameraInsideRoom(): void {
@@ -2138,10 +2188,11 @@ export class StudioEngine {
         : null,
     );
 
+    const look = getCinematicLook(this.state.environment.timeOfDay);
     this.volumetricRig.update({
       elapsedSec: this.elapsedWallSec,
       enabled: this.state.lighting.volumetricEnabled,
-      dustAmount: this.state.lighting.dustAmount,
+      dustAmount: Math.min(1.5, this.state.lighting.dustAmount * look.dustGain),
       maxCountForTier: qCfg.dustCount,
       color: this.state.lighting.volumetricColor,
       intensity: this.state.lighting.volumetricIntensity,
@@ -2155,11 +2206,16 @@ export class StudioEngine {
       this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
     );
     this.postProcess.volumetricBoost = this.curtainShaftBoost;
+    const cinema = resolveCinemaCamera(this.state.camera);
+    if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
+    else this.focusDistance = 0;
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,
       this.elapsedWallSec,
       shadowsActive,
+      look,
+      cinema,
     );
     // The frame renders the scene more than once (beauty pass, GTAO normals, ...). With
     // shadowMap.autoUpdate every one of those renders redrew every shadow map (the sun's has
