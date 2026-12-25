@@ -11,6 +11,8 @@ import { CameraAnimationPanel } from './components/CameraAnimationPanel';
 import { aspectOf, type OutputShape, type RecordSectionProps } from './components/RecordSection';
 import { CameraAiSection } from './components/CameraAiSection';
 import { useCameraAi } from './components/useCameraAi';
+import { RouteSceneSection } from './components/RouteSceneSection';
+import { useRouteScene } from './components/useRouteScene';
 import { useCameraAnimations } from './components/useCameraAnimations';
 import { useStudioShortcuts } from './components/useStudioShortcuts';
 import {
@@ -26,6 +28,7 @@ import {
   type CueKind,
 } from './studio/cameraAnimation';
 import { computeRitualFramingOffset } from './studio/ritualProps';
+import { prepareLazyParts } from './studio/lazyParts';
 import type { ShortcutAction } from './studio/shortcuts';
 import { type StudioEngineApi, StudioViewport } from './components/StudioViewport';
 import {
@@ -1128,6 +1131,12 @@ export default function App() {
   const [keyCapture, setKeyCapture] = useState(false);
   const [outputShape, setOutputShape] = useState<OutputShape>('wide');
   const [engineReady, setEngineReady] = useState(false);
+  useEffect(() => {
+    if (!engineReady) return;
+    // Once the studio itself has settled.
+    const timer = window.setTimeout(prepareLazyParts, animationTabOpen ? 0 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [engineReady, animationTabOpen]);
 
   // Hand the open animation to the engine, and show the picture in the shape of the video.
   useEffect(() => {
@@ -1203,6 +1212,20 @@ export default function App() {
     api?.seekAnimation(0);
     api?.playAnimation();
   }, []);
+
+  const { openingStore, ...routeScene } = useRouteScene({
+    store: animationStore,
+    state,
+    setState,
+    candleSequence: candleSequenceSettings,
+    setCandleSequence: setCandleSequenceSettings,
+    ready: engineReady && animationTabOpen,
+    beforeChange: useCallback(() => {
+      handleStopCandleSequence();
+      engineApiRef.current?.animation.exitAnimation();
+    }, [handleStopCandleSequence]),
+    onNotice: setNotice,
+  });
 
   // ---- Keyboard shortcuts ----
   const runEffectShortcut = (action: ShortcutAction) => {
@@ -1559,7 +1582,7 @@ export default function App() {
         onClearSkyboxError={() => setSkyboxError(null)}
         animationPanel={
           <CameraAnimationPanel
-            store={animationStore}
+            store={openingStore}
             getStatus={getAnimationStatus}
             onSeek={handleSeekAnimation}
             onAddKey={handleAddCameraKey}
@@ -1568,6 +1591,7 @@ export default function App() {
             onAddSample={() =>
               animationStore.add(createSampleAnimation(computeRitualFramingOffset(state.scene)))
             }
+            scene={<RouteSceneSection {...routeScene} />}
             ai={<CameraAiSection store={animationStore} ai={cameraAi} onPlayFromStart={handlePlayFromStart} />}
             record={{
               name: animation.name,

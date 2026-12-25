@@ -1,5 +1,6 @@
 import type { ApiError, Content } from '@google/genai';
 import { CAMERA_REPLY_SCHEMA, parseReply, type CameraReply } from './cameraPlan';
+import { gemini } from './lazyParts';
 
 /**
  * Talks to Gemini straight from the browser with the user's own API key; there is no server of
@@ -57,8 +58,9 @@ export function storeModel(model: CameraAiModel): void {
 export class CameraAiError extends Error {}
 
 async function connect(apiKey: string) {
-  // Loaded on first use, so the studio itself does not get heavier.
-  const sdk = await import('@google/genai');
+  const sdk = await gemini().catch((error: Error) => {
+    throw new CameraAiError(error.message);
+  });
   return { sdk, client: new sdk.GoogleGenAI({ apiKey }) };
 }
 

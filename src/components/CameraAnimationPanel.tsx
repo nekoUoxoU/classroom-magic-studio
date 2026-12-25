@@ -45,6 +45,7 @@ interface PanelProps {
   onAddSample: () => void;
   /** The AI chat and the automatic timing. */
   ai: React.ReactNode;
+  scene: React.ReactNode;
   record: RecordSectionProps;
 }
 
@@ -61,6 +62,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   circle,
   onAddSample,
   ai,
+  scene,
   record,
 }) => {
   const { animations, current: animation, selected, setSelected, update } = store;
@@ -187,6 +189,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
             やり直す Ctrl+Y
           </button>
         </div>
+        {scene}
         <RouteTransfer store={store} />
         <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
           <span>全体の長さ</span>

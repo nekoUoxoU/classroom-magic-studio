@@ -4,6 +4,7 @@ import {
 } from './candleSequence';
 import { CANDLE_COUNT } from './candles';
 import { clamp, computeCameraPoseForMode } from './presets';
+import { sanitizeRouteScene, type RouteScene } from './routeScene';
 import type { CameraPose } from './types';
 
 /**
@@ -87,6 +88,8 @@ export interface CameraAnimation {
   zooms: ZoomMove[];
   cues: AnimationCue[];
   start: AnimationStart;
+  /** The look of the studio saved with the route, if any. */
+  scene?: RouteScene;
 }
 
 export interface CameraSample {
@@ -845,6 +848,7 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
     typeof x.id === 'string' ? x.id : newAnimationId(prefix);
   const start = (r.start ?? {}) as Record<string, unknown>;
   const choice = (v: unknown) => oneOf<StartChoice>(v, ['auto', 'on', 'off'], 'auto');
+  const scene = sanitizeRouteScene(r.scene);
   return normalizeAnimation({
     id: id(r, 'anim'),
     name: typeof r.name === 'string' && r.name.trim() ? r.name.slice(0, 40) : 'カメラアニメーション',
@@ -878,6 +882,7 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
       circle: choice(start.circle),
       ceiling: choice(start.ceiling),
     },
+    ...(scene && { scene }),
   });
 }
 
@@ -886,13 +891,14 @@ const ROUTES_TEXT_KIND = 'classroom-studio-camera-routes';
 
 /** Routes as text to paste elsewhere: complete, but without ids and needless digits. */
 export function routesToText(animations: CameraAnimation[]): string {
-  const routes = animations.map((a) =>
-    JSON.parse(
-      JSON.stringify(a, (name, value) =>
+  const routes = animations.map(({ scene, ...route }) => ({
+    ...JSON.parse(
+      JSON.stringify(route, (name, value) =>
         name === 'id' ? undefined : typeof value === 'number' ? Math.round(value * 1000) / 1000 : value,
       ),
     ),
-  );
+    scene, // as it is: small numbers and the ids of posters count here
+  }));
   return JSON.stringify({ kind: ROUTES_TEXT_KIND, version: 1, routes });
 }
 
@@ -909,7 +915,10 @@ export function routesFromText(text: string): CameraAnimation[] {
   return records(routes)
     .map((route) =>
       // New ids: the same text may be read in twice.
-      sanitizeAnimation(JSON.parse(JSON.stringify(route, (name, v) => (name === 'id' ? undefined : v)))),
+      sanitizeAnimation({
+        ...JSON.parse(JSON.stringify(route, (name, v) => (name === 'id' ? undefined : v))),
+        scene: route.scene,
+      }),
     )
     .filter((a): a is CameraAnimation => a !== null && a.keys.length > 0);
 }
