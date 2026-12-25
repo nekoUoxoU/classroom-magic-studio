@@ -43,12 +43,16 @@ export const DESK_DIMENSIONS = {
 export const CLASSROOM_DESK_COLUMNS = [-2.35, -0.95, 0.45, 1.85, 3.25] as const;
 export const CLASSROOM_DESK_ROWS = [-3.45, -2.15, -0.85, 0.45, 1.75, 3.05, 4.35] as const;
 
+/** Distance from the desk's centre back to the centre of a pulled-out chair. */
+const PULLED_CHAIR_DISTANCE = 0.42;
+
 export interface ClassroomDeskSpot {
   col: number;
   row: number;
   x: number;
   z: number;
   isRitual: boolean;
+  /** Where a pulled-out chair stands. See computeStudentChairPose for the chair's real place. */
   chairZ: number;
 }
 
@@ -71,6 +75,58 @@ export function computeStudentDeskPose(
   };
 }
 
+/**
+ * Which student chairs are pushed in under their desk ('i') and which are pulled out ('o').
+ * One line per row from the chalkboard, one letter per column from the windows. The ritual
+ * chair ('-') has its own place (see ritualPlacement.ts).
+ *
+ * The user's low camera route passes under the desks at (3,0), (4,2) and (4,4), where a
+ * pushed-in chair would be in its way: keep those three pulled out.
+ */
+const STUDENT_CHAIR_LAYOUT = [
+  'iiooi',
+  'oiioi',
+  'iooio',
+  'i-ioi',
+  'oiiio',
+  'ioooi',
+  'oiioi',
+] as const;
+
+/** Distance from the desk's centre back to the centre of a pushed-in chair. */
+const TUCKED_CHAIR_DISTANCE = 0.125;
+
+export function isStudentChairTucked(col: number, row: number): boolean {
+  return STUDENT_CHAIR_LAYOUT[row]?.[col] === 'i';
+}
+
+/**
+ * Floor pose of the student chair at (col, row), with a small fixed shift and turn per chair.
+ * A pushed-in chair has its seat under the desk top and its backrest 4 to 9 cm behind the
+ * desk's edge; it is turned less than a pulled-out one so it stays clear of the desk legs.
+ */
+export function computeStudentChairPose(
+  col: number,
+  row: number,
+): { x: number; z: number; rotationY: number } {
+  const { jitterX } = computeStudentDeskPose(col, row);
+  const x = CLASSROOM_DESK_COLUMNS[col] + jitterX * 1.5;
+  const deskZ = CLASSROOM_DESK_ROWS[row];
+  const turn = ((row + col * 2) % 5) - 2;
+  if (isStudentChairTucked(col, row)) {
+    return {
+      x,
+      z: deskZ + TUCKED_CHAIR_DISTANCE + ((row * 2 + col) % 4) * 0.015,
+      rotationY: turn * 0.015,
+    };
+  }
+  return {
+    x,
+    z: deskZ + PULLED_CHAIR_DISTANCE + ((row + col) % 3) * 0.015,
+    rotationY: turn * 0.035,
+  };
+}
+
 export function computeClassroomDeskGrid(): ClassroomDeskSpot[] {
   const spots: ClassroomDeskSpot[] = [];
   for (let r = 0; r < CLASSROOM_DESK_ROWS.length; r++) {
@@ -86,7 +142,7 @@ export function computeClassroomDeskGrid(): ClassroomDeskSpot[] {
         x,
         z,
         isRitual,
-        chairZ: z + 0.42,
+        chairZ: z + PULLED_CHAIR_DISTANCE,
       });
     }
   }
