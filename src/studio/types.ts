@@ -86,6 +86,8 @@ export interface PlacedAssetInstance {
   assetId: string;
   label: string;
   transform: AssetTransform;
+  /** Where and how big it was placed: what a click on a number goes back to. */
+  initialTransform?: AssetTransform;
   visible: boolean;
   /** 'exterior' = building outside the window wall (no shadows, kept clear of the wall). Missing = interior. */
   zone?: AssetZone;

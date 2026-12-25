@@ -14,9 +14,11 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  DEFAULT_CANDLE_FLAME_OFFSET,
   DEFAULT_MATERIAL_OVERRIDE,
   MAX_DROOP_DEG,
   REAR_SHELF,
+  DEFAULT_SLOT_ADJUSTMENT,
   ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
   CANDLE_FLAME_OFFSET_LIMITS,
@@ -25,7 +27,7 @@ import {
   evaluateAssetBudget,
   formatBytes,
 } from '../studio/assets';
-import { BUILTIN_TREE_SPECIES, type TreeSpeciesOption } from '../studio/exterior';
+import { BUILTIN_TREE_SPECIES, EXTERIOR_BUILDING_DEFAULTS, type TreeSpeciesOption } from '../studio/exterior';
 import type { SlotModelHistory } from '../studio/modelChoice';
 import { DESK_DIMENSIONS } from '../studio/presets';
 import {
@@ -34,6 +36,7 @@ import {
   MODEL_FILE_ACCEPT,
   type ModelUnitMode,
 } from '../studio/modelFiles';
+import { NumericSlider } from './NumericSlider';
 import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
 
 const LOAD_STAGE_LABEL: Record<ModelLoadProgress['stage'], string> = {
@@ -122,49 +125,6 @@ const SLOT_ORDER: ReplacementSlot[] = [
   'exteriorTree',
 ];
 
-interface MiniSliderProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (val: number) => void;
-}
-
-const MiniSlider: React.FC<MiniSliderProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}) => (
-  <div className="py-1">
-    <div className="flex items-center justify-between mb-1">
-      <label htmlFor={id} className="text-[11px] font-medium text-zinc-300">
-        {label}
-      </label>
-      <span className="text-[11px] text-zinc-300 font-mono-tabular">
-        {valueText}
-      </span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
-
 export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   assets,
   placedInstances,
@@ -212,6 +172,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   const selectedInstance =
     placedInstances.find((i) => i.id === selectedInstanceId) ?? null;
   const exterior = selectedInstance?.zone === 'exterior';
+  const initial = selectedInstance?.initialTransform;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -605,10 +566,12 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                           </div>
                         </div>
 
-                        <MiniSlider
+                        <NumericSlider
                           id={`mat-rough-${asset.id}`}
                           label="Roughness 倍率"
-                          valueText={`${asset.materialOverride.roughnessFactor.toFixed(2)}x`}
+                          decimals={2}
+                          unit="x"
+                          defaultValue={DEFAULT_MATERIAL_OVERRIDE.roughnessFactor}
                           value={asset.materialOverride.roughnessFactor}
                           min={0}
                           max={2}
@@ -617,10 +580,12 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                             onUpdateAssetMaterial(asset.id, { roughnessFactor: v })
                           }
                         />
-                        <MiniSlider
+                        <NumericSlider
                           id={`mat-metal-${asset.id}`}
                           label="Metalness 倍率"
-                          valueText={`${asset.materialOverride.metalnessFactor.toFixed(2)}x`}
+                          decimals={2}
+                          unit="x"
+                          defaultValue={DEFAULT_MATERIAL_OVERRIDE.metalnessFactor}
                           value={asset.materialOverride.metalnessFactor}
                           min={0}
                           max={2}
@@ -629,10 +594,12 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                             onUpdateAssetMaterial(asset.id, { metalnessFactor: v })
                           }
                         />
-                        <MiniSlider
+                        <NumericSlider
                           id={`mat-normal-${asset.id}`}
                           label="Normal Map 強度"
-                          valueText={`${asset.materialOverride.normalScale.toFixed(2)}x`}
+                          decimals={2}
+                          unit="x"
+                          defaultValue={DEFAULT_MATERIAL_OVERRIDE.normalScale}
                           value={asset.materialOverride.normalScale}
                           min={0}
                           max={3}
@@ -641,10 +608,12 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                             onUpdateAssetMaterial(asset.id, { normalScale: v })
                           }
                         />
-                        <MiniSlider
+                        <NumericSlider
                           id={`mat-emissive-${asset.id}`}
                           label="Emissive 強度"
-                          valueText={`${asset.materialOverride.emissiveFactor.toFixed(2)}x`}
+                          decimals={2}
+                          unit="x"
+                          defaultValue={DEFAULT_MATERIAL_OVERRIDE.emissiveFactor}
                           value={asset.materialOverride.emissiveFactor}
                           min={0}
                           max={3}
@@ -672,6 +641,9 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
           </h3>
           <p className="text-[10px] text-zinc-400 mt-1">
             一度使ったモデルはボタンで標準と切り替えられます。向きや大きさの調整はモデルごとに覚えます。
+          </p>
+          <p className="text-[10px] text-zinc-400 mt-1">
+            数値を押すと初期値に戻り、もう一度押すと元の値になります。鉛筆で入力、↑↓キーで微調整（Shift で10倍）できます。
           </p>
         </div>
 
@@ -824,30 +796,42 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                           ))}
                         </div>
                       </div>
-                      <MiniSlider
+                      <NumericSlider
+                        key={`rot-${currentId}`}
                         id={`slot-rot-${slot}`}
                         label="回転（細かく）"
-                        valueText={`${adj.rotationDeg}°`}
+                        decimals={0}
+                        unit="°"
+                        wrap
+                        defaultValue={DEFAULT_SLOT_ADJUSTMENT.rotationDeg}
                         value={adj.rotationDeg}
                         min={0}
                         max={359}
                         step={1}
                         onChange={(v) => onAdjustSlot(slot, { rotationDeg: v })}
                       />
-                      <MiniSlider
+                      <NumericSlider
+                        key={`scale-${currentId}`}
                         id={`slot-scale-${slot}`}
                         label="大きさ"
-                        valueText={`${adj.scale.toFixed(2)}x`}
+                        decimals={2}
+                        unit="x"
+                        defaultValue={DEFAULT_SLOT_ADJUSTMENT.scale}
                         value={adj.scale}
                         min={0.25}
                         max={3}
                         step={0.01}
                         onChange={(v) => onAdjustSlot(slot, { scale: v })}
                       />
-                      <MiniSlider
+                      <NumericSlider
+                        key={`y-${currentId}`}
                         id={`slot-y-${slot}`}
                         label="高さ"
-                        valueText={`${adj.offsetY >= 0 ? '+' : ''}${(adj.offsetY * 100).toFixed(0)} cm`}
+                        decimals={1}
+                        factor={100}
+                        unit=" cm"
+                        signed
+                        defaultValue={DEFAULT_SLOT_ADJUSTMENT.offsetY}
                         value={adj.offsetY}
                         min={-0.5}
                         max={0.5}
@@ -898,34 +882,48 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   const f = resolveCandleFlameOffset(candleFlameOffset);
                   const h = CANDLE_FLAME_OFFSET_LIMITS.horizontal;
                   const v = CANDLE_FLAME_OFFSET_LIMITS.vertical;
-                  const cm = (m: number) => `${m >= 0 ? '+' : ''}${(m * 100).toFixed(1)} cm`;
                   return (
                     <div className="pt-1.5 border-t border-white/8 space-y-1">
                       <span className="text-[11px] text-zinc-300">炎の位置</span>
-                      <MiniSlider
+                      <NumericSlider
+                        key={`y-${currentId}`}
                         id="candle-flame-y"
                         label="高さ（上下）"
-                        valueText={cm(f.y)}
+                        decimals={1}
+                        factor={100}
+                        unit=" cm"
+                        signed
+                        defaultValue={DEFAULT_CANDLE_FLAME_OFFSET.y}
                         value={f.y}
                         min={-v}
                         max={v}
                         step={0.001}
                         onChange={(val) => onAdjustCandleFlame({ y: val })}
                       />
-                      <MiniSlider
+                      <NumericSlider
+                        key={`x-${currentId}`}
                         id="candle-flame-x"
                         label="左右"
-                        valueText={cm(f.x)}
+                        decimals={1}
+                        factor={100}
+                        unit=" cm"
+                        signed
+                        defaultValue={DEFAULT_CANDLE_FLAME_OFFSET.x}
                         value={f.x}
                         min={-h}
                         max={h}
                         step={0.001}
                         onChange={(val) => onAdjustCandleFlame({ x: val })}
                       />
-                      <MiniSlider
+                      <NumericSlider
+                        key={`z-${currentId}`}
                         id="candle-flame-z"
                         label="前後"
-                        valueText={cm(f.z)}
+                        decimals={1}
+                        factor={100}
+                        unit=" cm"
+                        signed
+                        defaultValue={DEFAULT_CANDLE_FLAME_OFFSET.z}
                         value={f.z}
                         min={-h}
                         max={h}
@@ -969,50 +967,66 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                         ))}
                       </div>
                     </div>
-                    <MiniSlider
+                    <NumericSlider
+                      key={`rot-${currentId}`}
                       id="ext-building-rot"
                       label="回転（細かく）"
-                      valueText={`${exteriorBuilding.rotationDeg}°`}
+                      decimals={0}
+                      unit="°"
+                      wrap
+                      defaultValue={EXTERIOR_BUILDING_DEFAULTS.rotationDeg}
                       value={exteriorBuilding.rotationDeg}
                       min={0}
                       max={359}
                       step={1}
                       onChange={(v) => onUpdateExteriorBuilding({ rotationDeg: v })}
                     />
-                    <MiniSlider
+                    <NumericSlider
+                      key={`scale-${currentId}`}
                       id="ext-building-scale"
                       label="大きさ"
-                      valueText={`${exteriorBuilding.scale.toFixed(2)}x`}
+                      decimals={2}
+                      unit="x"
+                      defaultValue={EXTERIOR_BUILDING_DEFAULTS.scale}
                       value={exteriorBuilding.scale}
                       min={0.25}
                       max={4}
                       step={0.05}
                       onChange={(v) => onUpdateExteriorBuilding({ scale: v })}
                     />
-                    <MiniSlider
+                    <NumericSlider
+                      key={`x-${currentId}`}
                       id="ext-building-x"
                       label="窓からの距離（+で近く）"
-                      valueText={`${exteriorBuilding.offsetX.toFixed(1)} m`}
+                      decimals={1}
+                      unit=" m"
+                      defaultValue={EXTERIOR_BUILDING_DEFAULTS.offsetX}
                       value={exteriorBuilding.offsetX}
                       min={-25}
                       max={20}
                       step={0.1}
                       onChange={(v) => onUpdateExteriorBuilding({ offsetX: v })}
                     />
-                    <MiniSlider
+                    <NumericSlider
+                      key={`z-${currentId}`}
                       id="ext-building-z"
                       label="左右の位置"
-                      valueText={`${exteriorBuilding.offsetZ.toFixed(1)} m`}
+                      decimals={1}
+                      unit=" m"
+                      defaultValue={EXTERIOR_BUILDING_DEFAULTS.offsetZ}
                       value={exteriorBuilding.offsetZ}
                       min={-30}
                       max={30}
                       step={0.1}
                       onChange={(v) => onUpdateExteriorBuilding({ offsetZ: v })}
                     />
-                    <MiniSlider
+                    <NumericSlider
+                      key={`y-${currentId}`}
                       id="ext-building-y"
                       label="高さ"
-                      valueText={`${exteriorBuilding.offsetY.toFixed(1)} m`}
+                      decimals={1}
+                      unit=" m"
+                      defaultValue={EXTERIOR_BUILDING_DEFAULTS.offsetY}
                       value={exteriorBuilding.offsetY}
                       min={-5}
                       max={10}
@@ -1154,30 +1168,39 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   </p>
                 )}
 
-                <MiniSlider
+                <NumericSlider
+                  key={`pos-x-${selectedInstance.id}`}
                   id="inst-pos-x"
                   label="位置 X (左右)"
-                  valueText={`${selectedInstance.transform.position[0].toFixed(2)} m`}
+                  decimals={2}
+                  unit=" m"
+                  defaultValue={initial?.position[0]}
                   value={selectedInstance.transform.position[0]}
                   min={exterior ? EXTERIOR_POSITION_RANGE.x[0] : -4.7}
                   max={exterior ? EXTERIOR_POSITION_RANGE.x[1] : 4.7}
                   step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 0, v)}
                 />
-                <MiniSlider
+                <NumericSlider
+                  key={`pos-y-${selectedInstance.id}`}
                   id="inst-pos-y"
                   label="位置 Y (高さ)"
-                  valueText={`${selectedInstance.transform.position[1].toFixed(2)} m`}
+                  decimals={2}
+                  unit=" m"
+                  defaultValue={initial?.position[1]}
                   value={selectedInstance.transform.position[1]}
                   min={exterior ? EXTERIOR_POSITION_RANGE.y[0] : 0}
                   max={exterior ? EXTERIOR_POSITION_RANGE.y[1] : 2.8}
                   step={exterior ? 0.05 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 1, v)}
                 />
-                <MiniSlider
+                <NumericSlider
+                  key={`pos-z-${selectedInstance.id}`}
                   id="inst-pos-z"
                   label="位置 Z (前後)"
-                  valueText={`${selectedInstance.transform.position[2].toFixed(2)} m`}
+                  decimals={2}
+                  unit=" m"
+                  defaultValue={initial?.position[2]}
                   value={selectedInstance.transform.position[2]}
                   min={exterior ? EXTERIOR_POSITION_RANGE.z[0] : -6.2}
                   max={exterior ? EXTERIOR_POSITION_RANGE.z[1] : 6.2}
@@ -1186,30 +1209,42 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                 />
 
                 <div className="pt-1.5 border-t border-white/8">
-                  <MiniSlider
+                  <NumericSlider
+                    key={`rot-x-${selectedInstance.id}`}
                     id="inst-rot-x"
                     label="回転 X"
-                    valueText={`${Math.round(selectedInstance.transform.rotationDeg[0])}°`}
+                    decimals={0}
+                    unit="°"
+                    wrap
+                    defaultValue={initial?.rotationDeg[0]}
                     value={selectedInstance.transform.rotationDeg[0]}
                     min={-180}
                     max={180}
                     step={1}
                     onChange={(v) => updateRotAxis(selectedInstance, 0, v)}
                   />
-                  <MiniSlider
+                  <NumericSlider
+                    key={`rot-y-${selectedInstance.id}`}
                     id="inst-rot-y"
                     label="回転 Y"
-                    valueText={`${Math.round(selectedInstance.transform.rotationDeg[1])}°`}
+                    decimals={0}
+                    unit="°"
+                    wrap
+                    defaultValue={initial?.rotationDeg[1]}
                     value={selectedInstance.transform.rotationDeg[1]}
                     min={-180}
                     max={180}
                     step={1}
                     onChange={(v) => updateRotAxis(selectedInstance, 1, v)}
                   />
-                  <MiniSlider
+                  <NumericSlider
+                    key={`rot-z-${selectedInstance.id}`}
                     id="inst-rot-z"
                     label="回転 Z"
-                    valueText={`${Math.round(selectedInstance.transform.rotationDeg[2])}°`}
+                    decimals={0}
+                    unit="°"
+                    wrap
+                    defaultValue={initial?.rotationDeg[2]}
                     value={selectedInstance.transform.rotationDeg[2]}
                     min={-180}
                     max={180}
@@ -1220,10 +1255,13 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
 
                 {selectedInstance.transform.droopDeg !== undefined && (
                   <div className="pt-1.5 border-t border-white/8">
-                    <MiniSlider
+                    <NumericSlider
+                      key={`droop-${selectedInstance.id}`}
                       id="inst-droop"
                       label="花のうつむき"
-                      valueText={`${Math.round(selectedInstance.transform.droopDeg)}°`}
+                      decimals={0}
+                      unit="°"
+                      defaultValue={initial?.droopDeg}
                       value={selectedInstance.transform.droopDeg}
                       min={0}
                       max={MAX_DROOP_DEG}
@@ -1234,10 +1272,13 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                 )}
 
                 <div className="pt-1.5 border-t border-white/8">
-                  <MiniSlider
+                  <NumericSlider
+                    key={`scale-${selectedInstance.id}`}
                     id="inst-scale"
                     label="サイズ (Scale)"
-                    valueText={`${selectedInstance.transform.scale.toFixed(2)}x`}
+                    decimals={2}
+                    unit="x"
+                    defaultValue={initial?.scale}
                     value={selectedInstance.transform.scale}
                     min={exterior ? EXTERIOR_SCALE_RANGE[0] : 0.02}
                     max={exterior ? EXTERIOR_SCALE_RANGE[1] : 5.0}

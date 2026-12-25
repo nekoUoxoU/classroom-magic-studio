@@ -837,7 +837,7 @@ export default function App() {
         mode === 'rearShelf'
           ? createRearShelfInstance(asset, placedInstances, engineApiRef.current?.canDroop(asset.id))
           : createPlacedInstance(asset, sameAssetCount, mode, getRitualOffset(state.scene));
-      setPlacedInstances((prev) => [...prev, inst]);
+      setPlacedInstances((prev) => [...prev, { ...inst, initialTransform: inst.transform }]);
       setSelectedInstanceId(inst.id);
     },
     [assets, ensureModelLoaded, placedInstances, state.scene],
