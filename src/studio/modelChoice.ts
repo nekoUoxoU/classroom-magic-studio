@@ -3,10 +3,11 @@
  * rotation / size / flame position, so switching back and forth never applies one model's tweaks
  * to another. Saved in localStorage; the model files are in modelLibraryStorage.
  */
-import { DEFAULT_SLOT_REPLACEMENTS, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
+import { DEFAULT_SLOT_REPLACEMENTS, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
   CandleFlameOffset,
   ExteriorBuildingSettings,
+  PlacedAssetInstance,
   ReplacementSlot,
   SlotAdjustment,
   SlotAdjustmentMap,
@@ -30,12 +31,35 @@ export interface ModelChoice {
   history: SlotModelHistory;
   tweaks: ModelTweaks;
   exteriorBuilding?: Partial<ExteriorBuildingSettings>;
+  /** Models standing in the classroom (floor, desk, shelf) or outside. */
+  placed: PlacedAssetInstance[];
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} } };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [] };
+}
+
+function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
+  if (!Array.isArray(raw)) return [];
+  const isVec3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+  const out = new Map<string, PlacedAssetInstance>();
+  for (const item of raw as Array<Partial<PlacedAssetInstance> | null>) {
+    const t = item?.transform;
+    if (!item || typeof item.id !== 'string' || !item.assetId || !known(item.assetId)) continue;
+    if (!t || !isVec3(t.position) || !isVec3(t.rotationDeg) || !Number.isFinite(t.scale)) continue;
+    const zone = item.zone === 'exterior' ? item.zone : undefined;
+    out.set(item.id, {
+      id: item.id,
+      assetId: item.assetId,
+      label: typeof item.label === 'string' ? item.label : '',
+      transform: clampTransform(t, zone),
+      visible: item.visible !== false,
+      ...(zone && { zone }),
+    });
+  }
+  return [...out.values()];
 }
 
 export function tweakKey(slot: ReplacementSlot, assetId: string): string {
@@ -86,6 +110,7 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
   for (const [id, value] of Object.entries(data.tweaks?.saucers ?? {})) {
     if (known(id) && typeof value === 'boolean') out.tweaks.saucers[id] = value;
   }
+  out.placed = sanitizePlaced(data.placed, known);
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;
 }

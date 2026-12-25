@@ -186,7 +186,7 @@ interface StudioInspectorProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
+  REAR_SHELF,
   ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
   CANDLE_FLAME_OFFSET_LIMITS,
@@ -80,7 +81,7 @@ interface AssetManagerPanelProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
@@ -485,6 +486,14 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => onPlaceInstance(asset.id, 'rearShelf')}
+                      title="教室後方の棚（生徒ロッカー）の上の、空いている場所に実寸で置きます"
+                      className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      後ろの棚に飾る
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onPlaceInstance(asset.id, 'exterior')}
                       title="窓の外（校舎の外側）に建物として配置。壁を突き抜けない位置に自動で調整します"
                       className="px-2 py-1.5 text-[11px] font-medium bg-[#222836] hover:bg-[#2b3244] text-zinc-100 border border-white/10 rounded transition-colors whitespace-nowrap cursor-pointer"
@@ -495,7 +504,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                       type="button"
                       onClick={() => onSelectAsset(isSelected ? null : asset.id)}
                       aria-expanded={isSelected}
-                      className={`flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium border rounded transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`col-span-2 flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium border rounded transition-colors whitespace-nowrap cursor-pointer ${
                         isSelected
                           ? 'bg-[#e5a93c]/20 border-[#e5a93c] text-[#f5ca73]'
                           : 'bg-[#12151c] border-white/10 text-zinc-300 hover:text-white'
@@ -1033,7 +1042,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
 
         {placedInstances.length === 0 ? (
           <p className="text-[11px] text-zinc-400">
-            モデル一覧の「床に配置」「机上に配置」「屋外に建物として配置」から追加できます。
+            モデル一覧の「床に配置」「机上に配置」「後ろの棚に飾る」「屋外に建物として配置」から追加できます。
           </p>
         ) : (
           <div className="space-y-2">
@@ -1128,6 +1137,13 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     >
                       机面
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => updatePosAxis(selectedInstance, 1, REAR_SHELF.topY)}
+                      className="px-1.5 py-0.5 text-[10px] bg-[#222836] text-zinc-200 rounded hover:bg-[#2c3446] cursor-pointer"
+                    >
+                      棚面
+                    </button>
                   </div>
                   )}
                 </div>
@@ -1142,8 +1158,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   label="位置 X (左右)"
                   valueText={`${selectedInstance.transform.position[0].toFixed(2)} m`}
                   value={selectedInstance.transform.position[0]}
-                  min={exterior ? EXTERIOR_POSITION_RANGE.x[0] : -4.0}
-                  max={exterior ? EXTERIOR_POSITION_RANGE.x[1] : 4.0}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.x[0] : -4.7}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.x[1] : 4.7}
                   step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 0, v)}
                 />
@@ -1162,8 +1178,8 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   label="位置 Z (前後)"
                   valueText={`${selectedInstance.transform.position[2].toFixed(2)} m`}
                   value={selectedInstance.transform.position[2]}
-                  min={exterior ? EXTERIOR_POSITION_RANGE.z[0] : -4.8}
-                  max={exterior ? EXTERIOR_POSITION_RANGE.z[1] : 4.8}
+                  min={exterior ? EXTERIOR_POSITION_RANGE.z[0] : -6.2}
+                  max={exterior ? EXTERIOR_POSITION_RANGE.z[1] : 6.2}
                   step={exterior ? 0.1 : 0.02}
                   onChange={(v) => updatePosAxis(selectedInstance, 2, v)}
                 />

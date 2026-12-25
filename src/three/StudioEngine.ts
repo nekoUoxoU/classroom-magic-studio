@@ -1723,10 +1723,12 @@ export class StudioEngine {
     }
 
     const radius = Math.max(0.25, size.length() * 0.72);
+    // A model by the back wall has no space behind it for the camera: look from the room side.
+    const [dx, dy, dz] = center.z + radius * 1.35 > 5.95 ? [0.55, 0.5, -1.7] : [1.15, 0.75, 1.35];
     const camPos: [number, number, number] = [
-      THREE.MathUtils.clamp(center.x + radius * 1.15, -4.55, 4.55),
-      THREE.MathUtils.clamp(center.y + radius * 0.75, 0.35, 2.95),
-      THREE.MathUtils.clamp(center.z + radius * 1.35, -5.95, 5.95),
+      THREE.MathUtils.clamp(center.x + radius * dx, -4.55, 4.55),
+      THREE.MathUtils.clamp(center.y + radius * dy, 0.35, 2.95),
+      THREE.MathUtils.clamp(center.z + radius * dz, -5.95, 5.95),
     ];
     this.moveCameraToPose(
       {
@@ -1734,7 +1736,7 @@ export class StudioEngine {
         target: [
           THREE.MathUtils.clamp(center.x, -4.5, 4.5),
           THREE.MathUtils.clamp(center.y, 0.1, 2.9),
-          THREE.MathUtils.clamp(center.z, -6.0, 6.0),
+          THREE.MathUtils.clamp(center.z, -6.2, 6.2),
         ],
         fov: this.state.camera.fov,
       },
@@ -1777,7 +1779,7 @@ export class StudioEngine {
   private clampCameraInsideRoom(): void {
     this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -4.5, 4.5);
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
-    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -5.95, 5.95);
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -6.2, 6.2);
 
     this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
     this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);
