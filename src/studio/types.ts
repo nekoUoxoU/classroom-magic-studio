@@ -366,7 +366,7 @@ export interface MagicSettings {
 
   // "発動" button: centre flash + sparks (runtime only; these are only its strengths)
   flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
-  sparkAmount: number; // 0 - 2 (default 1 = 72 sparks per press)
+  sparkAmount: number; // 0 - 5 (default 1 = 72 sparks per press)
   flashSize: number; // 0.3 - 2.5 (default 1): size of the flash glow on the paper
 }
 
