@@ -940,7 +940,7 @@ export default function App() {
           tweaks: modelTweaks,
           exteriorBuilding: exteriorBuildingSettings,
           placed: placedInstances,
-          placedVersion: 2,
+          placedVersion: 3,
         },
         (id) => assets.some((a) => a.id === id),
       ),

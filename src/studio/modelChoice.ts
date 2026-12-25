@@ -3,7 +3,7 @@
  * rotation / size / flame position, so switching back and forth never applies one model's tweaks
  * to another. Saved in localStorage; the model files are in modelLibraryStorage.
  */
-import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
+import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
   CandleFlameOffset,
   ExteriorBuildingSettings,
@@ -33,15 +33,20 @@ export interface ModelChoice {
   exteriorBuilding?: Partial<ExteriorBuildingSettings>;
   /** Models standing in the classroom (floor, desk, shelf) or outside. */
   placed: PlacedAssetInstance[];
-  /** 2 = shelf decorations are saved with the enlarged size and quarter turn. Missing = without. */
-  placedVersion: 2;
+  /**
+   * What saved shelf decorations already have. 2 = enlarged size and quarter turn (missing =
+   * without), 3 = first spot at the window side instead of FORMER_FIRST_SPOT_X.
+   */
+  placedVersion: 3;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 2 };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 3 };
 }
+
+const FORMER_FIRST_SPOT_X = -0.75;
 
 function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
   if (!Array.isArray(raw)) return [];
@@ -113,7 +118,8 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
     if (known(id) && typeof value === 'boolean') out.tweaks.saucers[id] = value;
   }
   out.placed = sanitizePlaced(data.placed, known);
-  if (data.placedVersion !== 2) {
+  const savedVersion = Number(data.placedVersion ?? 1);
+  if (savedVersion < 2) {
     out.placed = out.placed.map((i) =>
       i.transform.scale === 1 && i.transform.position[1] === REAR_SHELF.topY
         ? {
@@ -128,6 +134,15 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
           }
         : i,
     );
+  }
+  if (savedVersion < 3) {
+    const onShelf = out.placed.filter(isOnRearShelf);
+    const [firstX] = REAR_SHELF.spotsX;
+    const former = onShelf.find((i) => i.transform.position[0] === FORMER_FIRST_SPOT_X);
+    if (former && onShelf.every((i) => Math.abs(i.transform.position[0] - firstX) >= 0.25)) {
+      const [, y, z] = former.transform.position;
+      former.transform = { ...former.transform, position: [firstX, y, z] };
+    }
   }
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;
