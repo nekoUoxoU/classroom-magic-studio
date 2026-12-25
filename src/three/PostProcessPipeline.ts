@@ -9,7 +9,9 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { QUALITY_CONFIGS } from '../studio/lighting';
+import { NEUTRAL_LOOK, type CinemaCamera, type CinematicLook } from '../studio/cinematic';
 import type { LightingSettings } from '../studio/types';
+import { DepthOfFieldPass } from './DepthOfFieldPass';
 
 /**
  * Renders the 3D scene into a dedicated beauty target with its own DepthTexture,
@@ -160,6 +162,16 @@ class SafeGTAOPass extends GTAOPass {
   }
 }
 
+/** Rolls off reflections above the knee (glossy desks facing a low sun) before bloom. */
+const HIGHLIGHT_KNEE_GLSL = /* glsl */ `
+  vec4 rollOffHighlights(vec4 tex, float knee) {
+    float peak = max(max(tex.r, tex.g), tex.b);
+    if (knee <= 0.0 || peak <= knee) return tex;
+    float over = peak - knee;
+    return vec4(tex.rgb * ((knee + over / (1.0 + over * 1.1)) / peak), tex.a);
+  }
+`;
+
 class VolumetricScatteringPass extends Pass {
   private readonly material: THREE.ShaderMaterial;
   private readonly fsQuad: FullScreenQuad;
@@ -175,6 +187,7 @@ class VolumetricScatteringPass extends Pass {
   public elapsedSec = 0;
   public sunDir = new THREE.Vector3(-1, 0.25, 0).normalize();
   public shadowsActive = true;
+  public look: CinematicLook = NEUTRAL_LOOK;
   /** Light shafts are computed at this fraction of the frame size, then added on top. */
   private resolutionScale = 1;
   private fullWidth = 1;
@@ -211,6 +224,9 @@ class VolumetricScatteringPass extends Pass {
         uSteps: { value: 20.0 },
         uTime: { value: 0.0 },
         uScatterOnly: { value: 0.0 },
+        uPhase: { value: new THREE.Vector3(0.11, 1.85, 0.62) },
+        uShaftGain: { value: 1.0 },
+        uKnee: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -238,6 +254,12 @@ class VolumetricScatteringPass extends Pass {
         uniform float uTime;
         // 1: write only the shafts (low-resolution target); 0: base + shafts in one go.
         uniform float uScatterOnly;
+        // Phase function of the haze: floor, forward peak, anisotropy.
+        uniform vec3 uPhase;
+        uniform float uShaftGain;
+        uniform float uKnee;
+
+        ${HIGHLIGHT_KNEE_GLSL}
 
         float interleavedGradientNoise(vec2 pos) {
           return fract(52.9829189 * fract(dot(pos, vec2(0.06711056, 0.00583715))));
@@ -261,7 +283,7 @@ class VolumetricScatteringPass extends Pass {
         }
 
         void main() {
-          vec4 base = uScatterOnly > 0.5 ? vec4(0.0) : texture2D(tDiffuse, vUv);
+          vec4 base = uScatterOnly > 0.5 ? vec4(0.0) : rollOffHighlights(texture2D(tDiffuse, vUv), uKnee);
           if (uVolIntensity <= 0.001) {
             gl_FragColor = base;
             return;
@@ -298,7 +320,7 @@ class VolumetricScatteringPass extends Pass {
 
 
           float cosTheta = dot(rayDir, normalize(uSunDir));
-          float phase = 0.11 + henyeyGreenstein(cosTheta, 0.62) * 1.85;
+          float phase = (uPhase.x + henyeyGreenstein(cosTheta, uPhase.z) * uPhase.y) * uShaftGain;
           float jitter = interleavedGradientNoise(gl_FragCoord.xy);
 
           float accum = 0.0;
@@ -347,7 +369,15 @@ class VolumetricScatteringPass extends Pass {
     });
     // Adds the (bilinearly upscaled) shafts to the full-resolution image.
     this.compositeMaterial = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, tScatter: { value: null } },
+      uniforms: {
+        tDiffuse: { value: null },
+        tScatter: { value: null },
+        tDepth: { value: null },
+        uTexel: { value: new THREE.Vector2() },
+        uSmooth: { value: 0 },
+        uKnee: { value: 0 },
+        uDepthRange: { value: new THREE.Vector2() },
+      },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
         void main() {
@@ -359,9 +389,40 @@ class VolumetricScatteringPass extends Pass {
         varying vec2 vUv;
         uniform sampler2D tDiffuse;
         uniform sampler2D tScatter;
+        uniform highp sampler2D tDepth;
+        uniform vec2 uTexel;
+        uniform float uSmooth;
+        uniform float uKnee;
+        uniform vec2 uDepthRange;
+
+        ${HIGHLIGHT_KNEE_GLSL}
+
+        float viewDistance(vec2 uv) {
+          float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
+          return 2.0 * uDepthRange.x * uDepthRange.y
+            / (uDepthRange.y + uDepthRange.x - z * (uDepthRange.y - uDepthRange.x));
+        }
+
+        // Averages the ray-march dither away without smearing shafts across object edges.
+        vec3 smoothScatter() {
+          float d0 = viewDistance(vUv);
+          vec3 sum = vec3(0.0);
+          float weight = 0.0;
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec2 uv = vUv + vec2(float(x), float(y)) * uTexel;
+              float w = exp(-abs(viewDistance(uv) - d0) / (0.05 * d0)) + 0.002;
+              sum += texture2D(tScatter, uv).rgb * w;
+              weight += w;
+            }
+          }
+          return sum / weight;
+        }
+
         void main() {
-          vec4 base = texture2D(tDiffuse, vUv);
-          gl_FragColor = vec4(base.rgb + texture2D(tScatter, vUv).rgb, base.a);
+          vec4 base = rollOffHighlights(texture2D(tDiffuse, vUv), uKnee);
+          vec3 scatter = uSmooth > 0.5 ? smoothScatter() : texture2D(tScatter, vUv).rgb;
+          gl_FragColor = vec4(base.rgb + scatter, base.a);
         }
       `,
       depthTest: false,
@@ -433,15 +494,24 @@ class VolumetricScatteringPass extends Pass {
     u.uVolDensity.value = this.volumetricDensity;
     u.uSteps.value = this.steps;
     u.uTime.value = this.elapsedSec;
+    u.uPhase.value.set(...this.look.shaftPhase);
+    u.uShaftGain.value = this.look.shaftGain;
+    u.uKnee.value = this.look.highlightKnee;
 
-    if (this.resolutionScale < 1) {
+    if (this.resolutionScale < 1 || this.look.shaftSmooth) {
       // Shafts alone at low resolution, then added to the full-resolution image.
       u.uScatterOnly.value = 1;
       renderer.setRenderTarget(this.scatterRT);
       this.fsQuad.render(renderer);
       u.uScatterOnly.value = 0;
       this.compositeMaterial.uniforms.tDiffuse.value = readBuffer.texture;
-      this.compositeMaterial.uniforms.tScatter.value = this.scatterRT.texture;
+      const cu = this.compositeMaterial.uniforms;
+      cu.tScatter.value = this.scatterRT.texture;
+      cu.tDepth.value = this.beautyPass.depthTexture;
+      cu.uTexel.value.set(1 / this.scatterRT.width, 1 / this.scatterRT.height);
+      cu.uSmooth.value = this.look.shaftSmooth ? 1 : 0;
+      cu.uKnee.value = this.look.highlightKnee;
+      cu.uDepthRange.value.set(this.camera.near, this.camera.far);
       if (this.renderToScreen) {
         renderer.setRenderTarget(null);
       } else {
@@ -470,6 +540,12 @@ const ColorGradingShader = {
     uColorTone: { value: 0.08 },
     uVignette: { value: 0.09 },
     uRedTint: { value: 0.0 },
+    uShadowTint: { value: new THREE.Vector3(1, 1, 1) },
+    uHighlightTint: { value: new THREE.Vector3(1, 1, 1) },
+    uLookVignette: { value: 0.0 },
+    uGrain: { value: 0.0 },
+    uGrainTime: { value: 0.0 },
+    uGrainSize: { value: 1.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -485,6 +561,18 @@ const ColorGradingShader = {
     uniform float uColorTone;
     uniform float uVignette;
     uniform float uRedTint;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighlightTint;
+    uniform float uLookVignette;
+    uniform float uGrain;
+    uniform float uGrainTime;
+    uniform float uGrainSize;
+
+    float grainNoise(vec2 p) {
+      vec3 q = fract(vec3(p.xyx) * 0.1031);
+      q += dot(q, q.yzx + 33.33);
+      return fract((q.x + q.y) * q.z);
+    }
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
@@ -509,7 +597,15 @@ const ColorGradingShader = {
         col = mix(col, red, clamp(uRedTint, 0.0, 1.0) * (1.0 - keep));
       }
 
+      float tone = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col *= mix(uShadowTint, uHighlightTint, smoothstep(0.12, 0.7, tone));
+      if (uGrain > 0.0) {
+        float n = grainNoise(floor(gl_FragCoord.xy / uGrainSize) + uGrainTime * vec2(17.0, 31.0)) - 0.5;
+        col += n * uGrain * (1.0 - tone * 0.6);
+      }
+
       float d = distance(vUv, vec2(0.5));
+      col *= 1.0 - uLookVignette * smoothstep(0.3, 0.8, d);
       float vig = 1.0 - smoothstep(0.42, 0.92, d) * uVignette;
       col *= vig;
 
@@ -570,6 +666,7 @@ export class PostProcessPipeline {
   private readonly beautyPass: SceneBeautyPass;
   private readonly gtaoPass: SafeGTAOPass;
   private readonly volumetricPass: VolumetricScatteringPass;
+  private readonly dofPass: DepthOfFieldPass;
   private readonly filterPass: ShaderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
@@ -619,6 +716,10 @@ export class PostProcessPipeline {
     );
     this.composer.addPass(this.volumetricPass);
 
+    this.dofPass = new DepthOfFieldPass(camera, () => this.beautyPass.depthTexture);
+    this.dofPass.enabled = false;
+    this.composer.addPass(this.dofPass);
+
     this.filterPass = new ShaderPass(CameraFilterShader);
     this.filterPass.enabled = false;
     this.composer.addPass(this.filterPass);
@@ -654,6 +755,11 @@ export class PostProcessPipeline {
     this.gradingPass.uniforms.uRedTint.value = Math.max(0, Math.min(1, amount));
   }
 
+  /** What the cinema camera keeps sharp (see DepthOfFieldPass.setFocus). */
+  public setFocus(distance: number, flames: readonly THREE.Vector4[]): void {
+    this.dofPass.setFocus(distance, flames);
+  }
+
   public setCameraFilter(filter: {
     opacity: number;
     radius: number;
@@ -669,6 +775,8 @@ export class PostProcessPipeline {
     sunDir: THREE.Vector3,
     elapsedSec: number,
     shadowsActive: boolean,
+    look: CinematicLook,
+    cinema: CinemaCamera,
   ): void {
     const qCfg = QUALITY_CONFIGS[lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
 
@@ -690,28 +798,49 @@ export class PostProcessPipeline {
       });
     }
 
-    this.volumetricPass.enabled =
-      lighting.volumetricEnabled && lighting.volumetricIntensity > 0.005;
+    // The pass also rolls off highlights, so a look that needs that keeps it on without shafts
+    const shaftsOn = lighting.volumetricEnabled && lighting.volumetricIntensity > 0.005;
+    this.volumetricPass.enabled = shaftsOn || look.highlightKnee > 0;
     // Gap light: closed blackout curtains strengthen the shafts a little (capped, never blown out)
-    this.volumetricPass.volumetricIntensity = Math.min(2.4, lighting.volumetricIntensity * this.volumetricBoost);
+    this.volumetricPass.volumetricIntensity = shaftsOn
+      ? Math.min(2.4, lighting.volumetricIntensity * this.volumetricBoost)
+      : 0;
     this.volumetricPass.volumetricDensity = lighting.volumetricDensity;
     this.volumetricPass.volumetricColor.set(lighting.volumetricColor);
     this.volumetricPass.steps = qCfg.volumetricSteps;
     this.volumetricPass.sunDir.copy(sunDir);
     this.volumetricPass.elapsedSec = elapsedSec;
     this.volumetricPass.shadowsActive = shadowsActive;
+    this.volumetricPass.look = look;
+
+    // 2.5 Cinema camera: lens blur
+    this.dofPass.enabled = cinema.enabled && cinema.blur > 0.005;
+    this.dofPass.maxRadius = cinema.blur * 0.036;
 
     // 3. Selective HDR Bloom
-    this.bloomPass.enabled =
-      lighting.bloomEnabled && lighting.bloomStrength > 0.005;
-    this.bloomPass.strength = lighting.bloomStrength;
-    this.bloomPass.radius = 0.38;
-    this.bloomPass.threshold = 1.24;
+    const glow = cinema.enabled ? cinema.glow : 0;
+    this.bloomPass.strength =
+      (lighting.bloomEnabled ? lighting.bloomStrength * look.bloomGain : 0) + glow * 0.5;
+    this.bloomPass.enabled = this.bloomPass.strength > 0.005;
+    this.bloomPass.radius = 0.38 + glow * 0.4;
+    this.bloomPass.threshold = 1.24 - glow * 0.4;
+    // Film halation: the wider the glow, the warmer
+    this.bloomPass.bloomTintColors.forEach((tint, i) => {
+      const warm = Math.min(1, glow * 2) * (i / 4);
+      tint.set(1, 1 - 0.3 * warm, 1 - 0.55 * warm);
+    });
 
     this.outputPass.enabled = true;
     this.gradingPass.enabled = true;
     this.gradingPass.uniforms.uContrast.value = lighting.contrast;
     this.gradingPass.uniforms.uColorTone.value = lighting.colorTone;
+    const gu = this.gradingPass.uniforms;
+    gu.uShadowTint.value.set(...look.shadowTint);
+    gu.uHighlightTint.value.set(...look.highlightTint);
+    gu.uLookVignette.value = Math.min(0.6, look.vignette + (cinema.enabled ? 0.18 : 0));
+    gu.uGrain.value = cinema.enabled ? cinema.grain * 0.11 : 0;
+    gu.uGrainTime.value = Math.floor(elapsedSec * 24) % 240;
+    gu.uGrainSize.value = Math.max(1, this.composer.readBuffer.height / 1080);
     const filter = this.cameraFilter;
     const fu = this.filterPass.uniforms;
     this.filterPass.enabled = filter.opacity > 0;
@@ -749,6 +878,7 @@ export class PostProcessPipeline {
     this.beautyPass.dispose();
     this.gtaoPass.dispose();
     this.volumetricPass.dispose();
+    this.dofPass.dispose();
     this.filterPass.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();

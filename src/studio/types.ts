@@ -225,6 +225,13 @@ export interface CameraSettings {
   filterVignetteShape?: 'ellipse' | 'circle';
   /** How much bright light (candle flames) shines through the filter, 0 (none) - 1. */
   filterVignettePierce?: number;
+  /** Cinema camera (off by default): background blur, warm glow and film grain, each 0 - 1. */
+  cinemaEnabled?: boolean;
+  cinemaBlur?: number;
+  cinemaGlow?: number;
+  cinemaGrain?: number;
+  /** What stays sharp: 'auto' = the ritual desk while it is near and in view, else the middle. */
+  cinemaFocus?: 'auto' | 'center';
 }
 
 export interface LightingSettings {

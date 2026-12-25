@@ -72,6 +72,7 @@ import {
 } from './studio/presets';
 import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
 import type { MakaiSkyPatch } from './studio/makaiSky';
+import { curtainsForTimeOfDay } from './studio/cinematic';
 import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
@@ -568,6 +569,7 @@ export default function App() {
     const lightingPatch = getTimeOfDayLightingPatch(tod);
     setState((prev) => ({
       ...prev,
+      scene: curtainsForTimeOfDay(prev.scene, prev.environment.timeOfDay, tod),
       lighting: clampLightingPatch(prev.lighting, lightingPatch),
       environment: {
         ...prev.environment,

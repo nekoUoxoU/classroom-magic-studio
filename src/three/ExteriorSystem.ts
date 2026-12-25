@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCinematicLook } from '../studio/cinematic';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   BUILTIN_TREE_SPECIES,
@@ -785,6 +786,8 @@ export class ExteriorSystem {
     uBottomColor: { value: THREE.Color };
     uSkyOverrideColor: { value: THREE.Color };
     uSkyOverrideMix: { value: number };
+    /** Brightness of the sky as seen through the windows (1 = as drawn). */
+    uSkyGain: { value: THREE.Vector3 };
     uSunDir: { value: THREE.Vector3 };
     uSunColor: { value: THREE.Color };
     uSunIntensity: { value: number };
@@ -867,6 +870,7 @@ export class ExteriorSystem {
       uBottomColor: { value: new THREE.Color('#633748') },
       uSkyOverrideColor: { value: new THREE.Color('#ffffff') },
       uSkyOverrideMix: { value: 0.0 },
+      uSkyGain: { value: new THREE.Vector3(1, 1, 1) },
       uSunDir: { value: new THREE.Vector3(-0.85, 0.25, 0.1).normalize() },
       uSunColor: { value: new THREE.Color('#ff8a47') },
       uSunIntensity: { value: 1.0 },
@@ -918,6 +922,7 @@ export class ExteriorSystem {
         fragmentShader: /* glsl */ `
           varying vec3 vWorldDir;
           uniform vec3 uTopColor;
+          uniform vec3 uSkyGain;
           uniform vec3 uHorizonColor;
           uniform vec3 uBottomColor;
           uniform vec3 uSkyOverrideColor;
@@ -1227,7 +1232,7 @@ export class ExteriorSystem {
             }
             if (uMakai > 0.5 && uMoonFront > 0.5) col = applyMoon(col, dir);
 
-            gl_FragColor = vec4(col, 1.0);
+            gl_FragColor = vec4(col * uSkyGain, 1.0);
           }
         `,
       }),
@@ -1998,6 +2003,7 @@ export class ExteriorSystem {
       this.skyUniforms.uSkyOverrideMix.value = 0.0;
     }
 
+    this.skyUniforms.uSkyGain.value.set(...getCinematicLook(timeOfDay).skyGain);
     this.skyUniforms.uSunDir.value.copy(sunDirVec);
     this.skyUniforms.uSunColor.value.set(sunColorHex);
     this.skyUniforms.uSunIntensity.value = sunDiscIntensity;
