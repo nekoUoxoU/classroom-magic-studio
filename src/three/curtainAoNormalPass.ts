@@ -47,7 +47,6 @@ function isEffectivelyVisible(object: THREE.Object3D): boolean {
  */
 export function renderDeformedCurtainNormals(
   renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
   camera: THREE.Camera,
   renderTarget: THREE.WebGLRenderTarget | null,
   curtains: readonly THREE.Object3D[],
@@ -65,8 +64,10 @@ export function renderDeformedCurtainNormals(
   const prevTarget = renderer.getRenderTarget();
   const prevAutoClear = renderer.autoClear;
   const prevShadowAutoUpdate = renderer.shadowMap.autoUpdate;
-  const prevOverride = scene.overrideMaterial;
-  const prevBackground = scene.background;
+  // Holds only the meshes to draw (without re-parenting them), so the rest of the classroom is
+  // not walked through again for every material.
+  const stage = new THREE.Scene();
+  stage.matrixWorldAutoUpdate = false;
   const prevLayerMask = camera.layers.mask;
   const shown: THREE.Object3D[] = [];
   try {
@@ -74,7 +75,6 @@ export function renderDeformedCurtainNormals(
     renderer.autoClear = false;
     // The sun shadow map was already rendered for this frame
     renderer.shadowMap.autoUpdate = false;
-    scene.background = null;
     camera.layers.set(CURTAIN_AO_LAYER);
 
     for (const [material, meshes] of byMaterial) {
@@ -84,15 +84,14 @@ export function renderDeformedCurtainNormals(
           shown.push(mesh);
         }
       }
-      scene.overrideMaterial = material;
-      renderer.render(scene, camera);
+      stage.children = meshes;
+      stage.overrideMaterial = material;
+      renderer.render(stage, camera);
       for (const mesh of shown) mesh.visible = false;
       shown.length = 0;
     }
   } finally {
     for (const mesh of shown) mesh.visible = false;
-    scene.overrideMaterial = prevOverride;
-    scene.background = prevBackground;
     camera.layers.mask = prevLayerMask;
     renderer.shadowMap.autoUpdate = prevShadowAutoUpdate;
     renderer.autoClear = prevAutoClear;
@@ -160,7 +159,7 @@ export function installCurtainAoDeformation(pass: object): void {
   gtao._renderOverride = function (this: GtaoPassInternals, renderer, overrideMaterial, renderTarget, clearColor, clearAlpha): void {
     baseRenderOverride.call(this, renderer, overrideMaterial, renderTarget, clearColor, clearAlpha);
     if (overrideMaterial === this.normalMaterial && hiddenCurtains.length > 0) {
-      renderDeformedCurtainNormals(renderer, this.scene, this.camera, renderTarget, hiddenCurtains);
+      renderDeformedCurtainNormals(renderer, this.camera, renderTarget, hiddenCurtains);
     }
   };
 

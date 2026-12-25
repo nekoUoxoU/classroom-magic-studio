@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
+  MAX_DROOP_DEG,
   REAR_SHELF,
   ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
@@ -1216,6 +1217,21 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                     onChange={(v) => updateRotAxis(selectedInstance, 2, v)}
                   />
                 </div>
+
+                {selectedInstance.transform.droopDeg !== undefined && (
+                  <div className="pt-1.5 border-t border-white/8">
+                    <MiniSlider
+                      id="inst-droop"
+                      label="花のうつむき"
+                      valueText={`${Math.round(selectedInstance.transform.droopDeg)}°`}
+                      value={selectedInstance.transform.droopDeg}
+                      min={0}
+                      max={MAX_DROOP_DEG}
+                      step={1}
+                      onChange={(v) => onUpdateInstanceTransform(selectedInstance.id, { droopDeg: v })}
+                    />
+                  </div>
+                )}
 
                 <div className="pt-1.5 border-t border-white/8">
                   <MiniSlider

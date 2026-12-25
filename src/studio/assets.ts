@@ -262,6 +262,10 @@ export function createPlacedInstance(
   };
 }
 
+/** Nod of a flower on the back shelf: the blossom faces the middle of the classroom. */
+export const DEFAULT_DROOP_DEG = 50;
+export const MAX_DROOP_DEG = 90;
+
 /** Top of the student lockers along the back wall (metres). */
 export const REAR_SHELF = {
   topY: 1.053,
@@ -284,17 +288,21 @@ export function computeRearShelfScale(dims: readonly [number, number, number]): 
   return Number(clamp(Math.min(base, REAR_SHELF.depth / Math.max(dims[0], 0.001)), 0.02, 8).toFixed(4));
 }
 
+export function isOnRearShelf({ zone, transform: { position } }: PlacedAssetInstance): boolean {
+  return (
+    zone !== 'exterior' &&
+    Math.abs(position[1] - REAR_SHELF.topY) < 0.1 &&
+    Math.abs(position[2] - REAR_SHELF.centerZ) < 0.3
+  );
+}
+
 /** Stands a model on the shelf at the back of the classroom, on the first spot nothing placed is using. */
 export function createRearShelfInstance(
   asset: ImportedAssetMeta,
   placed: readonly PlacedAssetInstance[],
+  canDroop = false,
 ): PlacedAssetInstance {
-  const onShelf = placed.filter(
-    ({ zone, transform: { position } }) =>
-      zone !== 'exterior' &&
-      Math.abs(position[1] - REAR_SHELF.topY) < 0.1 &&
-      Math.abs(position[2] - REAR_SHELF.centerZ) < 0.3,
-  );
+  const onShelf = placed.filter(isOnRearShelf);
   const isFree = (x: number) => onShelf.every((i) => Math.abs(i.transform.position[0] - x) >= 0.25);
   const { spotsX } = REAR_SHELF;
   const x = spotsX.find(isFree) ?? spotsX[onShelf.length % spotsX.length] + 0.3;
@@ -305,6 +313,7 @@ export function createRearShelfInstance(
       position: [Number(x.toFixed(3)), REAR_SHELF.topY, REAR_SHELF.centerZ],
       rotationDeg: [0, REAR_SHELF.yawDeg, 0],
       scale: computeRearShelfScale(asset.stats.dimensions),
+      ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG }),
     },
   };
 }
@@ -338,6 +347,7 @@ export function clampTransform(t: AssetTransform, zone: AssetZone = 'interior'):
       clamp(t.rotationDeg[2], -180, 180),
     ],
     scale: clamp(t.scale, 0.02, 8.0),
+    ...(typeof t.droopDeg === 'number' && { droopDeg: clamp(t.droopDeg, 0, MAX_DROOP_DEG) }),
   };
 }
 

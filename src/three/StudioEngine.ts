@@ -3,6 +3,7 @@ import { resolvePosterSettings } from '../studio/posters/settings';
 import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
 import { SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
+import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
@@ -192,8 +193,19 @@ export class StudioEngine {
   private exteriorAssetsGroup: THREE.Group;
   private placedEntries = new Map<
     string,
-    { root: THREE.Group; assetId: string; zone: AssetZone; size: number; smallAo: boolean }
+    {
+      root: THREE.Group;
+      assetId: string;
+      zone: AssetZone;
+      size: number;
+      smallAo: boolean;
+      /** Meshes drawn from the light copy, in the order of its parts (empty = the model as imported). */
+      lightMeshes: THREE.Mesh[];
+      droopDeg: number;
+    }
   >();
+  /** Lighter copy and vase rim of each small prop, shared by everything placed from that model. */
+  private smallProps = new Map<string, { light: LightProp | null; rim: VaseRim | null }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
   private isSoftwareGl: boolean;
   private callbacks: StudioEngineCallbacks;
@@ -1254,10 +1266,7 @@ export class StudioEngine {
 
   public removeImportedAsset(assetId: string): void {
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
-      if (entry.assetId === assetId) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(instId);
-      }
+      if (entry.assetId === assetId) this.removePlacedEntry(instId);
     }
 
     const nextSlots: SlotReplacementMap = { ...this.appliedSlotAssets };
@@ -1272,16 +1281,42 @@ export class StudioEngine {
       this.syncSlotReplacements(nextSlots);
     }
 
+    this.smallProps.get(assetId)?.light?.parts.forEach((p) => p.geometry.dispose());
+    this.smallProps.delete(assetId);
     this.assetLibrary.removeAsset(assetId);
+  }
+
+  private removePlacedEntry(instId: string): void {
+    const entry = this.placedEntries.get(instId);
+    if (!entry) return;
+    entry.root.removeFromParent();
+    if (entry.droopDeg > 0) entry.lightMeshes.forEach((m) => m.geometry.dispose());
+    this.placedEntries.delete(instId);
+  }
+
+  private smallPropFor(assetId: string, model: THREE.Object3D): { light: LightProp | null; rim: VaseRim | null } {
+    let prop = this.smallProps.get(assetId);
+    if (!prop) {
+      prop = { light: buildLightProp(model), rim: findVaseRim(model) };
+      this.smallProps.set(assetId, prop);
+    }
+    return prop;
+  }
+
+  /** Whether the model is a small plant in a vase, whose blossom can be made to nod. */
+  public canDroop(assetId: string): boolean {
+    const model = this.assetLibrary.cloneTemplate(assetId);
+    if (!model) return false;
+    const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+    if (Math.max(size.x, size.y, size.z) > SMALL_PROP_MAX_SIZE) return false;
+    const { light, rim } = this.smallPropFor(assetId, model);
+    return light !== null && rim !== null;
   }
 
   public syncPlacedInstances(instances: PlacedAssetInstance[]): void {
     const activeIds = new Set(instances.map((i) => i.id));
-    for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
-      if (!activeIds.has(instId)) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(instId);
-      }
+    for (const instId of Array.from(this.placedEntries.keys())) {
+      if (!activeIds.has(instId)) this.removePlacedEntry(instId);
     }
 
     let exteriorChanged = false;
@@ -1289,8 +1324,7 @@ export class StudioEngine {
       const zone = inst.zone ?? 'interior';
       let entry = this.placedEntries.get(inst.id);
       if (entry && (entry.assetId !== inst.assetId || entry.zone !== zone)) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(inst.id);
+        this.removePlacedEntry(inst.id);
         entry = undefined;
       }
 
@@ -1299,7 +1333,18 @@ export class StudioEngine {
         if (!clone) continue;
         const wrapper = new THREE.Group();
         wrapper.name = `PlacedAsset_${inst.id}`;
-        wrapper.add(clone);
+        const bounds = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
+        const size = Math.max(bounds.x, bounds.y, bounds.z);
+        const light =
+          zone === 'interior' && size <= SMALL_PROP_MAX_SIZE ? this.smallPropFor(inst.assetId, clone).light : null;
+        const lightMeshes = (light?.parts ?? []).map((part) => {
+          const mesh = new THREE.Mesh(part.geometry, part.material);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          return mesh;
+        });
+        if (light) wrapper.add(...lightMeshes);
+        else wrapper.add(clone);
         if (zone === 'exterior') {
           // Buildings are big: casting into the sun shadow map would cost a lot and
           // could darken the classroom. They still receive shadows and skip GTAO
@@ -1316,8 +1361,7 @@ export class StudioEngine {
         } else {
           this.placedAssetsGroup.add(wrapper);
         }
-        const size = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
-        entry = { root: wrapper, assetId: inst.assetId, zone, size: Math.max(size.x, size.y, size.z), smallAo: false };
+        entry = { root: wrapper, assetId: inst.assetId, zone, size, smallAo: false, lightMeshes, droopDeg: 0 };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -1331,6 +1375,19 @@ export class StudioEngine {
       );
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
+      const droopDeg = inst.transform.droopDeg ?? 0;
+      const prop = this.smallProps.get(inst.assetId);
+      if (droopDeg !== entry.droopDeg && prop?.light && prop.rim && entry.lightMeshes.length > 0) {
+        const { light, rim } = prop;
+        const wasBent = entry.droopDeg > 0;
+        entry.lightMeshes.forEach((mesh, i) => {
+          if (wasBent) mesh.geometry.dispose();
+          const upright = light.parts[i].geometry;
+          mesh.geometry = droopDeg > 0 ? droopGeometry(upright, rim, droopDeg) : upright;
+        });
+        entry.droopDeg = droopDeg;
+        this.sunShadowDirty = true;
+      }
       const smallAo = zone === 'interior' && entry.size * inst.transform.scale <= SMALL_PROP_MAX_SIZE;
       if (smallAo !== entry.smallAo) {
         entry.smallAo = smallAo;

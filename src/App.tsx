@@ -13,6 +13,8 @@ import {
   clearAssetFromReplacements,
   createPlacedInstance,
   createRearShelfInstance,
+  DEFAULT_DROOP_DEG,
+  isOnRearShelf,
 } from './studio/assets';
 import {
   activeSlotAdjustments,
@@ -807,7 +809,7 @@ export default function App() {
       ).length;
       const inst =
         mode === 'rearShelf'
-          ? createRearShelfInstance(asset, placedInstances)
+          ? createRearShelfInstance(asset, placedInstances, engineApiRef.current?.canDroop(asset.id))
           : createPlacedInstance(asset, sameAssetCount, mode, getRitualOffset(state.scene));
       setPlacedInstances((prev) => [...prev, inst]);
       setSelectedInstanceId(inst.id);
@@ -914,7 +916,15 @@ export default function App() {
             if (await ensureModelLoaded(m)) readable.add(m.id);
           }),
       );
-      setPlacedInstances((prev) => [...choice.placed.filter((i) => readable.has(i.assetId)), ...prev]);
+      const restored = choice.placed
+        .filter((i) => readable.has(i.assetId))
+        .map((i) =>
+          // Flowers put on the shelf before they could nod.
+          i.transform.droopDeg === undefined && isOnRearShelf(i) && engineApiRef.current?.canDroop(i.assetId)
+            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG } }
+            : i,
+        );
+      setPlacedInstances((prev) => [...restored, ...prev]);
       setModelsRestored(true);
     })();
   }, [ensureModelLoaded, handleUpdateExterior, pickSlotModel]);

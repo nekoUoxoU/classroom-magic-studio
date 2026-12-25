@@ -47,6 +47,7 @@ export interface StudioEngineApi {
   updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
   removeImportedAsset: (assetId: string) => void;
   focusOnInstance: (instanceId: string) => void;
+  canDroop: (assetId: string) => boolean;
   focusOnPoster: (posterId: string) => void;
   loadSkyboxFile: (
     file: File,
@@ -175,6 +176,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         engine.updateAssetMaterial(assetId, override),
       removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
       focusOnInstance: (instanceId) => engine.focusOnInstance(instanceId),
+      canDroop: (assetId) => engine.canDroop(assetId),
       focusOnPoster: (posterId) => engine.focusOnPoster(posterId),
       loadSkyboxFile: (file) => engine.loadSkyboxFile(file),
       loadSkyboxUrl: (url) => engine.loadSkyboxUrl(url),
