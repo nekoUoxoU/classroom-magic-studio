@@ -274,12 +274,21 @@ export const REAR_SHELF = {
   depth: 0.34,
   /** Models are turned a quarter, so their X side runs along the depth of the shelf. */
   yawDeg: 90,
-  /** Clear spots between the bags on the shelf, in the order they are used: window side first. */
-  spotsX: [-2.55, -3.0, -1.95, -1.35, -0.75],
+  /** Clear spots between the bags on the shelf, in the order they are used. The first one
+   * catches the evening sun, with bare wall next to it for the shadow. */
+  spotsX: [-3.7, -3.1, -1.85, -1.3, -0.75],
 } as const;
 
 /** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */
 export const REAR_SHELF_ENLARGE = 1.5;
+/** Flowers in a vase are the eye-catcher of the shelf: a 18 cm model stands about 80 cm tall. */
+export const REAR_SHELF_FLOWER_SCALE = 4.5;
+const REAR_SHELF_FLOWER_MAX_SIZE = 0.9;
+
+/** The blossom may lean out over the front of the shelf, so only the overall size is limited. */
+function computeShelfFlowerScale(dims: readonly [number, number, number]): number {
+  return Number(Math.min(REAR_SHELF_FLOWER_SCALE, REAR_SHELF_FLOWER_MAX_SIZE / Math.max(...dims, 0.001)).toFixed(4));
+}
 
 /** Shelf-sized models are enlarged a little (up to 0.6 m); bigger or tiny models are resized to fit. */
 export function computeRearShelfScale(dims: readonly [number, number, number]): number {
@@ -312,7 +321,7 @@ export function createRearShelfInstance(
     transform: {
       position: [Number(x.toFixed(3)), REAR_SHELF.topY, REAR_SHELF.centerZ],
       rotationDeg: [0, REAR_SHELF.yawDeg, 0],
-      scale: computeRearShelfScale(asset.stats.dimensions),
+      scale: canDroop ? computeShelfFlowerScale(asset.stats.dimensions) : computeRearShelfScale(asset.stats.dimensions),
       ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG }),
     },
   };
