@@ -1,5 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Crosshair, Move3d, Redo2, FilePlus2, Plus, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Crosshair,
+  FilePlus2,
+  GripVertical,
+  Move3d,
+  Plus,
+  Redo2,
+  Sparkles,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import {
   ANIMATION_MAX_SEC,
   ANIMATION_MIN_SEC,
@@ -11,6 +24,7 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
   createAnimation,
+  moveKeyInOrder,
   newAnimationId,
   reframeKey,
   roundTime,
@@ -96,6 +110,19 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
     const status = getStatus();
     if (!status.active || status.playing || Math.abs(status.time - k.time) > 0.005) onSeek(k.time);
     update((a) => reframeKey(a, id, change));
+  };
+
+  const [draggedKey, setDraggedKey] = useState<string | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const reorder = (id: string, place: Parameters<typeof moveKeyInOrder>[2]) => {
+    const moved = moveKeyInOrder(animation, id, place);
+    if (moved === animation) return;
+    update(() => moved, true);
+    setSelected({ track: 'key', id });
+  };
+  const endDrag = () => {
+    setDraggedKey(null);
+    setDropOn(null);
   };
 
   const addZoom = () => {
@@ -223,13 +250,43 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
       <div className="space-y-2 border-t border-white/10 pt-3">
         <Heading>カメラの通過点</Heading>
         <p className="text-[11px] leading-relaxed text-zinc-400">
-          最初が開始位置、最後が停止位置です。視点を動かして追加するだけでつながります。
+          最初が開始位置、最後が停止位置です。視点を動かして追加するだけでつながります。順番は、矢印か左端のつまみのドラッグで入れ替えられます。
         </p>
         {animation.keys.map((k, i) => {
           const last = i === animation.keys.length - 1;
           return (
-            <div key={k.id} data-item={k.id} className={itemClass(k.id)}>
-              <div className="flex items-center gap-1.5">
+            <div
+              key={k.id}
+              data-item={k.id}
+              className={`${itemClass(k.id)} ${draggedKey === k.id ? 'opacity-50' : ''} ${
+                dropOn === k.id && draggedKey !== k.id ? 'outline-2 outline-[#e5a93c]' : ''
+              }`}
+              onDragOver={(e) => {
+                if (!draggedKey) return;
+                e.preventDefault();
+                setDropOn(k.id);
+              }}
+              onDrop={(e) => {
+                if (!draggedKey) return;
+                e.preventDefault();
+                reorder(draggedKey, { placeOf: k.id });
+                endDrag();
+              }}
+            >
+              <div className="flex items-center gap-1">
+                <span
+                  draggable
+                  title="ドラッグして順番を入れ替え"
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', k.id);
+                    setDraggedKey(k.id);
+                  }}
+                  onDragEnd={endDrag}
+                  className="-ml-1 shrink-0 cursor-grab text-zinc-500 hover:text-zinc-200"
+                >
+                  <GripVertical className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -250,6 +307,12 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   max={ANIMATION_MAX_SEC}
                   onCommit={(time) => editKey(k.id, { time })}
                 />
+                <RowButton label="順番を一つ前へ" disabled={i === 0} onClick={() => reorder(k.id, 'earlier')}>
+                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                </RowButton>
+                <RowButton label="順番を一つ後ろへ" disabled={last} onClick={() => reorder(k.id, 'later')}>
+                  <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </RowButton>
                 <RowButton
                   label="この通過点を削除"
                   onClick={() => update((a) => ({ ...a, keys: a.keys.filter((x) => x.id !== k.id) }))}
@@ -473,17 +536,19 @@ const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <h3 className="text-xs font-semibold text-zinc-200">{children}</h3>
 );
 
-const RowButton: React.FC<{ label: string; onClick: () => void; children: React.ReactNode }> = ({
-  label,
-  onClick,
-  children,
-}) => (
+const RowButton: React.FC<{
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}> = ({ label, disabled, onClick, children }) => (
   <button
     type="button"
     aria-label={label}
     title={label}
+    disabled={disabled}
     onClick={onClick}
-    className="shrink-0 rounded p-1 text-zinc-400 hover:bg-white/8 hover:text-white cursor-pointer"
+    className="shrink-0 rounded p-1 text-zinc-400 hover:bg-white/8 hover:text-white cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
   >
     {children}
   </button>

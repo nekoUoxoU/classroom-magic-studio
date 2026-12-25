@@ -776,6 +776,90 @@ export function reframeKey(
   };
 }
 
+/** The heading change (rad) of an orbit from a to b; + = counter-clockwise seen from above. */
+export function turnBetween(a: CameraKey, b: CameraKey, direction: OrbitDirection): number {
+  const heading = (k: CameraKey) => toSpherical(sub(k.position, k.target)).azimuth;
+  return orbitTurn(heading(a), heading(b), direction);
+}
+
+const BACKWARDS: Partial<Record<CameraEasing, CameraEasing>> = {
+  easeIn: 'easeOut',
+  easeOut: 'easeIn',
+  strongIn: 'strongOut',
+  strongOut: 'strongIn',
+};
+const OTHER_WAY: Record<OrbitDirection, OrbitDirection> = { short: 'short', left: 'right', right: 'left' };
+
+type Move = Pick<CameraKey, 'path' | 'easing' | 'orbitDirection'>;
+
+/** The move from keys[from] to keys[to] that stays closest to the way the route takes between them. */
+function moveAlongRoute(keys: CameraKey[], from: number, to: number): Move {
+  const back = from > to;
+  const [first, last] = back ? [to, from] : [from, to];
+  const steps = keys.slice(first, last);
+  const easings = steps.map((k) => (back ? (BACKWARDS[k.easing] ?? k.easing) : k.easing));
+  const easing = easings.every((e) => e === easings[0]) ? easings[0] : 'auto';
+  const paths = new Set(steps.map((k) => k.path));
+  const path: CameraPathKind = paths.has('cut') ? 'cut' : paths.size === 1 ? steps[0].path : 'smooth';
+  let orbitDirection: OrbitDirection = 'short';
+  if (path === 'orbit') {
+    if (steps.length === 1) {
+      orbitDirection = back ? OTHER_WAY[steps[0].orbitDirection] : steps[0].orbitDirection;
+    } else {
+      const turn = steps.reduce((sum, k, i) => sum + turnBetween(k, keys[first + i + 1], k.orbitDirection), 0);
+      const shortWay = turnBetween(keys[first], keys[last], 'short');
+      const anyWay = steps.every((k) => k.orbitDirection === 'short') && Math.abs(turn - shortWay) < 1e-6;
+      // Back where it began: 'left' or 'right' would add a full circle.
+      if (!anyWay && Math.abs(turn) > 0.02) orbitDirection = turn > 0 !== back ? 'left' : 'right';
+    }
+  }
+  return { path, easing, orbitDirection };
+}
+
+/** Keys as they are passed: a picture that is held still (two or more equal keys) is one stop. */
+function stopsOf(keys: CameraKey[]): number[][] {
+  const stops: number[][] = [];
+  keys.forEach((k, i) => {
+    if (i > 0 && keys[i - 1].path !== 'cut' && isSameFraming(keys[i - 1], k)) stops[stops.length - 1].push(i);
+    else stops.push([i]);
+  });
+  return stops;
+}
+
+/**
+ * Puts key `id` in the place of key `placeOf`, or one place earlier / later. Framings stay, and
+ * between two keys the camera keeps to the way it took before (backwards where needed). The time
+ * for each move stays in its place, so the total length and the effects do not shift.
+ */
+export function moveKeyInOrder(
+  animation: CameraAnimation,
+  id: string,
+  place: 'earlier' | 'later' | { placeOf: string },
+): CameraAnimation {
+  const { keys } = animation;
+  const stops = stopsOf(keys);
+  const stopOf = (key: string) => stops.findIndex((s) => s.some((i) => keys[i].id === key));
+  const from = stopOf(id);
+  const to = place === 'earlier' ? from - 1 : place === 'later' ? from + 1 : stopOf(place.placeOf);
+  if (from < 0 || to < 0 || to >= stops.length || from === to) return animation;
+  const order = [...stops];
+  order.splice(to, 0, ...order.splice(from, 1));
+
+  const moved: CameraKey[] = [];
+  let time = keys[0].time;
+  order.forEach((stop, n) => {
+    const start = keys[stop[0]].time;
+    const end = stop[stop.length - 1];
+    for (const i of stop) moved.push({ ...keys[i], time: roundTime(time + keys[i].time - start) });
+    time += keys[end].time - start;
+    if (n === order.length - 1) return;
+    Object.assign(moved[moved.length - 1], moveAlongRoute(keys, end, order[n + 1][0]));
+    const before = stops[n];
+    time += keys[stops[n + 1][0]].time - keys[before[before.length - 1]].time;
+  });
+  return normalizeAnimation({ ...animation, keys: moved });
+}
+
 /**
  * Where a newly registered framing goes: at the playhead, or a few seconds after the last key
  * when the playhead already sits on a key (so "frame, add, frame, add" just works).
