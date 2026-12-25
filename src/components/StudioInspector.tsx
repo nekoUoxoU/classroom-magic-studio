@@ -21,6 +21,8 @@ import {
 } from '../studio/presets';
 import {
   WIND_STRENGTH_PRESETS,
+  WIND_STRENGTH_PRESET_ORDER,
+  CURTAIN_WIND_STRENGTH_MAX,
   WINDOW_BAY_COUNT,
   normalizeIndividualOpenness,
   getTargetBayOpenness,
@@ -1154,8 +1156,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
               <div className="space-y-1">
                 <span className="text-xs text-zinc-300">風の強さプリセット</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['weak', 'medium', 'strong'] as WindStrengthPreset[]).map(
+                <div className="grid grid-cols-4 gap-1.5">
+                  {WIND_STRENGTH_PRESET_ORDER.map(
                     (presetKey) => {
                       const preset = WIND_STRENGTH_PRESETS[presetKey];
                       const active =
@@ -1193,7 +1195,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 valueText={state.curtainWind.strength.toFixed(2)}
                 value={state.curtainWind.strength}
                 min={0}
-                max={2.0}
+                max={CURTAIN_WIND_STRENGTH_MAX}
                 step={0.05}
                 disabled={!state.curtainWind.enabled}
                 onChange={(v) => onUpdateCurtainWind({ strength: v })}

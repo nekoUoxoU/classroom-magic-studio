@@ -163,7 +163,7 @@ export interface SceneSettings {
 /** Where the ritual props sit: the ritual desk or the neighbouring desk in that direction. */
 export type RitualPropsDeskChoice = 'ritual' | 'front' | 'back' | 'window' | 'corridor';
 
-export type WindStrengthPreset = 'weak' | 'medium' | 'strong';
+export type WindStrengthPreset = 'weak' | 'medium' | 'strong' | 'storm';
 
 export interface WindowSettings {
   isOpen: boolean;
@@ -175,7 +175,7 @@ export interface WindowSettings {
 
 export interface CurtainWindSettings {
   enabled: boolean;
-  strength: number; // 0 to 2.0
+  strength: number; // 0 to 4.0
   speed: number; // 0.2 to 2.5
   directionDeg: number; // -65 to +65 relative to perpendicular window inflow
 }
@@ -398,7 +398,7 @@ export interface ExteriorTreeSettings {
 export interface ExteriorWindSettings {
   enabled: boolean;
   speed: number; // 0 - 3.0
-  strength: number; // 0 - 2.0
+  strength: number; // 0 - 4.0
   directionDeg: number; // 0 - 360
 }
 

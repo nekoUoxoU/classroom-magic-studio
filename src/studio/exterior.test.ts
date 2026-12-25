@@ -74,7 +74,7 @@ test('clampExteriorSettings and computeEffectiveFogDensity enforce valid ranges'
   assert.equal(clamped.trees.distanceFromWindow, 4.0);
   assert.equal(clamped.trees.leafDensity, 1.5);
   assert.equal(clamped.wind.speed, 0);
-  assert.equal(clamped.wind.strength, 2.0);
+  assert.equal(clamped.wind.strength, 4.0);
   assert.equal(clamped.wind.directionDeg, 5);
   assert.equal(clamped.atmosphere.hazeStrength, 0.06);
   assert.equal(clamped.atmosphere.farVisibility, 0.2);
