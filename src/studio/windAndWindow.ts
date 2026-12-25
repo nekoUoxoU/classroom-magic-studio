@@ -101,7 +101,13 @@ export const WIND_STRENGTH_PRESETS: Record<
   weak: { labelJa: '弱い', strength: 0.38 },
   medium: { labelJa: '中', strength: 0.85 },
   strong: { labelJa: '強い', strength: 1.55 },
+  storm: { labelJa: '暴風', strength: 3.2 },
 };
+
+/** Upper limit of the curtain wind strength (was 2.0; above ~2 the hem streams into the room). */
+export const CURTAIN_WIND_STRENGTH_MAX = 4.0;
+
+export const WIND_STRENGTH_PRESET_ORDER: readonly WindStrengthPreset[] = ['weak', 'medium', 'strong', 'storm'];
 
 function clampVal(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
@@ -155,7 +161,7 @@ export function clampCurtainWindSettings(
 ): CurtainWindSettings {
   return {
     enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
-    strength: clampVal(patch.strength ?? current.strength, 0, 2.0),
+    strength: clampVal(patch.strength ?? current.strength, 0, CURTAIN_WIND_STRENGTH_MAX),
     speed: clampVal(patch.speed ?? current.speed, 0.2, 2.5),
     directionDeg: clampVal(patch.directionDeg ?? current.directionDeg, -65, 65),
   };
@@ -231,7 +237,7 @@ export function computeWindowWindCoupling(localWindowOpenness: number): number {
 export function matchWindStrengthPreset(
   strength: number,
 ): WindStrengthPreset | null {
-  for (const key of ['weak', 'medium', 'strong'] as WindStrengthPreset[]) {
+  for (const key of WIND_STRENGTH_PRESET_ORDER) {
     if (Math.abs(strength - WIND_STRENGTH_PRESETS[key].strength) < 0.06) {
       return key;
     }

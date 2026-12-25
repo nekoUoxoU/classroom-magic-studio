@@ -18,7 +18,8 @@ import {
 } from '../studio/exterior';
 import type { MakaiSkyPatch } from '../studio/makaiSky';
 import { MakaiSkyPanel } from './MakaiSkyPanel';
-import { TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
+import { NumericSlider } from './NumericSlider';
+import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
   ExteriorAtmosphereSettings,
   ExteriorMountainSettings,
@@ -46,6 +47,8 @@ interface ExteriorPanelProps {
     makai?: MakaiSkyPatch;
   }) => void;
 }
+
+const TREE_DEFAULTS = DEFAULT_STUDIO_STATE.exterior.trees;
 
 const SKY_SWATCHES = [
   { label: '時間帯', color: null as string | null },
@@ -313,50 +316,65 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
         </div>
 
         {/* Tree Parameters */}
-        <MiniSlider
+        <NumericSlider
           id="slider-tree-count"
           label="配置する本数"
-          valueText={`${exterior.trees.count} 本`}
+          size="md"
+          decimals={0}
+          unit=" 本"
+          defaultValue={TREE_DEFAULTS.count}
           value={exterior.trees.count}
           min={0}
           max={64}
           step={1}
           onChange={(v) => onUpdateExterior({ trees: { count: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-tree-height"
           label="樹木の高さ"
-          valueText={`${exterior.trees.heightScale.toFixed(2)}x`}
+          size="md"
+          decimals={2}
+          unit="x"
+          defaultValue={TREE_DEFAULTS.heightScale}
           value={exterior.trees.heightScale}
           min={0.5}
           max={2.2}
           step={0.05}
           onChange={(v) => onUpdateExterior({ trees: { heightScale: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-tree-size"
           label="樹木のサイズ（枝幅）"
-          valueText={`${exterior.trees.sizeScale.toFixed(2)}x`}
+          size="md"
+          decimals={2}
+          unit="x"
+          defaultValue={TREE_DEFAULTS.sizeScale}
           value={exterior.trees.sizeScale}
           min={0.5}
           max={2.0}
           step={0.05}
           onChange={(v) => onUpdateExterior({ trees: { sizeScale: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-tree-spacing"
           label="配置間隔"
-          valueText={`${exterior.trees.spacing.toFixed(1)}m`}
+          size="md"
+          decimals={1}
+          unit="m"
+          defaultValue={TREE_DEFAULTS.spacing}
           value={exterior.trees.spacing}
           min={2.2}
           max={8.0}
           step={0.2}
           onChange={(v) => onUpdateExterior({ trees: { spacing: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-tree-distance"
           label="窓からの距離"
-          valueText={`${exterior.trees.distanceFromWindow.toFixed(1)}m`}
+          size="md"
+          decimals={1}
+          unit="m"
+          defaultValue={TREE_DEFAULTS.distanceFromWindow}
           value={exterior.trees.distanceFromWindow}
           min={4.0}
           max={22.0}
@@ -478,7 +496,7 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           valueText={`${exterior.wind.strength.toFixed(2)}`}
           value={exterior.wind.strength}
           min={0}
-          max={2.0}
+          max={4.0}
           step={0.05}
           disabled={!exterior.wind.enabled}
           onChange={(v) => onUpdateExterior({ wind: { strength: v } })}

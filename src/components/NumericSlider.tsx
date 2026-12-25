@@ -1,0 +1,215 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Pencil } from 'lucide-react';
+import {
+  formatNumber,
+  numberText,
+  parseNumber,
+  sameNumber,
+  stepNumber,
+  type NumericFormat,
+} from '../studio/numericInput';
+
+interface NumericSliderProps extends NumericFormat {
+  id: string;
+  label: string;
+  value: number;
+  step: number;
+  /** Where a click on the number goes back to. Missing = the number is not clickable. */
+  defaultValue?: number;
+  size?: 'sm' | 'md';
+  onChange: (value: number) => void;
+}
+
+const ICON_BUTTON =
+  'flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer focus-visible:outline-1 focus-visible:outline-[#e5a93c]';
+
+/**
+ * Slider whose number can also be set exactly: click it to go back to the initial value (again to
+ * undo that), type it (pencil, or just type while the slider has the focus), or step it with ↑ ↓.
+ * Give it a `key` per edited object, so that nothing is carried over to the next one.
+ */
+export const NumericSlider: React.FC<NumericSliderProps> = ({
+  id,
+  label,
+  value,
+  step,
+  defaultValue,
+  size = 'sm',
+  onChange,
+  ...format
+}) => {
+  const sliderRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
+  /** Text being typed; null = not typing. */
+  const [draft, setDraft] = useState<string | null>(null);
+  /** Value before the last reset, until the value is changed in another way. */
+  const [beforeReset, setBeforeReset] = useState<number | null>(null);
+  const cancelled = useRef(false);
+  const typing = draft !== null;
+  const atDefault = defaultValue !== undefined && sameNumber(value, defaultValue);
+  const canRestore = atDefault && beforeReset !== null;
+
+  const focusSlider = () => sliderRef.current?.focus({ preventScroll: true });
+  const change = (next: number) => {
+    setBeforeReset(null);
+    if (!sameNumber(next, value)) onChange(next);
+  };
+  const stepBy = (delta: number) => {
+    // Steps from what is typed so far, if that is a number.
+    const from = draft === null ? value : (parseNumber(draft, format) ?? value);
+    const next = stepNumber(from, delta, format);
+    if (typing) setDraft(numberText(next, format));
+    change(next);
+  };
+  const resetOrRestore = () => {
+    if (defaultValue === undefined) return;
+    if (canRestore) {
+      onChange(beforeReset);
+      setBeforeReset(null);
+    } else if (!atDefault) {
+      onChange(defaultValue);
+      setBeforeReset(value);
+    }
+    focusSlider();
+  };
+  const commit = () => {
+    if (draft === null || cancelled.current) return;
+    // Left as it was: keep the digits the display does not show.
+    const next = draft === numberText(value, format) ? null : parseNumber(draft, format);
+    if (next !== null) change(next);
+    setDraft(null);
+  };
+
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!typing || !field) return;
+    field.focus({ preventScroll: true });
+    // Opened with the pencil: typing replaces the number. Opened by a digit: go on after it.
+    if (field.value === numberText(value, format)) field.select();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typing]);
+
+  // Handled keys stop here, so they do not also run the studio's own shortcuts.
+  const onArrowKey = (e: React.KeyboardEvent): boolean => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    stepBy((e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1));
+    return true;
+  };
+  const onSliderKey = (e: React.KeyboardEvent) => {
+    if (onArrowKey(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!/^[0-9.-]$/.test(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDraft(e.key);
+  };
+  const onFieldKey = (e: React.KeyboardEvent) => {
+    if (onArrowKey(e) || e.nativeEvent.isComposing) return;
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancelled.current = e.key === 'Escape';
+    focusSlider(); // leaving the field takes the number over, unless cancelled
+    cancelled.current = false;
+    setDraft(null);
+  };
+
+  const text = size === 'md' ? 'text-xs' : 'text-[11px]';
+  const shown = formatNumber(value, format);
+  const resetHint = canRestore
+    ? `押すと元の値（${formatNumber(beforeReset, format)}）に戻します`
+    : atDefault
+      ? '初期値です'
+      : defaultValue === undefined
+        ? undefined
+        : `押すと初期値（${formatNumber(defaultValue, format)}）に戻します`;
+
+  return (
+    <div className={size === 'md' ? 'py-2' : 'py-1'}>
+      <div className={`flex items-center justify-between gap-1 ${size === 'md' ? 'mb-1.5' : 'mb-0.5'}`}>
+        <label htmlFor={id} className={`${text} min-w-0 font-medium text-zinc-200`}>
+          {label}
+        </label>
+        <div className="flex shrink-0 items-center">
+          {typing ? (
+            <input
+              ref={fieldRef}
+              id={`${id}-field`}
+              type="text"
+              // The iPhone number pad has no minus key.
+              inputMode={format.min < 0 ? 'text' : 'decimal'}
+              autoComplete="off"
+              aria-label={`${label} の数値`}
+              title="Enter で決定、Esc で取り消し、↑↓ で増減（Shift で10倍）"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onFieldKey}
+              onBlur={commit}
+              className={`${text} h-5 w-16 rounded border border-[#e5a93c] bg-[#0d1016] px-1 text-right font-mono-tabular text-zinc-100 focus:outline-none`}
+            />
+          ) : defaultValue === undefined ? (
+            <span className={`${text} px-1 font-mono-tabular text-zinc-300`}>{shown}</span>
+          ) : (
+            <button
+              id={`${id}-reset`}
+              type="button"
+              onClick={resetOrRestore}
+              title={resetHint}
+              aria-label={`${label} ${shown}、${resetHint}`}
+              className={`${text} h-5 rounded px-1 font-mono-tabular cursor-pointer hover:bg-white/10 focus-visible:outline-1 focus-visible:outline-[#e5a93c] ${
+                atDefault ? 'text-zinc-300' : 'text-[#f5ca73] underline decoration-dotted underline-offset-2'
+              }`}
+            >
+              {shown}
+            </button>
+          )}
+          <button
+            type="button"
+            // Keeps the field from closing (and opening again) under the click.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => (typing ? fieldRef.current?.focus() : setDraft(numberText(value, format)))}
+            title="数値を入力"
+            aria-label={`${label} を数値で入力`}
+            className={ICON_BUTTON}
+          >
+            <Pencil className="h-3 w-3" aria-hidden="true" />
+          </button>
+          {([1, -1] as const).map((dir) => (
+            <button
+              key={dir}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                stepBy(dir * step * (e.shiftKey ? 10 : 1));
+                if (!typing) focusSlider();
+              }}
+              title={`${dir > 0 ? '増やす（↑キー' : '減らす（↓キー'}、Shift で10倍）`}
+              aria-label={`${label} を${dir > 0 ? '増やす' : '減らす'}`}
+              className={ICON_BUTTON}
+            >
+              {dir > 0 ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+      <input
+        ref={sliderRef}
+        id={id}
+        type="range"
+        min={format.min}
+        max={format.max}
+        step={step}
+        value={value}
+        onChange={(e) => change(parseFloat(e.target.value))}
+        onKeyDown={onSliderKey}
+        className="studio-slider"
+      />
+    </div>
+  );
+};

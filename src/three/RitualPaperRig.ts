@@ -938,7 +938,64 @@ export class RitualPaperRig {
     if (!settings.visible) return;
     this.flash = triggerFlash(this.flash, settings.flashStrength);
     const centre = this.computeCircleCentre(settings, 0.004);
-    emitSparkBurst(this.sparkPool, computeSparkBurstCount(settings.sparkAmount), centre);
+    emitSparkBurst(this.sparkPool, computeSparkBurstCount(settings.sparkAmount), centre, this.random);
+  }
+
+  /** Random source of the embers (seeded while a camera animation plays). */
+  public random: () => number = Math.random;
+
+  /** Copy of everything that moves with time, to come back to with restoreRuntime(). */
+  public captureRuntime() {
+    const p = this.sparkPool;
+    return {
+      burn: this.burnRuntime,
+      animClock: this.animClock,
+      spinTime: this.circleSpinTime,
+      spinTrack: this.circleSpinTrack,
+      spinPlanKey: this.circleSpinPlanKey,
+      flash: this.flash,
+      flashGrow: this.flashGrow,
+      appearLightCd: this.appearLightCd,
+      flashLightCd: this.flashLightCd,
+      sinceAppearDoneSec: this.sinceAppearDoneSec,
+      lastBurnStatus: this.lastBurnStatus,
+      sparks: [p.pos, p.vel, p.age, p.life, p.seed, p.shape, p.color, p.axis].map((a) => a.slice()),
+    };
+  }
+
+  public restoreRuntime(s: ReturnType<RitualPaperRig['captureRuntime']>): void {
+    this.burnRuntime = s.burn;
+    this.animClock = s.animClock;
+    this.circleSpinTime = s.spinTime;
+    this.circleSpinTrack = s.spinTrack;
+    this.circleSpinPlanKey = s.spinPlanKey;
+    this.flash = s.flash;
+    this.flashGrow = s.flashGrow;
+    this.appearLightCd = s.appearLightCd;
+    this.flashLightCd = s.flashLightCd;
+    this.sinceAppearDoneSec = s.sinceAppearDoneSec;
+    this.lastBurnStatus = s.lastBurnStatus;
+    const p = this.sparkPool;
+    [p.pos, p.vel, p.age, p.life, p.seed, p.shape, p.color, p.axis].forEach((a, i) => a.set(s.sparks[i]));
+    this.pushBurnUniforms();
+  }
+
+  /** The circle fully there or not there at all, with no light, flash or embers left. */
+  public resetRuntime(circleShown: boolean): void {
+    this.burnRuntime = circleShown
+      ? { action: 'appear', status: 'completed', progress: 1 }
+      : createInitialMagicBurnRuntime();
+    this.animClock = 0;
+    this.circleSpinTime = 0;
+    this.circleSpinPlanKey = null; // planned anew from the settings on the next update
+    this.flash = IDLE_FLASH;
+    this.flashGrow = 0;
+    this.appearLightCd = 0;
+    this.flashLightCd = 0;
+    this.sinceAppearDoneSec = Number.POSITIVE_INFINITY;
+    this.lastBurnStatus = this.burnRuntime.status;
+    this.sparkPool.life.fill(0);
+    this.pushBurnUniforms();
   }
 
   public getFlashValue(): number {
@@ -1218,6 +1275,10 @@ export class RitualPaperRig {
         this.circleSpinPlanKey = null;
       }
     }
+    this.pushBurnUniforms();
+  }
+
+  private pushBurnUniforms(): void {
     this.burnUniforms.uCircleSpinAngle.value = this.currentSpinAngle();
     this.burnUniforms.uBurnProgress.value = this.burnRuntime.progress;
     this.burnUniforms.uBurnAction.value =

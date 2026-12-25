@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { NumericSlider } from './NumericSlider';
 import type { ModelUnitMode } from '../studio/modelFiles';
+import { resolveCinemaCamera } from '../studio/cinematic';
 import { resolveExteriorBuilding } from '../studio/exterior';
 import type { ModelLoadProgress } from '../three/loaders/modelLoaders';
 import {
@@ -21,6 +23,8 @@ import {
 } from '../studio/presets';
 import {
   WIND_STRENGTH_PRESETS,
+  WIND_STRENGTH_PRESET_ORDER,
+  CURTAIN_WIND_STRENGTH_MAX,
   WINDOW_BAY_COUNT,
   normalizeIndividualOpenness,
   getTargetBayOpenness,
@@ -186,7 +190,7 @@ interface StudioInspectorProps {
   ) => void;
   onResetAssetMaterial: (assetId: string) => void;
   onRemoveAsset: (assetId: string) => void;
-  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => void;
+  onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
@@ -216,11 +220,14 @@ interface StudioInspectorProps {
   onApplySkyboxToAllTimes: (assetId: string) => void;
   onRemoveSkyboxAsset: (assetId: string) => void;
   onClearSkyboxError: () => void;
+  /** Content of the ANIMATION tab. */
+  animationPanel: React.ReactNode;
 }
 
 const TABS: Array<{ id: InspectorTab; label: string; colSpan?: number }> = [
   { id: 'SCENE', label: 'SCENE' },
   { id: 'CAMERA', label: 'CAMERA' },
+  { id: 'ANIMATION', label: 'カメラ動画' },
   { id: 'LIGHTING', label: 'LIGHTING' },
   { id: 'CANDLES', label: 'CANDLES' },
   { id: 'MAGIC', label: '紙・魔法陣' },
@@ -233,6 +240,7 @@ const TABS: Array<{ id: InspectorTab; label: string; colSpan?: number }> = [
 const TAB_SUBTITLES: Record<InspectorTab, string> = {
   SCENE: '教室・家具・備品',
   CAMERA: 'カメラアングル・登録',
+  ANIMATION: 'カメラアニメーション・録画',
   LIGHTING: '太陽光・シャドウ・光の筋・AO・映像効果',
   CANDLES: '儀式用蝋燭（4本）',
   MAGIC: '14:9 羊皮紙・質感・魔法陣レイヤー',
@@ -453,8 +461,10 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onApplySkyboxToAllTimes,
   onRemoveSkyboxAsset,
   onClearSkyboxError,
+  animationPanel,
 }) => {
   const [bookmarkName, setBookmarkName] = useState('');
+  const cinema = resolveCinemaCamera(state.camera);
   const [showIndividualWindows, setShowIndividualWindows] = useState(false);
 
   if (!isOpen) return null;
@@ -584,20 +594,28 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <p className="text-[11px] text-zinc-400">
                 机・魔法陣の紙・蝋燭・椅子を一緒に移動します（周囲の机と重ならない範囲）。
               </p>
-              <SliderRow
+              <NumericSlider
                 id="slider-ritual-offset-x"
                 label="左右（窓側 − / 廊下側 +）"
-                valueText={`${ritualOffset.x >= 0 ? '+' : ''}${ritualOffset.x.toFixed(2)} m`}
+                size="md"
+                decimals={2}
+                unit=" m"
+                signed
+                defaultValue={0}
                 value={ritualOffset.x}
                 min={-RITUAL_OFFSET_LIMIT_X}
                 max={RITUAL_OFFSET_LIMIT_X}
                 step={0.01}
                 onChange={(v) => onUpdateScene({ ritualOffsetX: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-ritual-offset-z"
                 label="前後（黒板側 − / 後方 +）"
-                valueText={`${ritualOffset.z >= 0 ? '+' : ''}${ritualOffset.z.toFixed(2)} m`}
+                size="md"
+                decimals={2}
+                unit=" m"
+                signed
+                defaultValue={0}
                 value={ritualOffset.z}
                 min={-RITUAL_OFFSET_LIMIT_Z}
                 max={RITUAL_OFFSET_LIMIT_Z}
@@ -1149,8 +1167,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
               <div className="space-y-1">
                 <span className="text-xs text-zinc-300">風の強さプリセット</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['weak', 'medium', 'strong'] as WindStrengthPreset[]).map(
+                <div className="grid grid-cols-4 gap-1.5">
+                  {WIND_STRENGTH_PRESET_ORDER.map(
                     (presetKey) => {
                       const preset = WIND_STRENGTH_PRESETS[presetKey];
                       const active =
@@ -1188,7 +1206,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 valueText={state.curtainWind.strength.toFixed(2)}
                 value={state.curtainWind.strength}
                 min={0}
-                max={2.0}
+                max={CURTAIN_WIND_STRENGTH_MAX}
                 step={0.05}
                 disabled={!state.curtainWind.enabled}
                 onChange={(v) => onUpdateCurtainWind({ strength: v })}
@@ -1292,6 +1310,46 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 step={0.01}
                 onChange={(v) => onUpdateCamera({ damping: v })}
               />
+            </div>
+
+            {/* Cinema camera: lens blur, warm glow, film grain (preview / snapshots only) */}
+            <div className="pt-3 border-t border-white/10 space-y-1">
+              <h3 className="text-xs font-semibold text-zinc-200">シネマカメラ</h3>
+              <ToggleRow
+                id="toggle-cinema-camera"
+                label="シネマカメラを使う"
+                description="背景のぼけ・光のにじみ・フィルムの粒子を加えます。魔法陣のPNG書き出しには入りません"
+                checked={cinema.enabled}
+                onChange={(v) => onUpdateCamera({ cinemaEnabled: v })}
+              />
+              <ToggleRow
+                id="toggle-cinema-focus-center"
+                label="ピントを常に画面の中央に合わせる"
+                description="オフのときは、儀式の机が近くに写っていれば机に、なければ画面の中央に合います"
+                checked={cinema.focus === 'center'}
+                disabled={!cinema.enabled}
+                onChange={(v) => onUpdateCamera({ cinemaFocus: v ? 'center' : 'auto' })}
+              />
+              {(
+                [
+                  ['cinemaBlur', '背景のぼけ', cinema.blur],
+                  ['cinemaGlow', '光のにじみ', cinema.glow],
+                  ['cinemaGrain', 'フィルムの粒子', cinema.grain],
+                ] as const
+              ).map(([key, label, value]) => (
+                <SliderRow
+                  key={key}
+                  id={`slider-${key}`}
+                  label={label}
+                  valueText={`${Math.round(value * 100)}%`}
+                  value={value}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  disabled={!cinema.enabled}
+                  onChange={(v) => onUpdateCamera({ [key]: v })}
+                />
+              ))}
             </div>
 
             {/* Camera filter ①: darken the frame towards its edges (preview / snapshots only) */}
@@ -1424,6 +1482,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
           </section>
         )}
+
+        {activeTab === 'ANIMATION' && animationPanel}
 
         {activeTab === 'LIGHTING' && (
           <section className="space-y-5">

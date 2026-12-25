@@ -9,6 +9,9 @@ import {
   computeFitScale,
   computeSlotFitScale,
   createPlacedInstance,
+  createRearShelfInstance,
+  REAR_SHELF,
+  REAR_SHELF_ENLARGE,
   detectModelFormat,
   evaluateAssetBudget,
   sanitizeAssetName,
@@ -105,4 +108,18 @@ test('evaluateAssetBudget flags high-poly or oversized-texture models', () => {
     evaluateAssetBudget({ ...SAMPLE_ASSET.stats, triangles: 120000 }).level,
     'heavy',
   );
+});
+
+test('createRearShelfInstance enlarges a vase and uses the next free spot', () => {
+  const vase = { ...SAMPLE_ASSET, stats: { ...SAMPLE_ASSET.stats, dimensions: [0.1, 0.18, 0.08] as [number, number, number] } };
+  const placed = [createRearShelfInstance(vase, [])];
+  assert.deepEqual(placed[0].transform.position, [REAR_SHELF.spotsX[0], REAR_SHELF.topY, REAR_SHELF.centerZ]);
+  assert.equal(placed[0].transform.scale, REAR_SHELF_ENLARGE);
+  assert.deepEqual(placed[0].transform.rotationDeg, [0, 90, 0]);
+  assert.deepEqual(clampTransform(placed[0].transform), placed[0].transform);
+  placed.push(createRearShelfInstance(vase, placed));
+  assert.equal(placed[1].transform.position[0], REAR_SHELF.spotsX[1]);
+  // A desk-sized model is made small enough for the shelf.
+  const desk = createRearShelfInstance(SAMPLE_ASSET, placed);
+  assert.ok(SAMPLE_ASSET.stats.dimensions[0] * desk.transform.scale <= REAR_SHELF.depth);
 });

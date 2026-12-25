@@ -21,6 +21,7 @@ import type {
   SlotReplacementMap,
   StudioState,
 } from '../studio/types';
+import { SHORTCUT_HINTS } from '../studio/shortcuts';
 import { StudioEngine } from '../three/StudioEngine';
 
 export interface StudioEngineApi {
@@ -31,7 +32,25 @@ export interface StudioEngineApi {
   triggerMagicAppear: () => void;
   triggerMagicBurnAction: (action: MagicBurnAction) => void;
   triggerMagicFlash: () => void;
-  triggerThunder: () => void;
+  triggerThunder: () => boolean;
+  /** Camera animation, recording and the held zoom keys (see StudioEngine). */
+  animation: Pick<
+    StudioEngine,
+    | 'setAnimation'
+    | 'playAnimation'
+    | 'pauseAnimation'
+    | 'seekAnimation'
+    | 'exitAnimation'
+    | 'setAnimationCursor'
+    | 'setAnimationLoop'
+    | 'getAnimationStatus'
+    | 'fireAnimationCue'
+    | 'getToggleState'
+    | 'setViewFrame'
+    | 'recordAnimation'
+    | 'cancelRecording'
+    | 'setZoomInput'
+  >;
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;
   replayMagicBurn: () => void;
@@ -47,6 +66,7 @@ export interface StudioEngineApi {
   updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
   removeImportedAsset: (assetId: string) => void;
   focusOnInstance: (instanceId: string) => void;
+  canDroop: (assetId: string) => boolean;
   focusOnPoster: (posterId: string) => void;
   loadSkyboxFile: (
     file: File,
@@ -76,6 +96,8 @@ interface StudioViewportProps {
   onPaperImageError: (msg: string) => void;
   onMagicImageError: (msg: string) => void;
   onMagicBurnChange: (burnState: MagicBurnRuntimeState) => void;
+  /** Panel along the bottom edge (the animation timeline); hides the hints there. */
+  dock?: React.ReactNode;
 }
 
 const WIDESCREEN_STORAGE_KEY = 'classroom-studio-lock-16-9';
@@ -105,6 +127,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   onPaperImageError,
   onMagicImageError,
   onMagicBurnChange,
+  dock,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StudioEngine | null>(null);
@@ -128,6 +151,8 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   const [mouseOrbit, setMouseOrbit] = useState(false);
   // Keeps the 3D view at 16:9 whatever the window size (black bars fill the rest).
   const [widescreen, setWidescreen] = useState(loadWidescreenLock);
+  // With the timeline open, the recording's own frame decides the shape instead.
+  const widescreenShown = widescreen && !dock;
   useEffect(() => {
     try {
       window.localStorage.setItem(WIDESCREEN_STORAGE_KEY, widescreen ? '1' : '0');
@@ -161,9 +186,8 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       triggerMagicAppear: () => engine.triggerMagicAppearAnimation(),
       triggerMagicBurnAction: (action) => engine.triggerMagicBurnAction(action),
       triggerMagicFlash: () => engine.triggerMagicFlash(),
-      triggerThunder: () => {
-        engine.triggerThunderNow();
-      },
+      triggerThunder: () => engine.triggerThunderNow(),
+      animation: engine,
       playMagicBurn: () => engine.playMagicBurn(),
       pauseMagicBurn: () => engine.pauseMagicBurn(),
       replayMagicBurn: () => engine.replayMagicBurn(),
@@ -175,6 +199,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         engine.updateAssetMaterial(assetId, override),
       removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
       focusOnInstance: (instanceId) => engine.focusOnInstance(instanceId),
+      canDroop: (assetId) => engine.canDroop(assetId),
       focusOnPoster: (posterId) => engine.focusOnPoster(posterId),
       loadSkyboxFile: (file) => engine.loadSkyboxFile(file),
       loadSkyboxUrl: (url) => engine.loadSkyboxUrl(url),
@@ -237,14 +262,14 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
 
   return (
     <div className={`relative flex-1 min-w-0 h-full overflow-hidden [container-type:size] ${
-        widescreen ? 'bg-black' : 'bg-[#090b0f]'
+        widescreenShown ? 'bg-black' : 'bg-[#090b0f]'
       }`}
     >
       {/* Isolated WebGL Mount Container */}
       <div
         ref={mountRef}
         className={`absolute cursor-grab active:cursor-grabbing ${
-          widescreen
+          widescreenShown
             ? 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 aspect-video w-[min(100cqw,calc(100cqh*16/9))]'
             : 'inset-0 w-full h-full'
         }`}
@@ -315,14 +340,17 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
             id="widescreen-lock"
             onClick={() => setWidescreen((v) => !v)}
             aria-pressed={widescreen}
+            disabled={Boolean(dock)}
             aria-label="画面を16:9に固定"
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
               widescreen
                 ? 'bg-[#e5a93c] text-zinc-950 border-[#e5a93c]'
                 : 'text-zinc-100 bg-[#10131a]/92 border-white/10 hover:bg-[#1c212c]'
             }`}
             title={
-              widescreen
+              dock
+                ? 'カメラ動画の表示中は、録画の枠の形で表示します'
+                : widescreen
                 ? '16:9の固定を解除して、画面いっぱいに表示'
                 : '3D画面を常に16:9に固定（静止画も16:9になります）'
             }
@@ -354,7 +382,9 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       </header>
 
       {/* Bottom-Left Subtle Camera Control Legend (desktop) */}
-      <div className="pointer-events-none absolute bottom-3 left-4 z-10 hidden sm:flex items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
+      <div
+        className={`pointer-events-none absolute bottom-3 left-4 z-10 hidden ${dock ? '' : 'sm:flex'} items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300`}
+      >
         {(mouseOrbit
           ? ['マウス移動: 回転', 'スクロール: ズーム', '右クリック / Esc: 終了']
           : [
@@ -375,13 +405,28 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         ))}
       </div>
 
+      {/* Keyboard shortcuts (desktop) */}
+      {!dock && (
+        <ul className="pointer-events-none absolute bottom-12 left-4 z-10 hidden md:flex items-center gap-3 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
+          {SHORTCUT_HINTS.map((h) => (
+            <li key={h.keys} className="flex items-center gap-1.5 whitespace-nowrap">
+              <kbd className="rounded border border-white/15 bg-white/8 px-1 font-mono text-[10px] text-zinc-100">
+                {h.keys}
+              </kbd>
+              {h.label}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Performance meter (frames per second); tap to hide / show */}
-      <PerfMeter engineRef={engineRef} />
+      {!dock && <PerfMeter engineRef={engineRef} />}
+      {dock}
 
       {/* Mobile Compact Camera Mode Strip */}
       <nav
         aria-label="モバイル撮影モード"
-        className="md:hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1"
+        className={`${dock ? 'hidden' : 'md:hidden'} absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1`}
       >
         {CAMERA_MODES.map((mode) => {
           const active = state.camera.mode === mode;

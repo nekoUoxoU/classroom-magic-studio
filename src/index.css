@@ -44,6 +44,16 @@
 }
 
 /* Custom minimal range slider for studio controls */
+/* Without the little arrows, so the whole number fits. */
+input.number-plain {
+  appearance: textfield;
+}
+input.number-plain::-webkit-inner-spin-button,
+input.number-plain::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
