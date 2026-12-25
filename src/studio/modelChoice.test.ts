@@ -70,3 +70,20 @@ test('picking several models at once gives one import per model', () => {
   assert.deepEqual(names(['a.gltf', 'a.bin', 't.png']), [['a.gltf', 'a.bin', 't.png']]);
   assert.deepEqual(names(['readme.txt']), [['readme.txt']]);
 });
+
+test('saved placements survive a reload; broken ones and deleted models are dropped', () => {
+  const vase = {
+    id: 'i1',
+    assetId: 'a',
+    label: 'vase #1',
+    transform: { position: [-0.75, 1.053, 6.2], rotationDeg: [0, 30, 0], scale: 1 },
+    visible: true,
+  };
+  const placed = [vase, { ...vase, id: 'i2', assetId: 'gone' }, { ...vase, id: 'i3', transform: { scale: 1 } }, null];
+  assert.deepEqual(sanitizeModelChoice({ placed, placedVersion: 3 }, (id) => id === 'a').placed, [vase]);
+  // Saved before shelf decorations were enlarged.
+  assert.equal(sanitizeModelChoice({ placed }, (id) => id === 'a').placed[0].transform.scale, 1.5);
+  // Saved before the window side became the first spot.
+  const moved = sanitizeModelChoice({ placed, placedVersion: 2 }, (id) => id === 'a').placed[0].transform;
+  assert.deepEqual([moved.position, moved.scale], [[-2.55, 1.053, 6.2], 1]);
+});

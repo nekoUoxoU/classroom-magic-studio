@@ -262,6 +262,62 @@ export function createPlacedInstance(
   };
 }
 
+/** Nod of a flower on the back shelf: the blossom faces the middle of the classroom. */
+export const DEFAULT_DROOP_DEG = 50;
+export const MAX_DROOP_DEG = 90;
+
+/** Top of the student lockers along the back wall (metres). */
+export const REAR_SHELF = {
+  topY: 1.053,
+  centerZ: 6.2,
+  /** Usable depth between the front edge and the wall. */
+  depth: 0.34,
+  /** Models are turned a quarter, so their X side runs along the depth of the shelf. */
+  yawDeg: 90,
+  /** Clear spots between the bags on the shelf, in the order they are used: window side first. */
+  spotsX: [-2.55, -3.0, -1.95, -1.35, -0.75],
+} as const;
+
+/** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */
+export const REAR_SHELF_ENLARGE = 1.5;
+
+/** Shelf-sized models are enlarged a little (up to 0.6 m); bigger or tiny models are resized to fit. */
+export function computeRearShelfScale(dims: readonly [number, number, number]): number {
+  const largest = Math.max(...dims, 0.001);
+  const base = largest >= 0.05 && largest <= 0.6 ? clamp(0.6 / largest, 1, REAR_SHELF_ENLARGE) : 0.3 / largest;
+  return Number(clamp(Math.min(base, REAR_SHELF.depth / Math.max(dims[0], 0.001)), 0.02, 8).toFixed(4));
+}
+
+export function isOnRearShelf({ zone, transform: { position } }: PlacedAssetInstance): boolean {
+  return (
+    zone !== 'exterior' &&
+    Math.abs(position[1] - REAR_SHELF.topY) < 0.1 &&
+    Math.abs(position[2] - REAR_SHELF.centerZ) < 0.3
+  );
+}
+
+/** Stands a model on the shelf at the back of the classroom, on the first spot nothing placed is using. */
+export function createRearShelfInstance(
+  asset: ImportedAssetMeta,
+  placed: readonly PlacedAssetInstance[],
+  canDroop = false,
+): PlacedAssetInstance {
+  const onShelf = placed.filter(isOnRearShelf);
+  const isFree = (x: number) => onShelf.every((i) => Math.abs(i.transform.position[0] - x) >= 0.25);
+  const { spotsX } = REAR_SHELF;
+  const x = spotsX.find(isFree) ?? spotsX[onShelf.length % spotsX.length] + 0.3;
+  const base = createPlacedInstance(asset, placed.filter((i) => i.assetId === asset.id).length);
+  return {
+    ...base,
+    transform: {
+      position: [Number(x.toFixed(3)), REAR_SHELF.topY, REAR_SHELF.centerZ],
+      rotationDeg: [0, REAR_SHELF.yawDeg, 0],
+      scale: computeRearShelfScale(asset.stats.dimensions),
+      ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG }),
+    },
+  };
+}
+
 export function clampTransform(t: AssetTransform, zone: AssetZone = 'interior'): AssetTransform {
   if (zone === 'exterior') {
     const r = EXTERIOR_POSITION_RANGE;
@@ -291,6 +347,7 @@ export function clampTransform(t: AssetTransform, zone: AssetZone = 'interior'):
       clamp(t.rotationDeg[2], -180, 180),
     ],
     scale: clamp(t.scale, 0.02, 8.0),
+    ...(typeof t.droopDeg === 'number' && { droopDeg: clamp(t.droopDeg, 0, MAX_DROOP_DEG) }),
   };
 }
 

@@ -2,6 +2,8 @@ import { PosterRig } from './posterRig';
 import { resolvePosterSettings } from '../studio/posters/settings';
 import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
+import { SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
+import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
@@ -237,7 +239,21 @@ export class StudioEngine {
   private placedAssetsGroup: THREE.Group;
   /** Imported buildings outside the window wall: no shadow casting, excluded from AO. */
   private exteriorAssetsGroup: THREE.Group;
-  private placedEntries = new Map<string, { root: THREE.Group; assetId: string; zone: AssetZone }>();
+  private placedEntries = new Map<
+    string,
+    {
+      root: THREE.Group;
+      assetId: string;
+      zone: AssetZone;
+      size: number;
+      smallAo: boolean;
+      /** Meshes drawn from the light copy, in the order of its parts (empty = the model as imported). */
+      lightMeshes: THREE.Mesh[];
+      droopDeg: number;
+    }
+  >();
+  /** Lighter copy and vase rim of each small prop, shared by everything placed from that model. */
+  private smallProps = new Map<string, { light: LightProp | null; rim: VaseRim | null }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
   private isSoftwareGl: boolean;
   private callbacks: StudioEngineCallbacks;
@@ -1398,10 +1414,7 @@ export class StudioEngine {
 
   public removeImportedAsset(assetId: string): void {
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
-      if (entry.assetId === assetId) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(instId);
-      }
+      if (entry.assetId === assetId) this.removePlacedEntry(instId);
     }
 
     const nextSlots: SlotReplacementMap = { ...this.appliedSlotAssets };
@@ -1416,16 +1429,42 @@ export class StudioEngine {
       this.syncSlotReplacements(nextSlots);
     }
 
+    this.smallProps.get(assetId)?.light?.parts.forEach((p) => p.geometry.dispose());
+    this.smallProps.delete(assetId);
     this.assetLibrary.removeAsset(assetId);
+  }
+
+  private removePlacedEntry(instId: string): void {
+    const entry = this.placedEntries.get(instId);
+    if (!entry) return;
+    entry.root.removeFromParent();
+    if (entry.droopDeg > 0) entry.lightMeshes.forEach((m) => m.geometry.dispose());
+    this.placedEntries.delete(instId);
+  }
+
+  private smallPropFor(assetId: string, model: THREE.Object3D): { light: LightProp | null; rim: VaseRim | null } {
+    let prop = this.smallProps.get(assetId);
+    if (!prop) {
+      prop = { light: buildLightProp(model), rim: findVaseRim(model) };
+      this.smallProps.set(assetId, prop);
+    }
+    return prop;
+  }
+
+  /** Whether the model is a small plant in a vase, whose blossom can be made to nod. */
+  public canDroop(assetId: string): boolean {
+    const model = this.assetLibrary.cloneTemplate(assetId);
+    if (!model) return false;
+    const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+    if (Math.max(size.x, size.y, size.z) > SMALL_PROP_MAX_SIZE) return false;
+    const { light, rim } = this.smallPropFor(assetId, model);
+    return light !== null && rim !== null;
   }
 
   public syncPlacedInstances(instances: PlacedAssetInstance[]): void {
     const activeIds = new Set(instances.map((i) => i.id));
-    for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
-      if (!activeIds.has(instId)) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(instId);
-      }
+    for (const instId of Array.from(this.placedEntries.keys())) {
+      if (!activeIds.has(instId)) this.removePlacedEntry(instId);
     }
 
     let exteriorChanged = false;
@@ -1433,8 +1472,7 @@ export class StudioEngine {
       const zone = inst.zone ?? 'interior';
       let entry = this.placedEntries.get(inst.id);
       if (entry && (entry.assetId !== inst.assetId || entry.zone !== zone)) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(inst.id);
+        this.removePlacedEntry(inst.id);
         entry = undefined;
       }
 
@@ -1443,7 +1481,18 @@ export class StudioEngine {
         if (!clone) continue;
         const wrapper = new THREE.Group();
         wrapper.name = `PlacedAsset_${inst.id}`;
-        wrapper.add(clone);
+        const bounds = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
+        const size = Math.max(bounds.x, bounds.y, bounds.z);
+        const light =
+          zone === 'interior' && size <= SMALL_PROP_MAX_SIZE ? this.smallPropFor(inst.assetId, clone).light : null;
+        const lightMeshes = (light?.parts ?? []).map((part) => {
+          const mesh = new THREE.Mesh(part.geometry, part.material);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          return mesh;
+        });
+        if (light) wrapper.add(...lightMeshes);
+        else wrapper.add(clone);
         if (zone === 'exterior') {
           // Buildings are big: casting into the sun shadow map would cost a lot and
           // could darken the classroom. They still receive shadows and skip GTAO
@@ -1460,7 +1509,7 @@ export class StudioEngine {
         } else {
           this.placedAssetsGroup.add(wrapper);
         }
-        entry = { root: wrapper, assetId: inst.assetId, zone };
+        entry = { root: wrapper, assetId: inst.assetId, zone, size, smallAo: false, lightMeshes, droopDeg: 0 };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -1474,6 +1523,24 @@ export class StudioEngine {
       );
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
+      const droopDeg = inst.transform.droopDeg ?? 0;
+      const prop = this.smallProps.get(inst.assetId);
+      if (droopDeg !== entry.droopDeg && prop?.light && prop.rim && entry.lightMeshes.length > 0) {
+        const { light, rim } = prop;
+        const wasBent = entry.droopDeg > 0;
+        entry.lightMeshes.forEach((mesh, i) => {
+          if (wasBent) mesh.geometry.dispose();
+          const upright = light.parts[i].geometry;
+          mesh.geometry = droopDeg > 0 ? droopGeometry(upright, rim, droopDeg) : upright;
+        });
+        entry.droopDeg = droopDeg;
+        this.sunShadowDirty = true;
+      }
+      const smallAo = zone === 'interior' && entry.size * inst.transform.scale <= SMALL_PROP_MAX_SIZE;
+      if (smallAo !== entry.smallAo) {
+        entry.smallAo = smallAo;
+        setSmallPropAo(entry.root, smallAo);
+      }
       if (zone === 'exterior') {
         // Keep the building's nearest point outside the window wall whatever the
         // rotation and scale (the position slider alone cannot guarantee that).
@@ -1871,10 +1938,12 @@ export class StudioEngine {
     }
 
     const radius = Math.max(0.25, size.length() * 0.72);
+    // A model by the back wall has no space behind it for the camera: look from the room side.
+    const [dx, dy, dz] = center.z + radius * 1.35 > 5.95 ? [0.55, 0.5, -1.7] : [1.15, 0.75, 1.35];
     const camPos: [number, number, number] = [
-      THREE.MathUtils.clamp(center.x + radius * 1.15, -4.55, 4.55),
-      THREE.MathUtils.clamp(center.y + radius * 0.75, 0.35, 2.95),
-      THREE.MathUtils.clamp(center.z + radius * 1.35, -5.95, 5.95),
+      THREE.MathUtils.clamp(center.x + radius * dx, -4.55, 4.55),
+      THREE.MathUtils.clamp(center.y + radius * dy, 0.35, 2.95),
+      THREE.MathUtils.clamp(center.z + radius * dz, -5.95, 5.95),
     ];
     this.moveCameraToPose(
       {
@@ -1882,7 +1951,7 @@ export class StudioEngine {
         target: [
           THREE.MathUtils.clamp(center.x, -4.5, 4.5),
           THREE.MathUtils.clamp(center.y, 0.1, 2.9),
-          THREE.MathUtils.clamp(center.z, -6.0, 6.0),
+          THREE.MathUtils.clamp(center.z, -6.2, 6.2),
         ],
         fov: this.state.camera.fov,
       },
@@ -1941,7 +2010,7 @@ export class StudioEngine {
   private clampCameraInsideRoom(): void {
     this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -4.5, 4.5);
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
-    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -5.95, 5.95);
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -6.2, 6.2);
 
     this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
     this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);

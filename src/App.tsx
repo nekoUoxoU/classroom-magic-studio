@@ -37,6 +37,9 @@ import {
   clampTransform,
   clearAssetFromReplacements,
   createPlacedInstance,
+  createRearShelfInstance,
+  DEFAULT_DROOP_DEG,
+  isOnRearShelf,
 } from './studio/assets';
 import {
   activeSlotAdjustments,
@@ -824,18 +827,16 @@ export default function App() {
   }, []);
 
   const handlePlaceInstance = useCallback(
-    async (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => {
+    async (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => {
       const asset = assets.find((a) => a.id === assetId);
       if (!asset || !(await ensureModelLoaded(asset))) return;
       const sameAssetCount = placedInstances.filter(
         (i) => i.assetId === assetId,
       ).length;
-      const inst = createPlacedInstance(
-        asset,
-        sameAssetCount,
-        mode,
-        getRitualOffset(state.scene),
-      );
+      const inst =
+        mode === 'rearShelf'
+          ? createRearShelfInstance(asset, placedInstances, engineApiRef.current?.canDroop(asset.id))
+          : createPlacedInstance(asset, sameAssetCount, mode, getRitualOffset(state.scene));
       setPlacedInstances((prev) => [...prev, inst]);
       setSelectedInstanceId(inst.id);
     },
@@ -933,9 +934,26 @@ export default function App() {
           return meta && !slotPickRef.current[slot] ? pickSlotModel(slot, meta) : undefined;
         }),
       );
+      const readable = new Set<string>();
+      await Promise.all(
+        metas
+          .filter((m) => choice.placed.some((i) => i.assetId === m.id))
+          .map(async (m) => {
+            if (await ensureModelLoaded(m)) readable.add(m.id);
+          }),
+      );
+      const restored = choice.placed
+        .filter((i) => readable.has(i.assetId))
+        .map((i) =>
+          // Flowers put on the shelf before they could nod.
+          i.transform.droopDeg === undefined && isOnRearShelf(i) && engineApiRef.current?.canDroop(i.assetId)
+            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG } }
+            : i,
+        );
+      setPlacedInstances((prev) => [...restored, ...prev]);
       setModelsRestored(true);
     })();
-  }, [handleUpdateExterior, pickSlotModel]);
+  }, [ensureModelLoaded, handleUpdateExterior, pickSlotModel]);
 
   const exteriorBuildingSettings = state.exterior.building;
   useEffect(() => {
@@ -947,11 +965,13 @@ export default function App() {
           history: slotHistory,
           tweaks: modelTweaks,
           exteriorBuilding: exteriorBuildingSettings,
+          placed: placedInstances,
+          placedVersion: 3,
         },
         (id) => assets.some((a) => a.id === id),
       ),
     );
-  }, [modelsRestored, assets, slotReplacements, slotHistory, modelTweaks, exteriorBuildingSettings]);
+  }, [modelsRestored, assets, slotReplacements, slotHistory, modelTweaks, exteriorBuildingSettings, placedInstances]);
 
   // Credits and material edits, written once the user pauses.
   const savedMetasRef = useRef(new Map<string, ImportedAssetMeta>());

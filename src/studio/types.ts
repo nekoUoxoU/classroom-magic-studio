@@ -77,6 +77,8 @@ export interface AssetTransform {
   position: [number, number, number];
   rotationDeg: [number, number, number];
   scale: number;
+  /** Plants in a vase: how far the blossom nods towards the model's +X (degrees). Missing = cannot. */
+  droopDeg?: number;
 }
 
 export interface PlacedAssetInstance {
