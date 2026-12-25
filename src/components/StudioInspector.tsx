@@ -20,6 +20,7 @@ import {
   CAMERA_MODE_LABELS,
   TIME_OF_DAY_ORDER,
   TIME_OF_DAY_PRESETS,
+  getEnvironmentPreset,
 } from '../studio/presets';
 import {
   WIND_STRENGTH_PRESETS,
@@ -153,6 +154,9 @@ interface StudioInspectorProps {
   onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
+  onUpdateMorningStyle: (
+    patch: Pick<StudioState['environment'], 'morningDawn' | 'morningLeaves'>,
+  ) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
   onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
   onTriggerThunder: () => void;
@@ -415,6 +419,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onCancelMagicExport,
   onErrorNotice,
   onUpdateEnvironment,
+  onUpdateMorningStyle,
   onSelectTimeOfDay,
   onUpdateWeather,
   onTriggerThunder,
@@ -492,7 +497,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     setBookmarkName('');
   };
 
-  const currentTodPreset = TIME_OF_DAY_PRESETS[state.environment.timeOfDay];
+  const currentTodPreset = getEnvironmentPreset(state.environment);
 
   return (
     <aside
@@ -2202,6 +2207,29 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 );
               })}
             </div>
+
+            {state.environment.timeOfDay === 'morning' && (
+              <div className="pt-2 border-t border-white/10 space-y-1">
+                <h3 className="text-xs font-semibold text-zinc-200">朝の雰囲気</h3>
+                <ToggleRow
+                  id="toggle-morning-dawn"
+                  label="夜明けの青と金"
+                  description="陰を深い青、日差しを淡い金色にします"
+                  checked={state.environment.morningDawn === true}
+                  onChange={(v) => onUpdateMorningStyle({ morningDawn: v })}
+                />
+                <ToggleRow
+                  id="toggle-morning-leaves"
+                  label="木漏れ日"
+                  description="葉の影と細い光の筋を加えます。外の風に合わせて揺れます"
+                  checked={state.environment.morningLeaves === true}
+                  onChange={(v) => onUpdateMorningStyle({ morningLeaves: v })}
+                />
+                <p className="text-[11px] text-zinc-400 px-1">
+                  両方オフで「朝日の光芒」、両方オンで青と金の中に葉の影が落ちます。切り替えると太陽の強さ・色・向きは標準に戻ります。
+                </p>
+              </div>
+            )}
 
             <WeatherPanel
               timeOfDay={state.environment.timeOfDay}

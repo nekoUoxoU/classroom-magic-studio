@@ -6,12 +6,14 @@ import {
   curtainsForTimeOfDay,
   getCinematicLook,
   resolveCinemaCamera,
+  resolveMorningStyle,
 } from './cinematic';
-import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER } from './presets';
+import { getTimeOfDayLightingPatch } from './lighting';
+import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from './presets';
 
 test('only the morning has a cinematic look', () => {
   for (const tod of TIME_OF_DAY_ORDER) {
-    assert.equal(getCinematicLook(tod) === NEUTRAL_LOOK, tod !== 'morning', tod);
+    assert.equal(getCinematicLook({ timeOfDay: tod, morningDawn: true }) === NEUTRAL_LOOK, tod !== 'morning', tod);
   }
 });
 
@@ -38,4 +40,23 @@ test('the cinema camera is off by default and old / broken settings are safe', (
   assert.deepEqual(resolveCinemaCamera({}), { enabled: false, blur: 0.5, glow: 0.5, grain: 0.35, focus: 'auto' });
   const broken = resolveCinemaCamera({ cinemaEnabled: true, cinemaBlur: 9, cinemaGlow: Number.NaN, cinemaGrain: -1 });
   assert.deepEqual(broken, { enabled: true, blur: 1, glow: 0.5, grain: 0, focus: 'auto' });
+});
+
+test('the morning switches combine, and do nothing at other times of day', () => {
+  const morning = { timeOfDay: 'morning' } as const;
+  const off = getEnvironmentPreset(morning);
+  assert.equal(off, TIME_OF_DAY_PRESETS.morning);
+  const dawn = getEnvironmentPreset({ ...morning, morningDawn: true });
+  const leaves = getEnvironmentPreset({ ...morning, morningLeaves: true });
+  const both = { ...morning, morningDawn: true, morningLeaves: true };
+  assert.notEqual(dawn.sunColor, off.sunColor);
+  assert.notEqual(leaves.sunColor, off.sunColor);
+  // Both on: dawn colours, leaf shade
+  assert.deepEqual(getEnvironmentPreset(both), dawn);
+  assert.equal(getCinematicLook(both), getCinematicLook({ ...morning, morningDawn: true }));
+  assert.deepEqual(resolveMorningStyle(both), { dawn: true, leaves: true });
+  const day = { ...both, timeOfDay: 'day' } as const;
+  assert.equal(getEnvironmentPreset(day), TIME_OF_DAY_PRESETS.day);
+  assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false });
+  assert.equal(getTimeOfDayLightingPatch(both).sunColor, dawn.sunColor);
 });

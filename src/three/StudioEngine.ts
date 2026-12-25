@@ -36,7 +36,7 @@ import {
   normalizeFov,
   resolveCameraVignette,
 } from '../studio/presets';
-import { getCinematicLook, resolveCinemaCamera, type CinemaCamera } from '../studio/cinematic';
+import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
 import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
@@ -140,6 +140,7 @@ import {
 } from './AnimationRecorder';
 import { AssetLibrary } from './AssetLibrary';
 import { ExteriorSystem } from './ExteriorSystem';
+import { LeafShadowCanopy } from './LeafShadowCanopy';
 import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
@@ -233,6 +234,7 @@ export class StudioEngine {
   private textures: TextureBundle;
   private classroom: ClassroomRig;
   private exteriorSystem: ExteriorSystem;
+  private readonly leafCanopy = new LeafShadowCanopy();
   private skyboxSystem: SkyboxSystem;
   private volumetricRig: VolumetricRig;
   private postProcess: PostProcessPipeline;
@@ -424,7 +426,7 @@ export class StudioEngine {
     pmremGenerator.dispose();
 
     // Fog matched to time-of-day horizon
-    const envPreset = getEnvironmentPreset(initialState.environment.timeOfDay);
+    const envPreset = getEnvironmentPreset(initialState.environment);
     this.fog = new THREE.FogExp2(envPreset.fogColor, initialState.environment.fogDensity);
     this.scene.fog = this.fog;
 
@@ -479,6 +481,7 @@ export class StudioEngine {
     // Independent Exterior Scenery (Sky Shader, Clouds, Trees, Wind, Ridges)
     this.exteriorSystem = new ExteriorSystem(maxAniso, this.isSoftwareGl);
     this.scene.add(this.exteriorSystem.root);
+    this.scene.add(this.leafCanopy.mesh);
 
     // External Equirectangular Skybox & HDRI IBL System
     this.skyboxSystem = new SkyboxSystem(this.renderer, maxAniso);
@@ -1011,7 +1014,7 @@ export class StudioEngine {
     }
 
     // 4. ENVIRONMENT, SUNLIGHT & NATURAL WINDOW LIGHTING
-    const preset = getEnvironmentPreset(nextState.environment.timeOfDay);
+    const preset = getEnvironmentPreset(nextState.environment);
     const sunMult = nextState.environment.sunIntensityMultiplier;
     const sunPos = computeSunPosition(
       nextState.lighting.sunElevationDeg,
@@ -1041,7 +1044,7 @@ export class StudioEngine {
     }
 
     this.sunLight.color.set(nextState.lighting.sunColor);
-    const look = getCinematicLook(nextState.environment.timeOfDay);
+    const look = getCinematicLook(nextState.environment);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
     this.sunLight.position.set(...sunPos);
     this.sunLight.target.position.set(...SUN_TARGET_CENTER);
@@ -1335,7 +1338,9 @@ export class StudioEngine {
       makai: 0.075,
     };
     const baseTodEnv =
-      (envByTod[this.state.environment.timeOfDay] ?? 0.24) *
+      (getEnvironmentPreset(this.state.environment).environmentLight ??
+        envByTod[this.state.environment.timeOfDay] ??
+        0.24) *
       (this.state.environment.timeOfDay === 'makai'
         ? resolveMakaiSky(this.state.exterior.makai).roomBrightness
         : 1);
@@ -2376,7 +2381,7 @@ export class StudioEngine {
       QUALITY_CONFIGS[this.state.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
     const shadowsActive =
       this.state.lighting.shadowsEnabled && this.renderer.shadowMap.enabled;
-    const preset = getEnvironmentPreset(this.state.environment.timeOfDay);
+    const preset = getEnvironmentPreset(this.state.environment);
     const sunDiscIntensity =
       preset.sunDiscIntensity *
       Math.min(1.5, Math.max(0.25, this.state.environment.sunIntensityMultiplier));
@@ -2405,6 +2410,7 @@ export class StudioEngine {
     // Keep infinite Skybox centered on camera so perspective/angle switches never shift or stretch it
     this.skyboxSystem.skyboxMesh.position.copy(this.camera.position);
 
+    const look = getCinematicLook(this.state.environment);
     this.exteriorSystem.update(
       dt + this.pendingExteriorDt,
       this.state.exterior,
@@ -2415,10 +2421,15 @@ export class StudioEngine {
       skyFlash > 0 && this.thunderRt
         ? { level: skyFlash, colorHex: flashHex, dir: thunderFlashDirection(this.thunderRt) }
         : null,
+      look.skyGain,
     );
 
+    this.leafCanopy.update(
+      resolveMorningStyle(this.state.environment).leaves,
+      dt + this.pendingExteriorDt,
+      this.state.exterior.wind,
+    );
     this.pendingExteriorDt = 0;
-    const look = getCinematicLook(this.state.environment.timeOfDay);
     this.volumetricRig.update({
       elapsedSec: this.elapsedWallSec,
       enabled: this.state.lighting.volumetricEnabled,
@@ -2517,7 +2528,7 @@ export class StudioEngine {
     const treeWind =
       this.state.exterior.wind.enabled &&
       this.state.exterior.wind.strength > 0 &&
-      this.state.exterior.trees.count > 0;
+      (this.state.exterior.trees.count > 0 || this.leafCanopy.mesh.visible);
     if (all) return 'all';
     // Every frame of a recording gets its own shadows.
     return (curtainWind || treeWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';
@@ -2942,6 +2953,7 @@ export class StudioEngine {
     this.postProcess.dispose();
     this.volumetricRig.dispose();
     this.exteriorSystem.dispose();
+    this.leafCanopy.dispose();
     this.posterRig.dispose();
     this.skyboxSystem.dispose();
     this.assetLibrary.dispose();
