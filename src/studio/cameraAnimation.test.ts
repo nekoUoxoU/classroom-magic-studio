@@ -306,3 +306,57 @@ test('copied routes come back the same, with new ids, also from inside other tex
   assert.deepEqual(routesFromText('こんにちは'), []);
   assert.deepEqual(routesFromText('{"routes":[]}'), []);
 });
+
+test('several moves in a row pass their keys without a jolt', () => {
+  // Low round the room, up, and in to the desk: uneven on purpose.
+  const target: Vec3 = [-0.95, 0.75, 0.45];
+  const points: Array<[number, Vec3]> = [
+    [0, [0.04, 0.3, -4.2]],
+    [3, [3.2, 0.3, 1.18]],
+    [4.05, [2.11, 0.98, 3.51]],
+    [5.25, [-0.95, 1.57, 4.14]],
+    [7.25, [-3.1, 1.77, 1.23]],
+    [9.1, [-1.88, 1.1, -0.22]],
+  ];
+  const paths = [
+    ['orbit', 'orbit', 'orbit', 'orbit', 'orbit'],
+    ['smooth', 'smooth', 'smooth', 'smooth', 'smooth'],
+    ['orbit', 'orbit', 'smooth', 'smooth', 'orbit'],
+  ] as const;
+  for (const path of paths) {
+    for (const easing of ['auto', 'linear'] as const) {
+      const a = anim({
+        duration: 10,
+        keys: points.map(([time, position], i) =>
+          key(time, position, { target, path: path[i] ?? 'orbit', easing, orbitDirection: 'right' }),
+        ),
+      });
+      const h = 1e-4;
+      const velocity = (t: number): Vec3 => {
+        const p = sampleCamera(a, t)!.position;
+        const q = sampleCamera(a, t + h)!.position;
+        return [(q[0] - p[0]) / h, (q[1] - p[1]) / h, (q[2] - p[2]) / h];
+      };
+      for (const [t] of points.slice(1, -1)) {
+        const jump = dist(velocity(t - 2 * h), velocity(t + h));
+        assert.ok(jump < 0.03, `${path} ${easing} at ${t}s: ${jump} m/s`);
+      }
+      const start = Math.hypot(...velocity(0));
+      assert.ok(easing === 'auto' ? start < 0.01 : start > 0.5, `${path} ${easing} starts at ${start}`);
+    }
+  }
+});
+
+test('straight moves in a row change speed smoothly at the key between them', () => {
+  const a = anim({
+    duration: 6,
+    keys: [key(0, [0, 1, 4]), key(3, [0, 1, 3]), key(5, [0, 1, 1])].map((k) => ({
+      ...k,
+      path: 'straight' as const,
+      target: [0, 1, 0] as Vec3,
+    })),
+  });
+  const speed = (t: number) =>
+    dist(sampleCamera(a, t + 1e-4)!.position, sampleCamera(a, t)!.position) / 1e-4;
+  assert.ok(Math.abs(speed(3 - 2e-4) - speed(3 + 1e-4)) < 0.01 && speed(3) > 0.3);
+});

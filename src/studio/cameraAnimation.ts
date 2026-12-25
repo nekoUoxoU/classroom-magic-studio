@@ -194,8 +194,8 @@ function easedProgress(u: number, startSpeed: number, endSpeed: number): number 
   return startSpeed * (u3 - 2 * u2 + u) + (3 * u2 - 2 * u3) + endSpeed * (u3 - u2);
 }
 
-/** Progress 0..1 at u; `first` / `last`: the camera is at rest before / after this move. */
-function easeProgress(easing: CameraEasing, u: number, first: boolean, last: boolean): number {
+/** Progress 0..1 at u for an easing that does not depend on the moves beside it. */
+function easeProgress(easing: CameraEasing, u: number): number {
   switch (easing) {
     case 'strongIn':
       return u ** 4;
@@ -203,31 +203,21 @@ function easeProgress(easing: CameraEasing, u: number, first: boolean, last: boo
       return 1 - (1 - u) ** 4;
     case 'strongInOut':
       return u < 0.5 ? 8 * u ** 4 : 1 - 8 * (1 - u) ** 4;
-    default:
-      return easedProgress(u, ...easingSpeeds(easing, first, last));
-  }
-}
-
-function easingSpeeds(easing: CameraEasing, first: boolean, last: boolean): [number, number] {
-  switch (easing) {
     case 'linear':
-      return [1, 1];
-    case 'easeInOut':
-      return [0, 0];
+      return u;
     case 'easeIn':
-      return [0, 1];
+      return easedProgress(u, 0, 1);
     case 'easeOut':
-      return [1, 0];
+      return easedProgress(u, 1, 0);
     default:
-      // Starts and ends at rest, passes the keys in between without stopping.
-      return [first ? 0 : 1, last ? 0 : 1];
+      return easedProgress(u, 0, 0);
   }
 }
 
 /**
- * Velocity (per second) through a key for the smooth curve: the time-weighted average of the
- * two neighbouring segments, limited so the curve never swings past a key. Zero next to a
- * standstill or a cut, and at the ends of the animation.
+ * Velocity (per second) through a key for a curve with an easing of its own: the time-weighted
+ * average of the two neighbouring segments, limited so the curve never swings past a key. Zero
+ * next to a standstill or a cut, and at the ends of the animation.
  */
 function curveVelocity(keys: CameraKey[], i: number, pick: (k: CameraKey) => Vec3): Vec3 {
   const prev = keys[i - 1];
@@ -241,6 +231,192 @@ function curveVelocity(keys: CameraKey[], i: number, pick: (k: CameraKey) => Vec
   const limit = 2 * Math.min(len(d0), len(d1));
   const l = len(v);
   return l > limit ? mul(v, l > 0 ? limit / l : 0) : v;
+}
+
+/** Easings that go through a key without stopping; such moves in a row are one movement. */
+const flows = (k: CameraKey) => k.easing === 'auto' || k.easing === 'linear';
+
+/** The camera stands still just before (`side` -1) or after (1) key i. */
+function restsBeside(keys: CameraKey[], i: number, side: -1 | 1): boolean {
+  const from = keys[side < 0 ? i - 1 : i];
+  const to = keys[side < 0 ? i : i + 1];
+  if (!from || !to || from.path === 'cut' || isSameFraming(from, to)) return true;
+  return side < 0
+    ? ['easeInOut', 'easeOut', 'strongInOut', 'strongOut'].includes(from.easing)
+    : ['easeInOut', 'easeIn', 'strongInOut', 'strongIn'].includes(from.easing);
+}
+
+/** First and last key of the movement that segment i is part of: same path, never stopping. */
+function movementOf(keys: CameraKey[], i: number): [number, number] {
+  const joins = (n: number) =>
+    keys[n].path === keys[i].path && flows(keys[n]) && !isSameFraming(keys[n], keys[n + 1]);
+  let from = i;
+  let to = i + 1;
+  while (from > 0 && joins(from - 1)) from--;
+  while (to < keys.length - 1 && joins(to)) to++;
+  return [from, to];
+}
+
+/**
+ * Speeds at the knots of a curve through `values` whose speed and acceleration both change
+ * without a jump (cubic spline). `start` / `end`: the speed there; null leaves it free.
+ */
+function splineSpeeds(
+  times: number[],
+  values: number[],
+  start: number | null,
+  end: number | null,
+): number[] {
+  const n = times.length - 1;
+  const h = (i: number) => times[i + 1] - times[i];
+  const slope = (i: number) => (values[i + 1] - values[i]) / h(i);
+  // Tridiagonal system, solved from the first row down and back up.
+  const upper: number[] = [];
+  const right: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    let row: [number, number, number, number];
+    if (i === 0) row = start === null ? [0, 2, 1, 3 * slope(0)] : [0, 1, 0, start];
+    else if (i === n) row = end === null ? [1, 2, 0, 3 * slope(n - 1)] : [0, 1, 0, end];
+    else {
+      const before = h(i - 1);
+      const after = h(i);
+      row = [after, 2 * (before + after), before, 3 * (after * slope(i - 1) + before * slope(i))];
+    }
+    const [low, middle, high, value] = row;
+    const pivot = middle - low * (upper[i - 1] ?? 0);
+    upper.push(high / pivot);
+    right.push((value - low * (right[i - 1] ?? 0)) / pivot);
+  }
+  for (let i = n - 1; i >= 0; i--) right[i] -= upper[i] * right[i + 1];
+  return right;
+}
+
+/** Keeps the curve from swinging past a value or running backwards between two knots. */
+function limitSpeeds(times: number[], values: number[], speeds: number[]): number[] {
+  return speeds.map((speed, i) => {
+    const slopes = [i - 1, i]
+      .filter((k) => k >= 0 && k < times.length - 1)
+      .map((k) => (values[k + 1] - values[k]) / (times[k + 1] - times[k]));
+    if (slopes.some((d) => d * speed <= 0)) return 0;
+    return Math.sign(speed) * Math.min(Math.abs(speed), ...slopes.map((d) => 3 * Math.abs(d)));
+  });
+}
+
+const hermiteValue = (p0: number, p1: number, m0: number, m1: number, u: number, span: number) =>
+  hermite([p0, 0, 0], [p1, 0, 0], [m0 * span, 0, 0], [m1 * span, 0, 0], u)[0];
+
+/** Camera on its way round the subject, as distance, tilt and heading. */
+function orbitPose(target: Vec3, r: number, polar: number, azimuth: number, fov: number) {
+  const flat = r * Math.sin(polar);
+  return {
+    position: add(target, [flat * Math.sin(azimuth), r * Math.cos(polar), flat * Math.cos(azimuth)]),
+    target,
+    up: upFor(polar, azimuth),
+    fov,
+  };
+}
+
+/** Several orbit moves in a row (keys from..to) as one turn, without a jolt at the keys between. */
+function sampleOrbitMovement(keys: CameraKey[], from: number, to: number, time: number) {
+  const run = keys.slice(from, to + 1);
+  const times = run.map((k) => k.time);
+  const spheres = run.map((k) => toSpherical(sub(k.position, k.target)));
+  const headings = [spheres[0].azimuth];
+  for (let i = 1; i < run.length; i++) {
+    headings.push(
+      headings[i - 1] +
+        orbitTurn(spheres[i - 1].azimuth, spheres[i].azimuth, run[i - 1].orbitDirection),
+    );
+  }
+  const start = run[0].easing === 'auto' && restsBeside(keys, from, -1) ? 0 : null;
+  const end = run[run.length - 2].easing === 'auto' && restsBeside(keys, to, 1) ? 0 : null;
+  let i = 0;
+  while (times[i + 1] <= time) i++;
+  const span = times[i + 1] - times[i];
+  const at = (values: number[]) => {
+    const speeds = limitSpeeds(times, values, splineSpeeds(times, values, start, end));
+    const u = (time - times[i]) / span;
+    return hermiteValue(values[i], values[i + 1], speeds[i], speeds[i + 1], u, span);
+  };
+  return orbitPose(
+    [0, 1, 2].map((c) => at(run.map((k) => k.target[c]))) as Vec3,
+    at(spheres.map((s) => s.r)),
+    at(spheres.map((s) => s.polar)),
+    at(headings),
+    at(run.map((k) => k.fov)),
+  );
+}
+
+/** Velocity at key i of the orbit or straight move beside it; a curve there takes it over. */
+function neighbourVelocity(
+  keys: CameraKey[],
+  i: number,
+  side: -1 | 1,
+  pick: (k: CameraKey) => Vec3,
+): Vec3 {
+  const from = keys[side < 0 ? i - 1 : i];
+  const to = keys[side < 0 ? i : i + 1];
+  if (from.path !== 'orbit' || !flows(from)) {
+    return mul(sub(pick(to), pick(from)), 1 / (to.time - from.time));
+  }
+  const step = Math.min(1e-3, (to.time - from.time) / 10);
+  const near = sampleOrbitMovement(
+    keys,
+    ...movementOf(keys, side < 0 ? i - 1 : i),
+    keys[i].time + side * step,
+  );
+  // `pick` only reads the position or the target.
+  return mul(sub(pick({ ...keys[i], ...near }), pick(keys[i])), side / step);
+}
+
+/** Position or target on a curve through keys from..to, for a time in segment i. */
+function sampleCurve(
+  keys: CameraKey[],
+  [from, to]: [number, number],
+  i: number,
+  time: number,
+  pick: (k: CameraKey) => Vec3,
+): Vec3 {
+  const run = keys.slice(from, to + 1);
+  const times = run.map((k) => k.time);
+  const points = run.map(pick);
+  const speedAt = (n: number, side: -1 | 1, easing: CameraEasing): Vec3 | null => {
+    if (restsBeside(keys, n, side)) return easing === 'auto' ? [0, 0, 0] : null;
+    return neighbourVelocity(keys, n, side, pick);
+  };
+  const start = speedAt(from, -1, run[0].easing);
+  const end = speedAt(to, 1, run[run.length - 2].easing);
+  const perAxis = [0, 1, 2].map((c) =>
+    splineSpeeds(times, points.map((p) => p[c]), start && start[c], end && end[c]),
+  );
+  const speed = (n: number): Vec3 => {
+    const v: Vec3 = [perAxis[0][n], perAxis[1][n], perAxis[2][n]];
+    const slowest = Math.min(
+      ...[n - 1, n]
+        .filter((k) => k >= 0 && k < run.length - 1)
+        .map((k) => len(sub(points[k + 1], points[k])) / (times[k + 1] - times[k])),
+    );
+    return len(v) > 2 * slowest ? mul(v, (2 * slowest) / len(v)) : v;
+  };
+  const n = i - from;
+  const span = times[n + 1] - times[n];
+  const u = (time - times[n]) / span;
+  return hermite(points[n], points[n + 1], mul(speed(n), span), mul(speed(n + 1), span), u);
+}
+
+/** Progress on a straight move that goes over into the straight moves beside it at one speed. */
+function straightProgress(keys: CameraKey[], i: number, u: number): number {
+  const pace = (n: number) =>
+    (len(sub(keys[n + 1].position, keys[n].position)) + len(sub(keys[n + 1].target, keys[n].target))) /
+    (keys[n + 1].time - keys[n].time);
+  const own = pace(i);
+  const edge = (n: number, side: -1 | 1) => {
+    if (restsBeside(keys, n, side)) return keys[i].easing === 'auto' ? 0 : 1;
+    const other = side < 0 ? n - 1 : n;
+    if (keys[other].path !== 'straight' || !flows(keys[other]) || own < 1e-6) return 1;
+    return Math.min((own + pace(other)) / 2, 2.5 * own, 2.5 * pace(other)) / own;
+  };
+  return easedProgress(u, edge(i, -1), edge(i + 1, 1));
 }
 
 function hermite(p0: Vec3, p1: Vec3, m0: Vec3, m1: Vec3, u: number): Vec3 {
@@ -297,40 +473,47 @@ export function samplePath(
 
   const span = b.time - a.time;
   const u = (time - a.time) / span;
-  const first = i === 0 || keys[i - 1].path === 'cut' || isSameFraming(keys[i - 1], a);
-  const last = i + 1 === keys.length - 1 || b.path === 'cut' || isSameFraming(b, keys[i + 2]);
-  const p = easeProgress(a.easing, u, first, last);
+  if (isSameFraming(a, b)) return still(a);
+  const flowing = flows(a);
+  if (a.path === 'orbit' && flowing) return sampleOrbitMovement(keys, ...movementOf(keys, i), time);
+
+  const p = !flowing
+    ? easeProgress(a.easing, u)
+    : a.path === 'straight'
+      ? straightProgress(keys, i, u)
+      : easedProgress(
+          u,
+          a.easing === 'auto' && restsBeside(keys, i, -1) ? 0 : 1,
+          a.easing === 'auto' && restsBeside(keys, i + 1, 1) ? 0 : 1,
+        );
   const fov = lerp(a.fov, b.fov, p);
 
   if (a.path === 'orbit') {
-    const target = mix(a.target, b.target, p);
     const from = toSpherical(sub(a.position, a.target));
     const to = toSpherical(sub(b.position, b.target));
-    const r = lerp(from.r, to.r, p);
-    const polar = lerp(from.polar, to.polar, p);
-    const azimuth = from.azimuth + orbitTurn(from.azimuth, to.azimuth, a.orbitDirection) * p;
-    const flat = r * Math.sin(polar);
-    return {
-      position: add(target, [flat * Math.sin(azimuth), r * Math.cos(polar), flat * Math.cos(azimuth)]),
-      target,
-      up: upFor(polar, azimuth),
+    return orbitPose(
+      mix(a.target, b.target, p),
+      lerp(from.r, to.r, p),
+      lerp(from.polar, to.polar, p),
+      from.azimuth + orbitTurn(from.azimuth, to.azimuth, a.orbitDirection) * p,
       fov,
-    };
+    );
   }
 
   let position: Vec3;
   let target: Vec3;
-  if (a.path === 'smooth') {
-    const auto = a.easing === 'auto';
-    const w = auto ? u : p;
+  if (a.path === 'smooth' && flowing) {
+    const movement = movementOf(keys, i);
+    position = sampleCurve(keys, movement, i, time, (k) => k.position);
+    target = sampleCurve(keys, movement, i, time, (k) => k.target);
+  } else if (a.path === 'smooth') {
+    const first = i === 0 || keys[i - 1].path === 'cut' || isSameFraming(keys[i - 1], a);
+    const last = i + 1 === keys.length - 1 || b.path === 'cut' || isSameFraming(b, keys[i + 2]);
     const curve = (pick: (k: CameraKey) => Vec3): Vec3 => {
-      const p0 = pick(a);
-      const p1 = pick(b);
-      const line = mul(sub(p1, p0), 1 / span);
-      // With 'auto' the ends of the animation are at rest; otherwise the easing does that.
-      const m0 = first ? (auto ? ([0, 0, 0] as Vec3) : line) : curveVelocity(keys, i, pick);
-      const m1 = last ? (auto ? ([0, 0, 0] as Vec3) : line) : curveVelocity(keys, i + 1, pick);
-      return hermite(p0, p1, mul(m0, span), mul(m1, span), w);
+      const line = mul(sub(pick(b), pick(a)), 1 / span);
+      const m0 = first ? line : curveVelocity(keys, i, pick);
+      const m1 = last ? line : curveVelocity(keys, i + 1, pick);
+      return hermite(pick(a), pick(b), mul(m0, span), mul(m1, span), p);
     };
     position = curve((k) => k.position);
     target = curve((k) => k.target);
@@ -358,7 +541,7 @@ export function sampleZoom(zooms: ZoomMove[], time: number): number {
     if (time < z.time) break;
     const until = Math.min(time, zooms[i + 1]?.time ?? Number.POSITIVE_INFINITY);
     const u = z.duration > 0 ? (until - z.time) / z.duration : 1;
-    value = lerp(value, Math.log2(z.zoom), easeProgress(z.easing, clamp(u, 0, 1), true, true));
+    value = lerp(value, Math.log2(z.zoom), easeProgress(z.easing, clamp(u, 0, 1)));
   }
   return Math.pow(2, value);
 }

@@ -23,8 +23,8 @@ const PACE_FACTOR: Record<CameraPace, number> = { slow: 1.6, normal: 1, fast: 0.
 /** Calm speeds at the 'normal' pace. */
 const TURN_DEG_PER_SEC = 40;
 const ZOOM_OCTAVES_PER_SEC = 0.6;
-/** Getting going and settling again takes this long on top (s). */
-const SETTLE_SEC = 0.8;
+/** Getting going, and settling again, each take this long on top (s). */
+const SETTLE_SEC = 0.4;
 /** How long a picture stands before a cut to the next one (s). */
 const CUT_HOLD_SEC = 3;
 
@@ -40,6 +40,8 @@ export function comfortableSeconds(
   to: CameraKey,
   pace: CameraPace,
   zoomOctaves = 0,
+  /** How many of its ends are at rest; a key passed in between needs no extra time. */
+  rests = 2,
 ): number {
   const factor = PACE_FACTOR[pace];
   if (from.path === 'cut') return Math.round(CUT_HOLD_SEC * factor * 10) / 10;
@@ -70,8 +72,15 @@ export function comfortableSeconds(
   const zoom = (lens + zoomOctaves) / ZOOM_OCTAVES_PER_SEC;
   // The strong easings pack the move into part of the time.
   const rush = from.easing.startsWith('strong') ? 1.25 : 1;
-  const seconds = rush * (SETTLE_SEC + Math.hypot(travel, turn / TURN_DEG_PER_SEC, zoom)) * factor;
+  const seconds = rush * (SETTLE_SEC * rests + Math.hypot(travel, turn / TURN_DEG_PER_SEC, zoom)) * factor;
   return Math.round(clamp(seconds, 1, 40) * 10) / 10;
+}
+
+/** How many ends of the move from key i on are at rest: next to a hold, a cut or nothing. */
+export function restsOf(keys: CameraKey[], i: number): number {
+  const still = (n: number) =>
+    !keys[n] || !keys[n + 1] || keys[n].path === 'cut' || isSameFraming(keys[n], keys[n + 1]);
+  return Number(still(i - 1)) + Number(still(i + 1));
 }
 
 /** The picture may stand this long after the last move, unless something still happens there (s). */
@@ -100,7 +109,7 @@ export function autoTimeAnimation(
       if (middle < a.time || middle >= b.time) return;
       octaves += Math.abs(Math.log2(z.zoom / (animation.zooms[k - 1]?.zoom ?? 1)));
     });
-    return { hold: false, sec: comfortableSeconds(a, b, pace, octaves) };
+    return { hold: false, sec: comfortableSeconds(a, b, pace, octaves, restsOf(keys, n)) };
   });
   const lead = keys[0].time;
   const lastTime = keys[keys.length - 1].time;

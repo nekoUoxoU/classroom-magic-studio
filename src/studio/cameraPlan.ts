@@ -412,7 +412,12 @@ export function applyPlan(
       // The picture simply stands until the cut.
       time += (shot.travelSec ?? 0) + shot.holdSec || comfortableSeconds(key, next, plan.pace);
     } else {
-      time += shot.travelSec ?? comfortableSeconds(key, next, plan.pace);
+      const before = plan.shots[i - 1];
+      const after = plan.shots[i + 1];
+      const rests =
+        Number(!before || before.path === 'cut' || shot.holdSec >= 0.1) +
+        Number(!framings[i + 2] || after.path === 'cut' || after.holdSec >= 0.1);
+      time += shot.travelSec ?? comfortableSeconds(key, next, plan.pace, 0, rests);
     }
   });
 
