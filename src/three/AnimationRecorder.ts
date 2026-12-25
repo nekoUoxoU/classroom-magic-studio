@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { videoEncoder } from '../studio/lazyParts';
 
 /**
  * Turns rendered frames into a file: MP4 (WebCodecs + mediabunny) or numbered PNG images.
@@ -87,7 +88,7 @@ export function saveBlob(blob: Blob, name: string): void {
 }
 
 async function createMp4Sink(canvas: HTMLCanvasElement, options: RecordOptions): Promise<FrameSink> {
-  const mb = await import('mediabunny');
+  const mb = await videoEncoder();
   const { width, height, bitrate, fps } = options;
   // H.264 plays everywhere; the others are for browsers that cannot encode it (at this size).
   const codec = await mb.getFirstEncodableVideoCodec(['avc', 'hevc', 'av1', 'vp9'], {
