@@ -51,7 +51,7 @@ test('the morning switches combine, and do nothing at other times of day', () =>
   const both = { ...morning, morningDawn: true, morningLeaves: true };
   assert.notEqual(dawn.sunColor, off.sunColor);
   assert.notEqual(leaves.sunColor, off.sunColor);
-  // Both on: dawn colours, leaf shade
+  // Both on: dawn colours, leaf beams
   assert.deepEqual(getEnvironmentPreset(both), dawn);
   assert.equal(getCinematicLook(both), getCinematicLook({ ...morning, morningDawn: true }));
   assert.deepEqual(resolveMorningStyle(both), { dawn: true, leaves: true });

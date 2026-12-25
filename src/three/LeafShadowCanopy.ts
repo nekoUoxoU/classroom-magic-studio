@@ -4,54 +4,83 @@ const CLUSTERS = 78;
 const TWIG_SWAY = 0.09;
 
 /**
- * Branches between the sun and the windows for 木漏れ日. They exist only for the sun shadow
- * map (nothing of them is drawn), so their dappled shade falls on the room, the curtains and
- * the light shafts, which all read that map.
+ * Leaves between the sun and the windows for 木漏れ日. They are never seen and cast no shadow:
+ * they are drawn, from the sun, into a mask of their own that only the light shafts read, so
+ * the sunlight in the air splits into thin beams while floor and desks stay free of leaf shade.
  */
 export class LeafShadowCanopy {
-  public readonly mesh: THREE.Mesh;
-  private readonly wind = { uTime: { value: 0 }, uSway: { value: 0 } };
-  private readonly depthMaterial: THREE.MeshDepthMaterial;
+  /** 1 = sun, 0 = leaf, over the area of the sun's shadow map. */
+  public get mask(): THREE.Texture | null {
+    return this.visible ? this.target.texture : null;
+  }
+
+  private visible = false;
+  private readonly target = new THREE.WebGLRenderTarget(2048, 2048, {
+    format: THREE.RedFormat,
+    depthBuffer: false,
+  });
+  private readonly scene = new THREE.Scene();
+  private readonly geometry = buildLeafGeometry();
+  private readonly material = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uSway: { value: 0 } },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uSway;
+      attribute vec2 aPhase;
+      void main() {
+        // The twig swings slowly as a whole; each leaf trembles a little on its own
+        float swing = sin(uTime * 0.8 + aPhase.x) + 0.5 * sin(uTime * 1.7 + aPhase.x * 2.3);
+        vec3 p = position;
+        p.z += uSway * (swing + 0.22 * sin(uTime * 4.1 + aPhase.y));
+        p.y += uSway * (0.35 * swing + 0.22 * cos(uTime * 3.6 + aPhase.y * 1.7));
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }',
+    side: THREE.DoubleSide,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly drawnFrom = new THREE.Matrix4();
+  private drawnTime = Number.NaN;
 
   constructor() {
-    this.depthMaterial = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
-    this.depthMaterial.customProgramCacheKey = () => 'leaf-shadow-canopy';
-    this.depthMaterial.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, this.wind);
-      shader.vertexShader =
-        `uniform float uTime;\nuniform float uSway;\nattribute vec2 aPhase;\n${shader.vertexShader}`.replace(
-          '#include <begin_vertex>',
-          /* glsl */ `#include <begin_vertex>
-          // The twig swings slowly as a whole; each leaf trembles a little on its own
-          float swing = sin(uTime * 0.8 + aPhase.x) + 0.5 * sin(uTime * 1.7 + aPhase.x * 2.3);
-          transformed.z += uSway * (swing + 0.22 * sin(uTime * 4.1 + aPhase.y));
-          transformed.y += uSway * (0.35 * swing + 0.22 * cos(uTime * 3.6 + aPhase.y * 1.7));`,
-        );
-    };
-    this.mesh = new THREE.Mesh(
-      buildLeafGeometry(),
-      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    this.mesh.name = 'LeafShadowCanopy';
-    // A custom depth material also marks it as swaying for SunShadowCache
-    this.mesh.customDepthMaterial = this.depthMaterial;
-    this.mesh.castShadow = true;
-    this.mesh.frustumCulled = false;
-    this.mesh.visible = false;
-    this.mesh.userData.excludeFromAO = true;
+    this.scene.background = new THREE.Color(1, 1, 1);
+    const mesh = new THREE.Mesh(this.geometry, this.material);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
   }
 
   public update(visible: boolean, dt: number, wind: { enabled: boolean; strength: number; speed: number }): void {
-    this.mesh.visible = visible;
+    this.visible = visible;
     if (!visible || !wind.enabled) return;
-    this.wind.uTime.value += dt * (0.4 + wind.speed * 0.6);
-    this.wind.uSway.value = TWIG_SWAY * Math.min(2, wind.strength);
+    this.material.uniforms.uTime.value += dt * (0.4 + wind.speed * 0.6);
+    this.material.uniforms.uSway.value = TWIG_SWAY * Math.min(2, wind.strength);
+  }
+
+  /** Redraws the mask when the leaves have moved a little (about 20 times a second) or the sun has. */
+  public renderMask(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight): void {
+    if (!this.visible) return;
+    sun.shadow.updateMatrices(sun);
+    const time = this.material.uniforms.uTime.value as number;
+    if (Math.abs(time - this.drawnTime) < 0.05 && this.drawnFrom.equals(sun.shadow.matrix)) return;
+    this.drawnTime = time;
+    this.drawnFrom.copy(sun.shadow.matrix);
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.target);
+    renderer.render(this.scene, sun.shadow.camera);
+    renderer.setRenderTarget(previous);
+  }
+
+  /** The mask is lost with the WebGL context. */
+  public invalidate(): void {
+    this.drawnTime = Number.NaN;
   }
 
   public dispose(): void {
-    this.mesh.geometry.dispose();
-    (this.mesh.material as THREE.Material).dispose();
-    this.depthMaterial.dispose();
+    this.target.dispose();
+    this.geometry.dispose();
+    this.material.dispose();
   }
 }
 

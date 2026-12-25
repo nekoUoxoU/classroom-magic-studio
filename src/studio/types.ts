@@ -389,7 +389,7 @@ export interface EnvironmentSettings {
   windowReflection: number; // 0.1 - 1.0
   /** 朝 only: 夜明けの青と金 (cool shade, pale gold sun). Can be combined with morningLeaves. */
   morningDawn?: boolean;
-  /** 朝 only: 木漏れ日 (dappled leaf shade that sways in the wind). */
+  /** 朝 only: 木漏れ日 (thin beams through swaying leaves; no leaf shade on surfaces). */
   morningLeaves?: boolean;
 }
 

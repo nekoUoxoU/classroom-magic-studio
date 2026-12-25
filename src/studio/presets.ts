@@ -517,7 +517,7 @@ const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
   volumetricColor: '#ffecd0',
   hemiSkyColor: '#b4cbd0',
   ambientIntensity: 0.07,
-  shadowDarknessNote: '風に揺れる葉の影と、明るい木漏れ日',
+  shadowDarknessNote: '葉の間から差す細い光の筋と、明るい木漏れ日',
 };
 
 /** The light of an environment, including the switches of 朝 (see getCinematicLook). */

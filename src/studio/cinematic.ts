@@ -97,7 +97,7 @@ export function resolveMorningStyle(
   };
 }
 
-/** With both switches on, the colours are the dawn's and the leaves add their shade. */
+/** With both switches on, the colours are the dawn's and the leaves split its beams. */
 export function getCinematicLook(
   environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
 ): CinematicLook {

@@ -12,6 +12,7 @@ import type { LoadModelOptions } from './loaders/modelLoaders';
 import { MouseOrbit } from './MouseOrbit';
 import { StudioOrbitControls } from './StudioOrbitControls';
 import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
+import { installSmoothShadowFilter } from './smoothShadowFilter';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -416,6 +417,7 @@ export class StudioEngine {
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
     canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
 
+    installSmoothShadowFilter();
     this.scene = new THREE.Scene();
 
     // Studio RoomEnvironment reflections (for wood floor, steel desk legs, aluminum frames & glass)
@@ -481,7 +483,6 @@ export class StudioEngine {
     // Independent Exterior Scenery (Sky Shader, Clouds, Trees, Wind, Ridges)
     this.exteriorSystem = new ExteriorSystem(maxAniso, this.isSoftwareGl);
     this.scene.add(this.exteriorSystem.root);
-    this.scene.add(this.leafCanopy.mesh);
 
     // External Equirectangular Skybox & HDRI IBL System
     this.skyboxSystem = new SkyboxSystem(this.renderer, maxAniso);
@@ -610,6 +611,7 @@ export class StudioEngine {
     this.callbacks.onContextLost?.(false);
     // Poster canvases were shrunk after upload, so draw them again.
     this.posterRig.rebuildTextures();
+    this.leafCanopy.invalidate();
     this.lastTimeMs = performance.now();
     this.tick();
   };
@@ -2467,6 +2469,8 @@ export class StudioEngine {
     const prevAutoUpdate = shadowMap.autoUpdate;
     shadowMap.autoUpdate = false;
     this.updateDeskMirror();
+    this.leafCanopy.renderMask(this.renderer, this.sunLight);
+    this.postProcess.leafMask = this.leafCanopy.mask;
     const shadowPlan = shadowsActive ? this.updateSunShadowPlan() : 'none';
     this.sunShadowCache.prepare(shadowPlan, this.sunShadowMoving);
     shadowMap.needsUpdate = shadowPlan !== 'none';
@@ -2528,7 +2532,7 @@ export class StudioEngine {
     const treeWind =
       this.state.exterior.wind.enabled &&
       this.state.exterior.wind.strength > 0 &&
-      (this.state.exterior.trees.count > 0 || this.leafCanopy.mesh.visible);
+      this.state.exterior.trees.count > 0;
     if (all) return 'all';
     // Every frame of a recording gets its own shadows.
     return (curtainWind || treeWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';

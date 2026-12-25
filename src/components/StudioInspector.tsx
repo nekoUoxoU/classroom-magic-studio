@@ -2221,12 +2221,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 <ToggleRow
                   id="toggle-morning-leaves"
                   label="木漏れ日"
-                  description="葉の影と細い光の筋を加えます。外の風に合わせて揺れます"
+                  description="葉の間から差す細い光の筋を加えます。外の風に合わせて揺れます"
                   checked={state.environment.morningLeaves === true}
                   onChange={(v) => onUpdateMorningStyle({ morningLeaves: v })}
                 />
                 <p className="text-[11px] text-zinc-400 px-1">
-                  両方オフで「朝日の光芒」、両方オンで青と金の中に葉の影が落ちます。切り替えると太陽の強さ・色・向きは標準に戻ります。
+                  両方オフで「朝日の光芒」、両方オンで青と金の中に細い光の筋が差します。切り替えると太陽の強さ・色・向きは標準に戻ります。
                 </p>
               </div>
             )}

@@ -188,6 +188,8 @@ class VolumetricScatteringPass extends Pass {
   public sunDir = new THREE.Vector3(-1, 0.25, 0).normalize();
   public shadowsActive = true;
   public look: CinematicLook = NEUTRAL_LOOK;
+  /** Leaves in front of the sun (LeafShadowCanopy.mask); null = none. */
+  public leafMask: THREE.Texture | null = null;
   /** Light shafts are computed at this fraction of the frame size, then added on top. */
   private resolutionScale = 1;
   private fullWidth = 1;
@@ -227,6 +229,8 @@ class VolumetricScatteringPass extends Pass {
         uPhase: { value: new THREE.Vector3(0.11, 1.85, 0.62) },
         uShaftGain: { value: 1.0 },
         uKnee: { value: 0.0 },
+        tLeafMask: { value: null },
+        uLeafMask: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -241,6 +245,21 @@ class VolumetricScatteringPass extends Pass {
         uniform highp sampler2D tDepth;
         #ifdef USE_SHADOW_MASK
           uniform sampler2DShadow tSunShadowDepth;
+          uniform sampler2D tLeafMask;
+          uniform float uLeafMask;
+
+          // Even average of one cell of the curtains' 4x4-texel shadow pattern. Snapped to a
+          // texel corner, each filtered lookup is the exact mean of 2x2 texels.
+          float sunCellAverage(vec3 coord) {
+            vec2 texel = 1.0 / vec2(textureSize(tSunShadowDepth, 0));
+            vec2 corner = floor(coord.xy / texel + 0.5) * texel;
+            return 0.25 * (
+              texture(tSunShadowDepth, vec3(corner + texel * vec2(-1.0, -1.0), coord.z)) +
+              texture(tSunShadowDepth, vec3(corner + texel * vec2(1.0, -1.0), coord.z)) +
+              texture(tSunShadowDepth, vec3(corner + texel * vec2(-1.0, 1.0), coord.z)) +
+              texture(tSunShadowDepth, vec3(corner + texel * vec2(1.0, 1.0), coord.z))
+            );
+          }
         #endif
         uniform mat4 uSunShadowMatrix;
         uniform mat4 uCameraProjInv;
@@ -336,7 +355,9 @@ class VolumetricScatteringPass extends Pass {
               vec4 sc = uSunShadowMatrix * vec4(p, 1.0);
               sc.xyz /= sc.w;
               if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z >= 0.0 && sc.z <= 1.0) {
-                lit = texture(tSunShadowDepth, vec3(sc.xy, sc.z - 0.0016));
+                lit = sunCellAverage(vec3(sc.xy, sc.z - 0.0016));
+                // Everything in the room is behind the leaves, so no depth is needed
+                if (uLeafMask > 0.5) lit *= texture2D(tLeafMask, sc.xy).r;
               }
             #else
               float inWinY = smoothstep(0.92, 1.05, p.y) * (1.0 - smoothstep(2.55, 2.7, p.y));
@@ -497,6 +518,8 @@ class VolumetricScatteringPass extends Pass {
     u.uPhase.value.set(...this.look.shaftPhase);
     u.uShaftGain.value = this.look.shaftGain;
     u.uKnee.value = this.look.highlightKnee;
+    u.tLeafMask.value = this.leafMask;
+    u.uLeafMask.value = this.leafMask ? 1 : 0;
 
     if (this.resolutionScale < 1 || this.look.shaftSmooth) {
       // Shafts alone at low resolution, then added to the full-resolution image.
@@ -676,6 +699,9 @@ export class PostProcessPipeline {
   private cameraFilter = { opacity: 0, radius: 0.45, softness: 0.7, circle: false, pierce: 0.8 };
   /** Multiplier on the light-shaft strength (curtain gap light); 1 = as set. */
   public volumetricBoost = 1;
+  public set leafMask(mask: THREE.Texture | null) {
+    this.volumetricPass.leafMask = mask;
+  }
   private lastAoRadius = -1;
   private lastAoSamples = -1;
 
