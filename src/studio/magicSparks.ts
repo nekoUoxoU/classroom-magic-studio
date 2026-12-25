@@ -12,15 +12,16 @@ import { clamp } from './presets';
 
 export const FLASH_STRENGTH_MAX = 3;
 export const FLASH_DEFAULT_STRENGTH = 1;
-export const SPARK_AMOUNT_MAX = 2;
+export const SPARK_AMOUNT_MAX = 5;
 export const SPARK_DEFAULT_AMOUNT = 1;
 /** Embers per press at amount 1. */
 export const SPARKS_PER_BURST = 72;
 /**
- * Hard cap on live embers. When a press would exceed it, the most faded embers are reused
- * first, so mashing never grows memory and never cuts off a bright ember.
+ * Hard cap on live embers: large enough that pressing again and again keeps the earlier
+ * embers (at the default amount ~30 presses within an ember's life, at the maximum ~6).
+ * Only beyond that are the most faded embers reused first, so memory never grows.
  */
-export const SPARK_CAPACITY = 320;
+export const SPARK_CAPACITY = 2400;
 
 /** Flash: quick rise, then a smooth fade. */
 export const FLASH_RISE_SEC = 0.12;

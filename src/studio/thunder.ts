@@ -15,6 +15,8 @@ import { THUNDER_MIN_GAP_SEC, type ThunderSettings } from './weather';
 
 export const THUNDER_ATTACK_SEC = 0.03;
 export const THUNDER_LEVEL_EPSILON = 0.002;
+/** A new strike can be asked for once the last one has faded to this level. */
+export const THUNDER_RESTRIKE_LEVEL = 0.25;
 /** Gap between flickers of one strike (s). */
 export const THUNDER_FLICKER_GAP_MIN_SEC = 0.06;
 export const THUNDER_FLICKER_GAP_MAX_SEC = 0.18;
@@ -115,9 +117,10 @@ export function startThunderStrike(rt: ThunderRuntime, settings: ThunderSettings
   rt.nextStrikeAt = Math.max(strikeEnd + THUNDER_MIN_GAP_SEC, t0 + wait);
 }
 
-/** "今すぐ光らせる": a strike right now (unless one is still lit). */
+/** "今すぐ光らせる": a strike right now (unless one is still bright). */
 export function triggerThunderNow(rt: ThunderRuntime, settings: ThunderSettings): boolean {
-  if (rt.level > 0 || rt.pulses.length > 0) return false;
+  // A strike that is still bright or flickering goes on; one that is fading away makes room.
+  if (rt.level > THUNDER_RESTRIKE_LEVEL || rt.pulses.some((p) => p.start >= rt.time)) return false;
   startThunderStrike(rt, settings);
   rt.level = computeThunderLevel(rt, settings);
   return true;

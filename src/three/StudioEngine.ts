@@ -2,6 +2,8 @@ import { PosterRig } from './posterRig';
 import { resolvePosterSettings } from '../studio/posters/settings';
 import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
+import { SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
+import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
 import { EXTERIOR_MAX_NEAR_X, computeExteriorPushX, type AssetZone } from '../studio/modelFiles';
@@ -34,11 +36,13 @@ import {
   normalizeFov,
   resolveCameraVignette,
 } from '../studio/presets';
+import { getCinematicLook, resolveCinemaCamera, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
 import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
 import {
   applyCandleTargetLit,
+  createInitialCandleRuntime,
   evaluateCandleVisuals,
   stepCandleLifecycle,
 } from '../studio/candles';
@@ -92,6 +96,7 @@ import {
 import {
   type MagicBurnRuntimeState,
   createInitialMagicBurnRuntime,
+  evaluateMagicBurnVisibility,
 } from '../studio/magicBurn';
 import type {
   AssetMaterialOverride,
@@ -115,6 +120,24 @@ import {
   resetDynRes,
   stepDynRes,
 } from '../studio/dynamicResolution';
+import { AnimationDirector, type AnimationHost } from '../studio/animationDirector';
+import {
+  applyZoomToFov,
+  seededRandom,
+  type CameraAnimation,
+  type CameraSample,
+  type CueAction,
+  type CueKind,
+  type ResolvedStart,
+} from '../studio/cameraAnimation';
+import type { CandleSequenceSettings } from '../studio/candleSequence';
+import {
+  recordFrames,
+  renderSizeFor,
+  type RecordOptions,
+  type RecordProgress,
+  type RecordResult,
+} from './AnimationRecorder';
 import { AssetLibrary } from './AssetLibrary';
 import { ExteriorSystem } from './ExteriorSystem';
 import { PostProcessPipeline } from './PostProcessPipeline';
@@ -135,6 +158,7 @@ import type {
 const _tmpVec3A = new THREE.Vector3();
 const _tmpVec3B = new THREE.Vector3();
 const _flameSpine = { x: 0, z: 0 };
+const _tmpMat4 = new THREE.Matrix4();
 const _tmpColorA = new THREE.Color();
 const _tmpColorB = new THREE.Color();
 
@@ -161,7 +185,34 @@ export interface StudioEngineCallbacks {
   onPaperImageError?: (msg: string) => void;
   onMagicBurnChange?: (burnState: MagicBurnRuntimeState) => void;
   onContextLost?: (lost: boolean) => void;
+  /** The camera animation took over the view, or handed it back. */
+  onAnimationActiveChange?: (active: boolean) => void;
 }
+
+/** Where the picture goes inside the viewport while a camera animation is edited. */
+export interface ViewFrame {
+  /** Width / height of the output. */
+  aspect: number;
+  /** Space kept free for the header and the timeline (CSS px). */
+  insetTop: number;
+  insetBottom: number;
+}
+
+/** Scene values a camera animation controls while it is shown (over the user's settings). */
+interface AnimationOverlay {
+  individualLit: [boolean, boolean, boolean, boolean];
+  ceilingOn: boolean;
+  /** Lightning comes from the timeline only, never at random. */
+  scriptedThunder: boolean;
+}
+
+/** Zoom speed of the held ↑ / ↓ key, in wheel notches per second, and how softly it starts. */
+const KEY_ZOOM_NOTCHES_PER_SEC = 9;
+const KEY_ZOOM_SMOOTH_SEC = 0.16;
+/** How far ahead of the camera a surface is looked for when moving in (m). */
+const SURFACE_RANGE_M = 4;
+/** Same random numbers for every playback, so a recording matches the preview. */
+const ANIMATION_SEED = 20261223;
 
 const _flashColor = new THREE.Color();
 const _flashTmp = new THREE.Color();
@@ -189,7 +240,21 @@ export class StudioEngine {
   private placedAssetsGroup: THREE.Group;
   /** Imported buildings outside the window wall: no shadow casting, excluded from AO. */
   private exteriorAssetsGroup: THREE.Group;
-  private placedEntries = new Map<string, { root: THREE.Group; assetId: string; zone: AssetZone }>();
+  private placedEntries = new Map<
+    string,
+    {
+      root: THREE.Group;
+      assetId: string;
+      zone: AssetZone;
+      size: number;
+      smallAo: boolean;
+      /** Meshes drawn from the light copy, in the order of its parts (empty = the model as imported). */
+      lightMeshes: THREE.Mesh[];
+      droopDeg: number;
+    }
+  >();
+  /** Lighter copy and vase rim of each small prop, shared by everything placed from that model. */
+  private smallProps = new Map<string, { light: LightProp | null; rim: VaseRim | null }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
   private isSoftwareGl: boolean;
   private callbacks: StudioEngineCallbacks;
@@ -216,7 +281,28 @@ export class StudioEngine {
   private transitionTargetLook = new THREE.Vector3();
   private transitionTargetFov = 40;
 
+  // ↑ / ↓ zoom: -1 out, 0 released, 1 in; the speed eases towards it.
+  private zoomInput = 0;
+  private zoomSpeed = 0;
+  private surfaceHit: { origin: THREE.Vector3; dir: THREE.Vector3; distance: number | null } | null = null;
+
+  // Camera animation
+  private director: AnimationDirector | null = null;
+  private overlay: AnimationOverlay | null = null;
+  /** The studio as it was before the animation took over; null = the animation is not shown. */
+  private beforeAnimation: ReturnType<StudioEngine['captureSceneRuntime']> | null = null;
+  private animationRandom: () => number = Math.random;
+  private shownZoom = 1;
+  private viewFrame: ViewFrame | null = null;
+  private recording: { cancelled: boolean } | null = null;
+  /** Exterior time simulated since the last drawn frame (its clocks just add up). */
+  private pendingExteriorDt = 0;
+  /** A single strike asked for while the weather is not thunder. */
+  private singleStrike = false;
+
   // Loop & lifecycle
+  /** The user's settings; `state` is these plus what a camera animation overrides. */
+  private userState: StudioState;
   private state: StudioState;
   /** False until the ritual set offset has been applied once (constructor). */
   private ritualSetPlaced = false;
@@ -286,6 +372,7 @@ export class StudioEngine {
     this.container = container;
     (window as unknown as { __STUDIO_ENGINE__?: StudioEngine }).__STUDIO_ENGINE__ = this;
     this.state = initialState;
+    this.userState = initialState;
     this.bayCurrentOpenness = Array.from({ length: WINDOW_BAY_COUNT }, (_, i) =>
       getTargetBayOpenness(initialState.windows, i),
     );
@@ -371,6 +458,8 @@ export class StudioEngine {
       if (this.transitionActive) {
         this.transitionActive = false;
       }
+      // Grabbing the view while an animation is shown: carry on from right there.
+      this.exitAnimation();
       this.callbacks.onCameraUserMove?.();
     });
     this.mouseOrbit = new MouseOrbit(this.camera, this.controls, canvas, (active) =>
@@ -487,10 +576,20 @@ export class StudioEngine {
     // Pre-compile shaders on GPU, hidden effects (smoke, embers, flash) included, so nothing
     // stutters on the first frame or when an effect first appears
     if (!this.isSoftwareGl) {
+      // Also with the room lights switched the other way, so the first L press does not stall.
+      const lamps = this.classroom.ceilingFillLights;
+      const shown = lamps.map((l) => l.visible);
+      if (this.lightweight) {
+        lamps.forEach((l, i) => (l.visible = !shown[i]));
+        this.postProcess.compileScene();
+        lamps.forEach((l, i) => (l.visible = shown[i]));
+      }
       this.postProcess.compileScene();
     }
 
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver = new ResizeObserver(() =>
+      this.viewFrame ? this.setViewFrame(this.viewFrame) : this.handleResize(),
+    );
     this.resizeObserver.observe(this.container);
 
     this.lastTimeMs = performance.now();
@@ -512,10 +611,39 @@ export class StudioEngine {
     this.tick();
   };
 
+  /** Size of the picture on the page (CSS px): the whole viewport, or the output frame in it. */
+  private viewSize(): { width: number; height: number; left: number; top: number } {
+    const cw = Math.max(1, this.container.clientWidth);
+    const ch = Math.max(1, this.container.clientHeight);
+    const f = this.viewFrame;
+    if (!f) return { width: cw, height: ch, left: 0, top: 0 };
+    const room = Math.max(80, ch - f.insetTop - f.insetBottom);
+    const width = Math.max(1, Math.round(Math.min(cw, room * f.aspect)));
+    const height = Math.max(1, Math.round(width / f.aspect));
+    return {
+      width,
+      height,
+      left: Math.round((cw - width) / 2),
+      top: Math.round(f.insetTop + (room - height) / 2),
+    };
+  }
+
+  /** Shows the picture in the shape of the video (null = fill the viewport). */
+  public setViewFrame(frame: ViewFrame | null): void {
+    this.viewFrame = frame;
+    const { width, height, left, top } = this.viewSize();
+    const style = this.renderer.domElement.style;
+    style.position = frame ? 'absolute' : '';
+    style.left = frame ? `${left}px` : '';
+    style.top = frame ? `${top}px` : '';
+    style.width = frame ? `${width}px` : '100%';
+    style.height = frame ? `${height}px` : '100%';
+    this.handleResize();
+  }
+
   public handleResize(): void {
-    if (this.disposed) return;
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
+    if (this.disposed || this.recording) return;
+    const { width, height } = this.viewSize();
     const qCfg =
       QUALITY_CONFIGS[this.state.lighting.qualityPreset] ?? QUALITY_CONFIGS.HIGH;
     const nextPixelRatio = this.isSoftwareGl
@@ -560,8 +688,7 @@ export class StudioEngine {
 
   /** Applies the dynamic resolution level after it changed (no extra frame is drawn). */
   private applyRenderScale(): void {
-    const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
+    const { width, height } = this.viewSize();
     const ratio = this.currentPixelRatio * this.currentRenderScale();
     if (ratio === this.appliedPixelRatio) return;
     this.applyPixelRatio(width, height, ratio);
@@ -591,7 +718,12 @@ export class StudioEngine {
       this.ambientLight,
     ];
     for (const l of managed) {
-      l.visible = this.lightweight ? l.intensity > 1e-6 || (thunderOn && flashLit.has(l)) : true;
+      l.visible = this.lightweight
+        ? l.intensity > 1e-6 ||
+          (thunderOn && flashLit.has(l)) ||
+          // While an animation is shown they stay in, so a light cue never stalls it.
+          this.overlay !== null
+        : true;
     }
   }
 
@@ -599,19 +731,41 @@ export class StudioEngine {
     this.weather = resolveWeather(w);
     if (this.weather.type !== 'thunder') {
       // Off: drop everything at once; the next frame writes the plain base values.
+      if (this.singleStrike) return;
       this.thunderRt = null;
       this.thunderLevel = 0;
-    } else if (!this.thunderRt) {
+    } else if (!this.thunderRt || this.singleStrike) {
+      this.singleStrike = false;
       this.thunderRt = createThunderRuntime(this.weather.thunder, (Math.random() * 0xffffffff) >>> 0);
     }
   }
 
-  /** "今すぐ光らせる" (only while thunder is on). Returns false if not possible right now. */
+  /** One strike right now, also when the weather is not thunder. False while one is still bright. */
   public triggerThunderNow(): boolean {
-    if (this.weather.type !== 'thunder' || !this.thunderRt) return false;
+    if (!this.thunderRt) {
+      this.thunderRt = createThunderRuntime(this.weather.thunder, (Math.random() * 0xffffffff) >>> 0);
+      this.singleStrike = true;
+    }
     const ok = triggerThunderNow(this.thunderRt, this.weather.thunder);
+    if (this.singleStrike || this.overlay?.scriptedThunder) {
+      this.thunderRt.nextStrikeAt = Number.POSITIVE_INFINITY;
+    }
     this.thunderLevel = this.thunderRt.level;
     return ok;
+  }
+
+  private stepThunderBy(dt: number): void {
+    if (!this.thunderRt) {
+      this.thunderLevel = 0;
+      return;
+    }
+    if (dt <= 0) return;
+    this.thunderLevel = stepThunder(this.thunderRt, dt, this.weather.thunder);
+    if (this.singleStrike && this.thunderRt.pulses.length === 0) {
+      this.singleStrike = false;
+      this.thunderRt = null;
+      this.thunderLevel = 0;
+    }
   }
 
   /** Current flash level 0..1 (for checks). */
@@ -742,6 +896,11 @@ export class StudioEngine {
   }
 
   public applyState(nextState: StudioState): void {
+    this.userState = nextState;
+    this.applyEffectiveState(this.withOverlay(nextState));
+  }
+
+  private applyEffectiveState(nextState: StudioState): void {
     const prevQuality = this.state.lighting.qualityPreset;
     this.state = nextState;
     this.sunShadowDirty = true;
@@ -812,7 +971,9 @@ export class StudioEngine {
     // 2. CAMERA settings
     this.controls.dampingFactor = nextState.camera.damping;
     const desiredFov = normalizeFov(nextState.camera.fov);
-    if (!this.transitionActive && Math.abs(this.camera.fov - desiredFov) > 0.1) {
+    if (this.beforeAnimation) {
+      // The animation sets the field of view.
+    } else if (!this.transitionActive && Math.abs(this.camera.fov - desiredFov) > 0.1) {
       this.camera.fov = desiredFov;
       this.camera.updateProjectionMatrix();
     } else if (this.transitionActive) {
@@ -844,7 +1005,7 @@ export class StudioEngine {
       this.lightweight = nextLightweight;
       resetDynRes(this.dynRes);
     }
-    this.postProcess.setHalfResolutionEffects(this.lightweight);
+    this.postProcess.setHalfResolutionEffects(this.lightweight && !this.recording);
     if (prevQuality !== nextState.lighting.qualityPreset || lightweightChanged) {
       this.handleResize();
     }
@@ -880,7 +1041,8 @@ export class StudioEngine {
     }
 
     this.sunLight.color.set(nextState.lighting.sunColor);
-    this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult;
+    const look = getCinematicLook(nextState.environment.timeOfDay);
+    this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
     this.sunLight.position.set(...sunPos);
     this.sunLight.target.position.set(...SUN_TARGET_CENTER);
     this.sunLight.castShadow = nextState.lighting.shadowsEnabled;
@@ -934,7 +1096,7 @@ export class StudioEngine {
     }
 
     // 5. CLASSROOM ARTIFICIAL LIGHTING & EXPOSURE
-    this.renderer.toneMappingExposure = nextState.lighting.exposure;
+    this.renderer.toneMappingExposure = nextState.lighting.exposure * look.exposureGain;
     this.renderer.shadowMap.enabled = nextState.lighting.shadowsEnabled;
 
     _tmpColorA.setHex(0xe2eeff);
@@ -966,7 +1128,7 @@ export class StudioEngine {
       (c.haloSprite.material as THREE.SpriteMaterial).color.copy(_tmpColorA);
 
       const targetLit = nextState.candles.individualLit[idx] ?? nextState.candles.lit;
-      c.runtime = applyCandleTargetLit(c.runtime, targetLit, nextState.candles);
+      c.runtime = applyCandleTargetLit(c.runtime, targetLit, nextState.candles, this.animationRandom);
     });
     this.updateCandleFlicker(0);
 
@@ -1068,6 +1230,7 @@ export class StudioEngine {
   }
 
   public moveCameraToPose(pose: CameraPose, instant = false): void {
+    this.exitAnimation();
     this.mouseOrbit.stop();
     if (instant || this.isSoftwareGl) {
       this.transitionActive = false;
@@ -1099,7 +1262,10 @@ export class StudioEngine {
         this.controls.target.y,
         this.controls.target.z,
       ],
-      fov: Math.round(this.camera.fov),
+      // Without the animation's own アップ / ルーズ, which is not part of the framing.
+      fov: Math.round(
+        this.beforeAnimation ? applyZoomToFov(this.camera.fov, 1 / this.shownZoom) : this.camera.fov,
+      ),
     };
   }
 
@@ -1161,7 +1327,7 @@ export class StudioEngine {
     );
 
     const envByTod: Record<string, number> = {
-      morning: 0.34,
+      morning: 0.24,
       day: 0.42,
       evening: 0.24,
       night: 0.14,
@@ -1250,10 +1416,7 @@ export class StudioEngine {
 
   public removeImportedAsset(assetId: string): void {
     for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
-      if (entry.assetId === assetId) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(instId);
-      }
+      if (entry.assetId === assetId) this.removePlacedEntry(instId);
     }
 
     const nextSlots: SlotReplacementMap = { ...this.appliedSlotAssets };
@@ -1268,16 +1431,42 @@ export class StudioEngine {
       this.syncSlotReplacements(nextSlots);
     }
 
+    this.smallProps.get(assetId)?.light?.parts.forEach((p) => p.geometry.dispose());
+    this.smallProps.delete(assetId);
     this.assetLibrary.removeAsset(assetId);
+  }
+
+  private removePlacedEntry(instId: string): void {
+    const entry = this.placedEntries.get(instId);
+    if (!entry) return;
+    entry.root.removeFromParent();
+    if (entry.droopDeg > 0) entry.lightMeshes.forEach((m) => m.geometry.dispose());
+    this.placedEntries.delete(instId);
+  }
+
+  private smallPropFor(assetId: string, model: THREE.Object3D): { light: LightProp | null; rim: VaseRim | null } {
+    let prop = this.smallProps.get(assetId);
+    if (!prop) {
+      prop = { light: buildLightProp(model), rim: findVaseRim(model) };
+      this.smallProps.set(assetId, prop);
+    }
+    return prop;
+  }
+
+  /** Whether the model is a small plant in a vase, whose blossom can be made to nod. */
+  public canDroop(assetId: string): boolean {
+    const model = this.assetLibrary.cloneTemplate(assetId);
+    if (!model) return false;
+    const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+    if (Math.max(size.x, size.y, size.z) > SMALL_PROP_MAX_SIZE) return false;
+    const { light, rim } = this.smallPropFor(assetId, model);
+    return light !== null && rim !== null;
   }
 
   public syncPlacedInstances(instances: PlacedAssetInstance[]): void {
     const activeIds = new Set(instances.map((i) => i.id));
-    for (const [instId, entry] of Array.from(this.placedEntries.entries())) {
-      if (!activeIds.has(instId)) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(instId);
-      }
+    for (const instId of Array.from(this.placedEntries.keys())) {
+      if (!activeIds.has(instId)) this.removePlacedEntry(instId);
     }
 
     let exteriorChanged = false;
@@ -1285,8 +1474,7 @@ export class StudioEngine {
       const zone = inst.zone ?? 'interior';
       let entry = this.placedEntries.get(inst.id);
       if (entry && (entry.assetId !== inst.assetId || entry.zone !== zone)) {
-        entry.root.removeFromParent();
-        this.placedEntries.delete(inst.id);
+        this.removePlacedEntry(inst.id);
         entry = undefined;
       }
 
@@ -1295,7 +1483,18 @@ export class StudioEngine {
         if (!clone) continue;
         const wrapper = new THREE.Group();
         wrapper.name = `PlacedAsset_${inst.id}`;
-        wrapper.add(clone);
+        const bounds = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
+        const size = Math.max(bounds.x, bounds.y, bounds.z);
+        const light =
+          zone === 'interior' && size <= SMALL_PROP_MAX_SIZE ? this.smallPropFor(inst.assetId, clone).light : null;
+        const lightMeshes = (light?.parts ?? []).map((part) => {
+          const mesh = new THREE.Mesh(part.geometry, part.material);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          return mesh;
+        });
+        if (light) wrapper.add(...lightMeshes);
+        else wrapper.add(clone);
         if (zone === 'exterior') {
           // Buildings are big: casting into the sun shadow map would cost a lot and
           // could darken the classroom. They still receive shadows and skip GTAO
@@ -1312,7 +1511,7 @@ export class StudioEngine {
         } else {
           this.placedAssetsGroup.add(wrapper);
         }
-        entry = { root: wrapper, assetId: inst.assetId, zone };
+        entry = { root: wrapper, assetId: inst.assetId, zone, size, smallAo: false, lightMeshes, droopDeg: 0 };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -1326,6 +1525,24 @@ export class StudioEngine {
       );
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
+      const droopDeg = inst.transform.droopDeg ?? 0;
+      const prop = this.smallProps.get(inst.assetId);
+      if (droopDeg !== entry.droopDeg && prop?.light && prop.rim && entry.lightMeshes.length > 0) {
+        const { light, rim } = prop;
+        const wasBent = entry.droopDeg > 0;
+        entry.lightMeshes.forEach((mesh, i) => {
+          if (wasBent) mesh.geometry.dispose();
+          const upright = light.parts[i].geometry;
+          mesh.geometry = droopDeg > 0 ? droopGeometry(upright, rim, droopDeg) : upright;
+        });
+        entry.droopDeg = droopDeg;
+        this.sunShadowDirty = true;
+      }
+      const smallAo = zone === 'interior' && entry.size * inst.transform.scale <= SMALL_PROP_MAX_SIZE;
+      if (smallAo !== entry.smallAo) {
+        entry.smallAo = smallAo;
+        setSmallPropAo(entry.root, smallAo);
+      }
       if (zone === 'exterior') {
         // Keep the building's nearest point outside the window wall whatever the
         // rotation and scale (the position slider alone cannot guarantee that).
@@ -1723,10 +1940,12 @@ export class StudioEngine {
     }
 
     const radius = Math.max(0.25, size.length() * 0.72);
+    // A model by the back wall has no space behind it for the camera: look from the room side.
+    const [dx, dy, dz] = center.z + radius * 1.35 > 5.95 ? [0.55, 0.5, -1.7] : [1.15, 0.75, 1.35];
     const camPos: [number, number, number] = [
-      THREE.MathUtils.clamp(center.x + radius * 1.15, -4.55, 4.55),
-      THREE.MathUtils.clamp(center.y + radius * 0.75, 0.35, 2.95),
-      THREE.MathUtils.clamp(center.z + radius * 1.35, -5.95, 5.95),
+      THREE.MathUtils.clamp(center.x + radius * dx, -4.55, 4.55),
+      THREE.MathUtils.clamp(center.y + radius * dy, 0.35, 2.95),
+      THREE.MathUtils.clamp(center.z + radius * dz, -5.95, 5.95),
     ];
     this.moveCameraToPose(
       {
@@ -1734,7 +1953,7 @@ export class StudioEngine {
         target: [
           THREE.MathUtils.clamp(center.x, -4.5, 4.5),
           THREE.MathUtils.clamp(center.y, 0.1, 2.9),
-          THREE.MathUtils.clamp(center.z, -6.0, 6.0),
+          THREE.MathUtils.clamp(center.z, -6.2, 6.2),
         ],
         fov: this.state.camera.fov,
       },
@@ -1748,12 +1967,28 @@ export class StudioEngine {
    * non-depth-writing materials), points and sprites are ignored.
    */
   private firstSurfaceDistance(origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+    // A held key asks every frame while moving straight ahead: measure once and count down.
+    const last = this.zoomInput !== 0 || this.zoomSpeed !== 0 ? this.surfaceHit : null;
+    if (last && last.dir.dot(dir) > 0.999999) {
+      _tmpVec3A.subVectors(origin, last.origin);
+      const ahead = _tmpVec3A.dot(dir);
+      const inRange = last.distance !== null || ahead < SURFACE_RANGE_M / 2;
+      if (inRange && _tmpVec3A.addScaledVector(dir, -ahead).lengthSq() < 1e-8) {
+        return last.distance === null ? null : last.distance - ahead;
+      }
+    }
+    const distance = this.raycastSurface(origin, dir);
+    this.surfaceHit = { origin: origin.clone(), dir: dir.clone(), distance };
+    return distance;
+  }
+
+  private raycastSurface(origin: THREE.Vector3, dir: THREE.Vector3, far = SURFACE_RANGE_M): number | null {
     const rc = this.surfaceRaycaster;
     rc.set(origin, dir);
     rc.layers.enable(MIRRORED_LAYER);
     rc.camera = this.camera; // sprites / lines need it to raycast
     rc.near = 0;
-    rc.far = 4;
+    rc.far = far;
     const hits = rc.intersectObjects(this.scene.children, true);
     for (const hit of hits) {
       const obj = hit.object as THREE.Mesh;
@@ -1774,10 +2009,58 @@ export class StudioEngine {
     return null;
   }
 
+  /** Sharp distance of the cinema camera; 0 = not measured yet. */
+  private focusDistance = 0;
+  private focusGoal = 0;
+  private focusFrame = 0;
+  private readonly focusFlames = Array.from({ length: 4 }, () => new THREE.Vector4());
+
+  /**
+   * Follows what the cinema camera should keep sharp, easing like a focus puller. The middle
+   * of the frame is found with a ray, so only every 6th frame. A still (dt = 0) focuses at once.
+   */
+  private updateCinemaFocus(cinema: CinemaCamera, dt: number): void {
+    const cam = this.camera;
+    const forward = cam.getWorldDirection(_tmpVec3B);
+    const camDepth = cam.position.dot(forward);
+    const depthOf = (p: THREE.Vector3) => p.dot(forward) - camDepth;
+    const paper = this.classroom.ritualPaperRig.paperMesh.getWorldPosition(_tmpVec3A);
+    const paperDistance = depthOf(paper);
+    paper.project(cam);
+    const paperInView =
+      paperDistance > cam.near && paperDistance < 2.6 && Math.abs(paper.x) < 1 && Math.abs(paper.y) < 1;
+    if (cinema.focus === 'auto' && paperInView) {
+      this.focusGoal = Math.max(0.15, paperDistance);
+    } else if (dt === 0 || this.focusFrame++ % 6 === 0 || this.focusGoal <= 0) {
+      this.focusGoal = this.raycastSurface(cam.position, forward, 14) ?? 14;
+    }
+    this.focusDistance =
+      dt === 0 || this.focusDistance <= 0
+        ? this.focusGoal
+        : this.focusGoal + (this.focusDistance - this.focusGoal) * Math.exp(-dt * 5);
+
+    this.classroom.candles.forEach((c, i) => {
+      const slot = this.focusFlames[i];
+      if (!slot) return;
+      const p = c.flameGroup.getWorldPosition(_tmpVec3A);
+      const height = 0.05 * this.state.candles.flameScale;
+      p.y += height * 0.4;
+      const distance = depthOf(p);
+      if (distance <= cam.near || !c.flameGroup.visible) {
+        slot.set(0, 0, 0, 0);
+        return;
+      }
+      p.project(cam);
+      const radius = (height * 0.9) / (2 * distance * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
+      slot.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, radius, distance);
+    });
+    this.postProcess.setFocus(this.focusDistance, this.focusFlames);
+  }
+
   private clampCameraInsideRoom(): void {
     this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -4.5, 4.5);
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
-    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -5.95, 5.95);
+    this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -6.2, 6.2);
 
     this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
     this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);
@@ -2109,11 +2392,7 @@ export class StudioEngine {
     // Lightning: one flash level per frame raises the sky and the existing lights
     // (no extra lights, meshes or particles). A snapshot renders with dt = 0, so it shows
     // the flash exactly as it is at that moment.
-    if (this.thunderRt && this.weather.type === 'thunder') {
-      if (dt > 0) this.thunderLevel = stepThunder(this.thunderRt, dt, this.weather.thunder);
-    } else {
-      this.thunderLevel = 0;
-    }
+    this.stepThunderBy(dt);
     const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
     this.applyThunderLight(flashHex);
     const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
@@ -2127,7 +2406,7 @@ export class StudioEngine {
     this.skyboxSystem.skyboxMesh.position.copy(this.camera.position);
 
     this.exteriorSystem.update(
-      dt,
+      dt + this.pendingExteriorDt,
       this.state.exterior,
       this.state.environment.timeOfDay,
       this.sunDirVec,
@@ -2138,10 +2417,12 @@ export class StudioEngine {
         : null,
     );
 
+    this.pendingExteriorDt = 0;
+    const look = getCinematicLook(this.state.environment.timeOfDay);
     this.volumetricRig.update({
       elapsedSec: this.elapsedWallSec,
       enabled: this.state.lighting.volumetricEnabled,
-      dustAmount: this.state.lighting.dustAmount,
+      dustAmount: Math.min(1.5, this.state.lighting.dustAmount * look.dustGain),
       maxCountForTier: qCfg.dustCount,
       color: this.state.lighting.volumetricColor,
       intensity: this.state.lighting.volumetricIntensity,
@@ -2155,11 +2436,16 @@ export class StudioEngine {
       this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
     );
     this.postProcess.volumetricBoost = this.curtainShaftBoost;
+    const cinema = resolveCinemaCamera(this.state.camera);
+    if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
+    else this.focusDistance = 0;
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,
       this.elapsedWallSec,
       shadowsActive,
+      look,
+      cinema,
     );
     // The frame renders the scene more than once (beauty pass, GTAO normals, ...). With
     // shadowMap.autoUpdate every one of those renders redrew every shadow map (the sun's has
@@ -2233,7 +2519,8 @@ export class StudioEngine {
       this.state.exterior.wind.strength > 0 &&
       this.state.exterior.trees.count > 0;
     if (all) return 'all';
-    return (curtainWind || treeWind) && this.sunShadowFrame === 0 ? 'moving' : 'none';
+    // Every frame of a recording gets its own shadows.
+    return (curtainWind || treeWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';
   }
 
   /** On-screen performance meter: frames per second and average frame time (ms). */
@@ -2270,8 +2557,297 @@ export class StudioEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  /** ↑ / ↓ held: 1 = move in (アップ), -1 = move out (ルーズ), 0 = released. */
+  public setZoomInput(input: -1 | 0 | 1): void {
+    if (this.recording) return;
+    if (input !== 0 && this.zoomInput === 0) {
+      this.exitAnimation();
+      this.transitionActive = false;
+      this.surfaceHit = null;
+      this.callbacks.onCameraUserMove?.();
+    }
+    this.zoomInput = input;
+  }
+
+  private stepKeyZoom(dt: number): void {
+    const wanted = this.zoomInput * KEY_ZOOM_NOTCHES_PER_SEC;
+    this.zoomSpeed += (wanted - this.zoomSpeed) * (1 - Math.exp(-dt / KEY_ZOOM_SMOOTH_SEC));
+    if (this.zoomInput === 0 && Math.abs(this.zoomSpeed) < 0.05) this.zoomSpeed = 0;
+    if (this.zoomSpeed !== 0) this.controls.zoomByNotches(this.zoomSpeed * dt);
+  }
+
+  // ------------------------------------------------------------ camera animation
+
+  private withOverlay(state: StudioState): StudioState {
+    const o = this.overlay;
+    if (!o) return state;
+    return {
+      ...state,
+      candles: { ...state.candles, individualLit: [...o.individualLit] },
+      lighting: { ...state.lighting, ceilingLightsOn: o.ceilingOn },
+      weather: o.scriptedThunder ? { ...resolveWeather(state.weather), type: 'thunder' } : state.weather,
+    };
+  }
+
+  private captureSceneRuntime() {
+    return {
+      candles: this.classroom.candles.map((c) => c.runtime),
+      ritual: this.classroom.ritualPaperRig.captureRuntime(),
+      individualLit: this.state.candles.individualLit,
+      elapsedSimSec: this.elapsedSimSec,
+      elapsedWallSec: this.elapsedWallSec,
+      curtainWindElapsedSec: this.curtainWindElapsedSec,
+      exterior: this.exteriorSystem.getClocks(),
+    };
+  }
+
+  private readonly animationHost: AnimationHost = {
+    resetScene: (start: ResolvedStart, usesThunder: boolean) => {
+      const before = this.beforeAnimation;
+      if (!before) return;
+      const lit = start.candlesLit;
+      const user = this.userState;
+      this.overlay = {
+        individualLit: lit === null ? [...user.candles.individualLit] : [lit, lit, lit, lit],
+        ceilingOn: start.ceilingOn ?? user.lighting.ceilingLightsOn,
+        scriptedThunder: usesThunder,
+      };
+      const random = seededRandom(ANIMATION_SEED);
+      this.animationRandom = random;
+      const rig = this.classroom.ritualPaperRig;
+      rig.random = random;
+      rig.resetRuntime(start.circleShown ?? !evaluateMagicBurnVisibility(before.ritual.burn).isCompletelyHidden);
+      this.classroom.candles.forEach((c, i) => {
+        c.runtime = createInitialCandleRuntime(this.overlay?.individualLit[i] ?? false, i);
+        c.laggedTiltX = 0;
+        c.laggedTiltZ = 0;
+      });
+      this.elapsedSimSec = before.elapsedSimSec;
+      this.elapsedWallSec = before.elapsedWallSec;
+      this.curtainWindElapsedSec = before.curtainWindElapsedSec;
+      this.exteriorSystem.setClocks(before.exterior);
+      this.pendingExteriorDt = 0;
+      this.singleStrike = false;
+      this.thunderLevel = 0;
+      const weather = resolveWeather(this.withOverlay(user).weather);
+      this.thunderRt =
+        weather.type === 'thunder' ? createThunderRuntime(weather.thunder, ANIMATION_SEED) : null;
+      if (this.thunderRt && usesThunder) this.thunderRt.nextStrikeAt = Number.POSITIVE_INFINITY;
+      this.applyEffectiveState(this.withOverlay(user));
+    },
+
+    applyAction: (action: CueAction) => {
+      const o = this.overlay;
+      if (!o) return;
+      switch (action.type) {
+        case 'candle': {
+          const c = this.classroom.candles[action.index];
+          o.individualLit[action.index] = action.lit;
+          this.state = this.withOverlay(this.userState);
+          c.runtime = applyCandleTargetLit(c.runtime, action.lit, this.state.candles, this.animationRandom);
+          break;
+        }
+        case 'ceiling':
+          o.ceilingOn = action.on;
+          this.applyEffectiveState(this.withOverlay(this.userState));
+          break;
+        case 'magicBurn':
+          this.classroom.ritualPaperRig.triggerBurnAction(action.action);
+          break;
+        case 'magicFlash':
+          this.triggerMagicFlash();
+          break;
+        case 'thunder':
+          this.triggerThunderNow();
+          break;
+      }
+    },
+
+    stepScene: (dt: number) => {
+      this.elapsedWallSec += dt;
+      this.updateCandleFlicker(dt);
+      this.updateWindowsAndCurtainWind(dt);
+      this.classroom.ritualPaperRig.updateAnimation(dt, this.state.magic);
+      this.stepThunderBy(dt);
+      this.pendingExteriorDt += dt;
+    },
+
+    applyCamera: (sample: CameraSample) => {
+      const cam = this.camera;
+      cam.position.set(...sample.position);
+      this.controls.target.set(...sample.target);
+      this.clampCameraInsideRoom();
+      _tmpVec3A.set(...sample.target);
+      _tmpVec3B.set(...sample.up);
+      _tmpMat4.lookAt(cam.position, _tmpVec3A, _tmpVec3B);
+      cam.quaternion.setFromRotationMatrix(_tmpMat4);
+      cam.fov = sample.fov;
+      this.shownZoom = sample.zoom;
+      cam.updateProjectionMatrix();
+    },
+  };
+
+  /** Hands over the (edited) animation. It is only shown once played or scrubbed. */
+  public setAnimation(animation: CameraAnimation | null, candles: CandleSequenceSettings): void {
+    if (this.recording) return;
+    if (!animation) {
+      this.exitAnimation();
+      this.director = null;
+    } else if (this.director && this.director.animationId === animation.id) {
+      this.director.setAnimation(animation, candles, this.beforeAnimation !== null);
+    } else {
+      this.exitAnimation();
+      this.director = new AnimationDirector(this.animationHost, animation, candles);
+    }
+  }
+
+  private enterAnimation(): void {
+    if (this.beforeAnimation) return;
+    this.mouseOrbit.stop(); // the animation moves the camera now
+    this.transitionActive = false;
+    this.zoomSpeed = 0;
+    this.beforeAnimation = this.captureSceneRuntime();
+    this.shownZoom = 1;
+    this.director?.invalidate();
+    this.callbacks.onAnimationActiveChange?.(true);
+  }
+
+  /** Back to the live studio; the camera stays where the animation left it. */
+  public exitAnimation(): void {
+    const before = this.beforeAnimation;
+    if (!before || this.recording) return;
+    this.director?.pause();
+    this.beforeAnimation = null;
+    this.overlay = null;
+    this.animationRandom = Math.random;
+    const rig = this.classroom.ritualPaperRig;
+    rig.random = Math.random;
+    rig.restoreRuntime(before.ritual);
+    this.classroom.candles.forEach((c, i) => {
+      c.runtime = before.candles[i];
+    });
+    this.singleStrike = false;
+    this.thunderRt = null;
+    this.thunderLevel = 0;
+    this.applyEffectiveState(this.userState);
+    this.controls.update();
+    this.callbacks.onAnimationActiveChange?.(false);
+  }
+
+  public playAnimation(): void {
+    if (!this.director || this.recording) return;
+    this.enterAnimation();
+    this.director.play();
+  }
+
+  public pauseAnimation(): void {
+    this.director?.pause();
+  }
+
+  public setAnimationLoop(loop: boolean): void {
+    this.director?.setLoop(loop);
+  }
+
+  /** Shows the animation at a time (s). */
+  public seekAnimation(time: number): void {
+    if (!this.director || this.recording) return;
+    this.enterAnimation();
+    this.director.seek(time);
+  }
+
+  /** Moves the time cursor without showing the animation. */
+  public setAnimationCursor(time: number): void {
+    if (!this.beforeAnimation) this.director?.setCursor(time);
+  }
+
+  public getAnimationStatus(): { active: boolean; playing: boolean; time: number } {
+    return {
+      active: this.beforeAnimation !== null,
+      playing: this.director?.isPlaying ?? false,
+      time: this.director?.currentTime ?? 0,
+    };
+  }
+
+  /** Shows an effect during playback without adding it to the animation. */
+  public fireAnimationCue(kind: CueKind): void {
+    this.director?.fireOnce(kind);
+  }
+
+  /** What a toggle key would switch: the circle and the room lights as they are right now. */
+  public getToggleState(): { circleShown: boolean; ceilingOn: boolean } {
+    const burn = this.classroom.ritualPaperRig.getBurnState();
+    return {
+      circleShown: burn.action === 'appear' && burn.progress + (burn.status === 'playing' ? 1 : 0) > 0,
+      ceilingOn: this.state.lighting.ceilingLightsOn,
+    };
+  }
+
+  /**
+   * Renders the animation frame by frame at the output size and encodes it. Not real time:
+   * every frame gets as long as it needs, so the video is smooth on any computer.
+   */
+  public async recordAnimation(
+    options: RecordOptions,
+    onProgress: (p: RecordProgress) => void,
+  ): Promise<RecordResult> {
+    const director = this.director;
+    if (!director || this.recording) throw new Error('録画を始められませんでした。');
+    const wasShown = this.beforeAnimation !== null;
+    const cursor = director.currentTime;
+    this.enterAnimation();
+    director.pause();
+    const job = { cancelled: false };
+    this.recording = job;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.controls.enabled = false;
+
+    const view = this.viewSize();
+    const gl = this.renderer.getContext();
+    const { width, height } = renderSizeFor(options, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number);
+    const livePixelRatio = this.currentPixelRatio;
+    try {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      this.postProcess.setSize(width, height, 1);
+      const bloomHeight = Math.min(height, Math.round(view.height * livePixelRatio));
+      this.postProcess.setBloomSize(Math.round((bloomHeight * width) / height), bloomHeight);
+      this.postProcess.setHalfResolutionEffects(false);
+      this.currentPixelRatio = height / view.height; // dust size
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      director.setCursor(0);
+      director.seek(0);
+      return await recordFrames(this.renderer.domElement, options, director.duration, {
+        renderAt: (time) => {
+          director.advanceTo(time);
+          this.renderCurrentFrame(0);
+        },
+        isCancelled: () => job.cancelled || this.disposed,
+        onProgress,
+      });
+    } finally {
+      this.recording = null;
+      if (!this.disposed) {
+        this.controls.enabled = true;
+        this.currentPixelRatio = livePixelRatio;
+        this.appliedPixelRatio = 0; // forces handleResize to restore the live size
+        this.postProcess.setHalfResolutionEffects(this.lightweight);
+        this.handleResize();
+        if (wasShown) director.seek(cursor);
+        else this.exitAnimation();
+        this.lastTimeMs = performance.now();
+        this.tick();
+      }
+    }
+  }
+
+  public cancelRecording(): void {
+    if (this.recording) this.recording.cancelled = true;
+  }
+
   private tick = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.recording) return;
 
     const now = performance.now();
     const maxDt = this.isSoftwareGl ? 0.10 : 0.05;
@@ -2318,10 +2894,18 @@ export class StudioEngine {
       }
     }
 
-    this.controls.update();
-    this.clampCameraInsideRoom();
-    this.updateCandleFlicker(dt);
-    this.updateWindowsAndCurtainWind(dt);
+    const animationShown = this.beforeAnimation !== null;
+    if (animationShown) {
+      // Real time even on a slow frame, so the preview keeps the timing of the video.
+      this.elapsedWallSec -= dt;
+      this.director?.advance(Math.min(0.5, wallDt));
+    } else {
+      this.stepKeyZoom(dt);
+      this.controls.update();
+      this.clampCameraInsideRoom();
+      this.updateCandleFlicker(dt);
+      this.updateWindowsAndCurtainWind(dt);
+    }
     // Dynamic resolution (light-weight mode): lower while the frame rate drops
     // during the magic effects, full again once they end. Never lowered by camera moves.
     if (this.lightweight) {
@@ -2332,7 +2916,7 @@ export class StudioEngine {
       });
       if (changed) this.applyRenderScale();
     }
-    this.renderCurrentFrame(dt);
+    this.renderCurrentFrame(animationShown ? 0 : dt);
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);

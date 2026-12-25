@@ -3,10 +3,11 @@
  * rotation / size / flame position, so switching back and forth never applies one model's tweaks
  * to another. Saved in localStorage; the model files are in modelLibraryStorage.
  */
-import { DEFAULT_SLOT_REPLACEMENTS, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
+import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
   CandleFlameOffset,
   ExteriorBuildingSettings,
+  PlacedAssetInstance,
   ReplacementSlot,
   SlotAdjustment,
   SlotAdjustmentMap,
@@ -30,12 +31,42 @@ export interface ModelChoice {
   history: SlotModelHistory;
   tweaks: ModelTweaks;
   exteriorBuilding?: Partial<ExteriorBuildingSettings>;
+  /** Models standing in the classroom (floor, desk, shelf) or outside. */
+  placed: PlacedAssetInstance[];
+  /**
+   * What saved shelf decorations already have. 2 = enlarged size and quarter turn (missing =
+   * without), 3 = first spot at the window side instead of FORMER_FIRST_SPOT_X.
+   */
+  placedVersion: 3;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} } };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 3 };
+}
+
+const FORMER_FIRST_SPOT_X = -0.75;
+
+function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
+  if (!Array.isArray(raw)) return [];
+  const isVec3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+  const out = new Map<string, PlacedAssetInstance>();
+  for (const item of raw as Array<Partial<PlacedAssetInstance> | null>) {
+    const t = item?.transform;
+    if (!item || typeof item.id !== 'string' || !item.assetId || !known(item.assetId)) continue;
+    if (!t || !isVec3(t.position) || !isVec3(t.rotationDeg) || !Number.isFinite(t.scale)) continue;
+    const zone = item.zone === 'exterior' ? item.zone : undefined;
+    out.set(item.id, {
+      id: item.id,
+      assetId: item.assetId,
+      label: typeof item.label === 'string' ? item.label : '',
+      transform: clampTransform(t, zone),
+      visible: item.visible !== false,
+      ...(zone && { zone }),
+    });
+  }
+  return [...out.values()];
 }
 
 export function tweakKey(slot: ReplacementSlot, assetId: string): string {
@@ -85,6 +116,33 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
   }
   for (const [id, value] of Object.entries(data.tweaks?.saucers ?? {})) {
     if (known(id) && typeof value === 'boolean') out.tweaks.saucers[id] = value;
+  }
+  out.placed = sanitizePlaced(data.placed, known);
+  const savedVersion = Number(data.placedVersion ?? 1);
+  if (savedVersion < 2) {
+    out.placed = out.placed.map((i) =>
+      i.transform.scale === 1 && i.transform.position[1] === REAR_SHELF.topY
+        ? {
+            ...i,
+            transform: {
+              ...i.transform,
+              scale: REAR_SHELF_ENLARGE,
+              rotationDeg: i.transform.rotationDeg.every((d) => d === 0)
+                ? [0, REAR_SHELF.yawDeg, 0]
+                : i.transform.rotationDeg,
+            },
+          }
+        : i,
+    );
+  }
+  if (savedVersion < 3) {
+    const onShelf = out.placed.filter(isOnRearShelf);
+    const [firstX] = REAR_SHELF.spotsX;
+    const former = onShelf.find((i) => i.transform.position[0] === FORMER_FIRST_SPOT_X);
+    if (former && onShelf.every((i) => Math.abs(i.transform.position[0] - firstX) >= 0.25)) {
+      const [, y, z] = former.transform.position;
+      former.transform = { ...former.transform, position: [firstX, y, z] };
+    }
   }
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;

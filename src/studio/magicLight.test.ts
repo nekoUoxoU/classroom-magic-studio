@@ -67,10 +67,10 @@ test('settings from older versions get the defaults; values are clamped', () => 
   assert.equal(c.circleLightShadows, true);
   assert.equal(c.flashStrength, 1);
   assert.equal(c.sparkAmount, 1);
-  const big = clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleLightIntensity: 9, flashStrength: -1, sparkAmount: 5 });
+  const big = clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleLightIntensity: 9, flashStrength: -1, sparkAmount: 9 });
   assert.equal(big.circleLightIntensity, 3);
   assert.equal(big.flashStrength, 0);
-  assert.equal(big.sparkAmount, 2);
+  assert.equal(big.sparkAmount, 5);
   assert.equal(sanitizeCircleLightIntensity(Number.NaN), 1);
 });
 

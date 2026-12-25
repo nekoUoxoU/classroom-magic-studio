@@ -13,6 +13,7 @@ export type QualityPreset = 'LOW' | 'MEDIUM' | 'HIGH' | 'ULTRA';
 export type InspectorTab =
   | 'SCENE'
   | 'CAMERA'
+  | 'ANIMATION'
   | 'LIGHTING'
   | 'CANDLES'
   | 'MAGIC'
@@ -76,6 +77,8 @@ export interface AssetTransform {
   position: [number, number, number];
   rotationDeg: [number, number, number];
   scale: number;
+  /** Plants in a vase: how far the blossom nods towards the model's +X (degrees). Missing = cannot. */
+  droopDeg?: number;
 }
 
 export interface PlacedAssetInstance {
@@ -83,6 +86,8 @@ export interface PlacedAssetInstance {
   assetId: string;
   label: string;
   transform: AssetTransform;
+  /** Where and how big it was placed: what a click on a number goes back to. */
+  initialTransform?: AssetTransform;
   visible: boolean;
   /** 'exterior' = building outside the window wall (no shadows, kept clear of the wall). Missing = interior. */
   zone?: AssetZone;
@@ -162,7 +167,7 @@ export interface SceneSettings {
 /** Where the ritual props sit: the ritual desk or the neighbouring desk in that direction. */
 export type RitualPropsDeskChoice = 'ritual' | 'front' | 'back' | 'window' | 'corridor';
 
-export type WindStrengthPreset = 'weak' | 'medium' | 'strong';
+export type WindStrengthPreset = 'weak' | 'medium' | 'strong' | 'storm';
 
 export interface WindowSettings {
   isOpen: boolean;
@@ -174,7 +179,7 @@ export interface WindowSettings {
 
 export interface CurtainWindSettings {
   enabled: boolean;
-  strength: number; // 0 to 2.0
+  strength: number; // 0 to 4.0
   speed: number; // 0.2 to 2.5
   directionDeg: number; // -65 to +65 relative to perpendicular window inflow
 }
@@ -220,6 +225,13 @@ export interface CameraSettings {
   filterVignetteShape?: 'ellipse' | 'circle';
   /** How much bright light (candle flames) shines through the filter, 0 (none) - 1. */
   filterVignettePierce?: number;
+  /** Cinema camera (off by default): background blur, warm glow and film grain, each 0 - 1. */
+  cinemaEnabled?: boolean;
+  cinemaBlur?: number;
+  cinemaGlow?: number;
+  cinemaGrain?: number;
+  /** What stays sharp: 'auto' = the ritual desk while it is near and in view, else the middle. */
+  cinemaFocus?: 'auto' | 'center';
 }
 
 export interface LightingSettings {
@@ -366,7 +378,7 @@ export interface MagicSettings {
 
   // "発動" button: centre flash + sparks (runtime only; these are only its strengths)
   flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
-  sparkAmount: number; // 0 - 2 (default 1 = 72 sparks per press)
+  sparkAmount: number; // 0 - 5 (default 1 = 72 sparks per press)
   flashSize: number; // 0.3 - 2.5 (default 1): size of the flash glow on the paper
 }
 
@@ -397,7 +409,7 @@ export interface ExteriorTreeSettings {
 export interface ExteriorWindSettings {
   enabled: boolean;
   speed: number; // 0 - 3.0
-  strength: number; // 0 - 2.0
+  strength: number; // 0 - 4.0
   directionDeg: number; // 0 - 360
 }
 

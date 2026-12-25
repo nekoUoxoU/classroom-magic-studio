@@ -2,6 +2,31 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { splitModelSelection, type ModelUnitMode } from './studio/modelFiles';
 import type { ModelLoadProgress } from './three/loaders/modelLoaders';
 import { StudioInspector } from './components/StudioInspector';
+import {
+  CameraAnimationDock,
+  DOCK_HEIGHT_PX,
+  type AnimationStatus,
+} from './components/CameraAnimationDock';
+import { CameraAnimationPanel } from './components/CameraAnimationPanel';
+import { aspectOf, type OutputShape, type RecordSectionProps } from './components/RecordSection';
+import { CameraAiSection } from './components/CameraAiSection';
+import { useCameraAi } from './components/useCameraAi';
+import { useCameraAnimations } from './components/useCameraAnimations';
+import { useStudioShortcuts } from './components/useStudioShortcuts';
+import {
+  CUE_LABELS,
+  createKey,
+  createSampleAnimation,
+  newAnimationId,
+  normalizeAnimation,
+  reframeKey,
+  roundTime,
+  sampleZoom,
+  timeForNewKey,
+  type CueKind,
+} from './studio/cameraAnimation';
+import { computeRitualFramingOffset } from './studio/ritualProps';
+import type { ShortcutAction } from './studio/shortcuts';
 import { type StudioEngineApi, StudioViewport } from './components/StudioViewport';
 import {
   DEFAULT_MATERIAL_OVERRIDE,
@@ -12,6 +37,9 @@ import {
   clampTransform,
   clearAssetFromReplacements,
   createPlacedInstance,
+  createRearShelfInstance,
+  DEFAULT_DROOP_DEG,
+  isOnRearShelf,
 } from './studio/assets';
 import {
   activeSlotAdjustments,
@@ -44,6 +72,7 @@ import {
 } from './studio/presets';
 import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
 import type { MakaiSkyPatch } from './studio/makaiSky';
+import { curtainsForTimeOfDay } from './studio/cinematic';
 import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
@@ -442,6 +471,7 @@ export default function App() {
 
   const handleEngineReady = useCallback((api: StudioEngineApi) => {
     engineApiRef.current = api;
+    setEngineReady(true);
     void loadAllSkyboxRecordsFromDb().then(async (records) => {
       if (records.length === 0) return;
       const restoredMetas: SkyboxAssetMeta[] = [];
@@ -539,6 +569,7 @@ export default function App() {
     const lightingPatch = getTimeOfDayLightingPatch(tod);
     setState((prev) => ({
       ...prev,
+      scene: curtainsForTimeOfDay(prev.scene, prev.environment.timeOfDay, tod),
       lighting: clampLightingPatch(prev.lighting, lightingPatch),
       environment: {
         ...prev.environment,
@@ -798,19 +829,17 @@ export default function App() {
   }, []);
 
   const handlePlaceInstance = useCallback(
-    async (assetId: string, mode: 'floor' | 'ritualDesk' | 'exterior') => {
+    async (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => {
       const asset = assets.find((a) => a.id === assetId);
       if (!asset || !(await ensureModelLoaded(asset))) return;
       const sameAssetCount = placedInstances.filter(
         (i) => i.assetId === assetId,
       ).length;
-      const inst = createPlacedInstance(
-        asset,
-        sameAssetCount,
-        mode,
-        getRitualOffset(state.scene),
-      );
-      setPlacedInstances((prev) => [...prev, inst]);
+      const inst =
+        mode === 'rearShelf'
+          ? createRearShelfInstance(asset, placedInstances, engineApiRef.current?.canDroop(asset.id))
+          : createPlacedInstance(asset, sameAssetCount, mode, getRitualOffset(state.scene));
+      setPlacedInstances((prev) => [...prev, { ...inst, initialTransform: inst.transform }]);
       setSelectedInstanceId(inst.id);
     },
     [assets, ensureModelLoaded, placedInstances, state.scene],
@@ -907,9 +936,26 @@ export default function App() {
           return meta && !slotPickRef.current[slot] ? pickSlotModel(slot, meta) : undefined;
         }),
       );
+      const readable = new Set<string>();
+      await Promise.all(
+        metas
+          .filter((m) => choice.placed.some((i) => i.assetId === m.id))
+          .map(async (m) => {
+            if (await ensureModelLoaded(m)) readable.add(m.id);
+          }),
+      );
+      const restored = choice.placed
+        .filter((i) => readable.has(i.assetId))
+        .map((i) =>
+          // Flowers put on the shelf before they could nod.
+          i.transform.droopDeg === undefined && isOnRearShelf(i) && engineApiRef.current?.canDroop(i.assetId)
+            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG } }
+            : i,
+        );
+      setPlacedInstances((prev) => [...restored, ...prev]);
       setModelsRestored(true);
     })();
-  }, [handleUpdateExterior, pickSlotModel]);
+  }, [ensureModelLoaded, handleUpdateExterior, pickSlotModel]);
 
   const exteriorBuildingSettings = state.exterior.building;
   useEffect(() => {
@@ -921,11 +967,13 @@ export default function App() {
           history: slotHistory,
           tweaks: modelTweaks,
           exteriorBuilding: exteriorBuildingSettings,
+          placed: placedInstances,
+          placedVersion: 3,
         },
         (id) => assets.some((a) => a.id === id),
       ),
     );
-  }, [modelsRestored, assets, slotReplacements, slotHistory, modelTweaks, exteriorBuildingSettings]);
+  }, [modelsRestored, assets, slotReplacements, slotHistory, modelTweaks, exteriorBuildingSettings, placedInstances]);
 
   // Credits and material edits, written once the user pauses.
   const savedMetasRef = useRef(new Map<string, ImportedAssetMeta>());
@@ -1068,27 +1116,195 @@ export default function App() {
     engineApiRef.current?.cancelMagicExport();
   }, []);
 
-  // Keyboard shortcuts: 1-4 camera modes, H to hide/show inspector
+  // ---- Camera animation (ANIMATION tab) ----
+  const animationStore = useCameraAnimations(
+    useCallback(() => setNotice('カメラルートをこのブラウザに保存できませんでした。'), []),
+  );
+  const { current: animation, update: updateAnimation } = animationStore;
+  const animationTabOpen = activeTab === 'ANIMATION';
+  const [animationLoop, setAnimationLoop] = useState(false);
+  const [keyCapture, setKeyCapture] = useState(false);
+  const [outputShape, setOutputShape] = useState<OutputShape>('wide');
+  const [engineReady, setEngineReady] = useState(false);
+
+  // Hand the open animation to the engine, and show the picture in the shape of the video.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
-        return;
-      }
-      if (e.key === '1') handleSelectCameraMode('overhead');
-      else if (e.key === '2') handleSelectCameraMode('angle');
-      else if (e.key === '3') handleSelectCameraMode('closeup');
-      else if (e.key === '4') handleSelectCameraMode('free');
-      else if (e.key.toLowerCase() === 'h') setIsPanelOpen((o) => !o);
+    const api = engineApiRef.current?.animation;
+    if (!engineReady || !api) return;
+    api.setAnimation(animationTabOpen ? animation : null, candleSequenceSettings);
+    api.setAnimationLoop(animationLoop);
+  }, [engineReady, animationTabOpen, animation, candleSequenceSettings, animationLoop]);
+  useEffect(() => {
+    const api = engineApiRef.current?.animation;
+    if (!engineReady || !api) return;
+    api.setViewFrame(
+      animationTabOpen
+        ? { aspect: aspectOf(outputShape), insetTop: 60, insetBottom: DOCK_HEIGHT_PX + 6 }
+        : null,
+    );
+    if (!animationTabOpen) setKeyCapture(false);
+  }, [engineReady, animationTabOpen, outputShape]);
+
+  const getAnimationStatus = useCallback(
+    (): AnimationStatus =>
+      engineApiRef.current?.animation.getAnimationStatus() ?? { active: false, playing: false, time: 0 },
+    [],
+  );
+  const handleSeekAnimation = useCallback((time: number) => {
+    engineApiRef.current?.animation.seekAnimation(time);
+  }, []);
+  const handlePlayPauseAnimation = useCallback(() => {
+    const api = engineApiRef.current?.animation;
+    if (!api) return;
+    if (api.getAnimationStatus().playing) api.pauseAnimation();
+    else api.playAnimation();
+  }, []);
+
+  /** Registers the framing on screen as a camera key, at the playhead or after the last key. */
+  const handleAddCameraKey = useCallback(() => {
+    const api = engineApiRef.current;
+    const pose = api?.getCurrentPose();
+    if (!api || !pose) return;
+    const key = createKey(pose, timeForNewKey(animation, getAnimationStatus().time));
+    const next = normalizeAnimation({ ...animation, keys: [...animation.keys, key] });
+    updateAnimation(() => next);
+    animationStore.setSelected({ track: 'key', id: key.id });
+    // The engine learns about the new key right away, so the cursor can move onto it.
+    api.animation.setAnimation(next, candleSequenceSettings);
+    api.animation.setAnimationCursor(key.time);
+  }, [animation, animationStore, candleSequenceSettings, getAnimationStatus, updateAnimation]);
+
+  const handleOverwriteCameraKey = useCallback(
+    (id: string) => {
+      const pose = engineApiRef.current?.getCurrentPose();
+      if (!pose) return;
+      updateAnimation((a) => {
+        const k = a.keys.find((x) => x.id === id);
+        // Where アップ / ルーズ is at work, the view on screen has it in its angle already.
+        const zoomed = k !== undefined && Math.abs(sampleZoom(a.zooms, k.time) - 1) > 0.005;
+        const { position, target, fov } = pose;
+        return reframeKey(a, id, zoomed ? { position, target } : { position, target, fov });
+      });
+      setNotice('通過点を今の視点に更新しました');
+    },
+    [updateAnimation],
+  );
+
+  const cameraAi = useCameraAi(
+    animationStore,
+    useCallback(() => engineApiRef.current?.getCurrentPose() ?? null, []),
+    useCallback(() => engineApiRef.current?.animation.getToggleState() ?? null, []),
+    computeRitualFramingOffset(state.scene),
+  );
+  const handlePlayFromStart = useCallback(() => {
+    const api = engineApiRef.current?.animation;
+    api?.seekAnimation(0);
+    api?.playAnimation();
+  }, []);
+
+  // ---- Keyboard shortcuts ----
+  const runEffectShortcut = (action: ShortcutAction) => {
+    const api = engineApiRef.current;
+    if (!api) return;
+    const toggles = api.animation.getToggleState();
+    const kinds: Partial<Record<ShortcutAction, CueKind>> = {
+      sparks: 'magicFlash',
+      candleSequence:
+        candleSequenceSettings.action === 'ignite' ? 'candlesIgnite' : 'candlesExtinguish',
+      thunder: 'thunder',
+      ceiling: toggles.ceilingOn ? 'ceilingOff' : 'ceilingOn',
+      magicCircle: toggles.circleShown ? 'magicDisappear' : 'magicAppear',
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSelectCameraMode]);
+    const kind = kinds[action];
+    if (!kind) return;
+
+    const status = getAnimationStatus();
+    if (keyCapture) {
+      const time = roundTime(status.time);
+      updateAnimation((a) => ({ ...a, cues: [...a.cues, { id: newAnimationId('cue'), kind, time }] }), true);
+      setNotice(`${time.toFixed(1)}秒に「${CUE_LABELS[kind].labelJa}」を入れました`);
+      return;
+    }
+    // While an animation plays, the effect joins in once; while it is paused, go back to live.
+    if (status.playing) {
+      api.animation.fireAnimationCue(kind);
+      return;
+    }
+    api.animation.exitAnimation();
+
+    switch (action) {
+      case 'sparks':
+        if (!state.magic.visible) setNotice('魔法陣が非表示のため、火花は出ません');
+        api.triggerMagicFlash();
+        break;
+      case 'candleSequence':
+        if (candleSequencePlayback.status === 'paused') handleResumeCandleSequence();
+        else startCandleSequence(candleSequencePlayback.status === 'playing');
+        break;
+      case 'thunder':
+        api.triggerThunder();
+        break;
+      case 'ceiling':
+        setState((prev) => ({
+          ...prev,
+          lighting: { ...prev.lighting, ceilingLightsOn: !prev.lighting.ceilingLightsOn },
+        }));
+        break;
+      case 'magicCircle': {
+        // Read again: leaving the animation brought the live circle back.
+        const shown = state.magic.visible && api.animation.getToggleState().circleShown;
+        if (!state.magic.visible) {
+          setState((prev) => ({ ...prev, magic: clampMagicSettings(prev.magic, { visible: true }) }));
+        }
+        api.triggerMagicBurnAction(shown ? 'disappear' : 'appear');
+        break;
+      }
+    }
+  };
+
+  useStudioShortcuts(
+    (action) => {
+      if (isRecording) return;
+      switch (action) {
+        case 'cameraOverhead':
+          return handleSelectCameraMode('overhead');
+        case 'cameraAngle':
+          return handleSelectCameraMode('angle');
+        case 'cameraCloseup':
+          return handleSelectCameraMode('closeup');
+        case 'cameraFree':
+          return handleSelectCameraMode('free');
+        case 'togglePanel':
+          return setIsPanelOpen((o) => !o);
+        case 'undo':
+        case 'redo': {
+          if (!animationTabOpen) return;
+          const back = action === 'undo';
+          const label = back ? animationStore.undoLabel : animationStore.redoLabel;
+          const what = back ? '元に戻しました' : 'やり直しました';
+          setNotice(label ? `${what}（${label}）` : back ? 'これ以上は戻せません' : 'やり直すものがありません');
+          return back ? animationStore.undo() : animationStore.redo();
+        }
+        case 'playAnimation':
+          return animationTabOpen ? handlePlayPauseAnimation() : undefined;
+        default:
+          return runEffectShortcut(action);
+      }
+    },
+    (input) => engineApiRef.current?.animation.setZoomInput(input),
+  );
+
+  const [isRecording, setIsRecording] = useState(false);
+  const handleRecord: RecordSectionProps['onRecord'] = async (options, onProgress) => {
+    const api = engineApiRef.current?.animation;
+    if (!api) throw new Error('3Dエンジンの初期化を待ってから再度お試しください。');
+    setIsRecording(true);
+    try {
+      return await api.recordAnimation(options, onProgress);
+    } finally {
+      setIsRecording(false);
+    }
+  };
 
   const activeReplacedSlots = (
     Object.keys(slotReplacements) as ReplacementSlot[]
@@ -1181,6 +1397,22 @@ export default function App() {
         onPaperImageError={handlePaperImageError}
         onMagicImageError={handleMagicImageError}
         onMagicBurnChange={setMagicBurnRuntime}
+        dock={
+          animationTabOpen && (
+            <CameraAnimationDock
+              store={animationStore}
+              getStatus={getAnimationStatus}
+              onSeek={handleSeekAnimation}
+              onPlayPause={handlePlayPauseAnimation}
+              onAddKey={handleAddCameraKey}
+              loop={animationLoop}
+              onToggleLoop={() => setAnimationLoop((v) => !v)}
+              keyCapture={keyCapture}
+              onToggleKeyCapture={() => setKeyCapture((v) => !v)}
+              onClose={() => setActiveTab('CAMERA')}
+            />
+          )
+        }
       />
 
       <StudioInspector
@@ -1322,12 +1554,36 @@ export default function App() {
         onApplySkyboxToAllTimes={handleApplySkyboxToAllTimes}
         onRemoveSkyboxAsset={handleRemoveSkyboxAsset}
         onClearSkyboxError={() => setSkyboxError(null)}
+        animationPanel={
+          <CameraAnimationPanel
+            store={animationStore}
+            getStatus={getAnimationStatus}
+            onSeek={handleSeekAnimation}
+            onAddKey={handleAddCameraKey}
+            onOverwriteKey={handleOverwriteCameraKey}
+            circle={computeCameraPoseForMode('overhead', 40, computeRitualFramingOffset(state.scene)).target}
+            onAddSample={() =>
+              animationStore.add(createSampleAnimation(computeRitualFramingOffset(state.scene)))
+            }
+            ai={<CameraAiSection store={animationStore} ai={cameraAi} onPlayFromStart={handlePlayFromStart} />}
+            record={{
+              name: animation.name,
+              durationSec: animation.duration,
+              canRecord: animation.keys.length > 0,
+              shape: outputShape,
+              onChangeShape: setOutputShape,
+              onRecord: handleRecord,
+              onCancel: () => engineApiRef.current?.animation.cancelRecording(),
+            }}
+          />
+        }
       />
 
       {notice && (
         <div
           role="status"
           className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[#1a1e28] border border-rose-500/40 text-zinc-100 text-xs px-4 py-2 rounded-lg"
+          style={animationTabOpen ? { bottom: DOCK_HEIGHT_PX + 14 } : undefined}
         >
           {notice}
         </div>

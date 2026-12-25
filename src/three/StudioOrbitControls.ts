@@ -65,6 +65,11 @@ export class StudioOrbitControls extends OrbitControls {
     return super.update(deltaTime);
   }
 
+  /** Zoom by a (fractional) number of wheel notches with the next update(); > 0 moves in. */
+  zoomByNotches(notches: number): void {
+    (this as unknown as OrbitInternals)._scale *= Math.pow(0.95, notches);
+  }
+
   /** Orbits as a left drag of this many pixels would (same speed and damping). */
   rotateByPixels(dx: number, dy: number): void {
     const self = this as unknown as OrbitInternals;

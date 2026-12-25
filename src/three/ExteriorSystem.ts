@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCinematicLook } from '../studio/cinematic';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   BUILTIN_TREE_SPECIES,
@@ -41,7 +42,8 @@ interface ProceduralSpeciesTemplate {
 
 /** Trees of an imported model drawn together, and how far the wind can move a leaf off its place. */
 const TREE_GROUP_SIZE = 4;
-const TREE_SWAY_MARGIN_M = 1.2;
+// Covers the strongest wind (4.0); was 1.2 m when the limit was 2.0.
+const TREE_SWAY_MARGIN_M = 2.4;
 
 interface CustomTreeMeshPart {
   geometry: THREE.BufferGeometry;
@@ -784,6 +786,8 @@ export class ExteriorSystem {
     uBottomColor: { value: THREE.Color };
     uSkyOverrideColor: { value: THREE.Color };
     uSkyOverrideMix: { value: number };
+    /** Brightness of the sky as seen through the windows (1 = as drawn). */
+    uSkyGain: { value: THREE.Vector3 };
     uSunDir: { value: THREE.Vector3 };
     uSunColor: { value: THREE.Color };
     uSunIntensity: { value: number };
@@ -817,6 +821,7 @@ export class ExteriorSystem {
     uFlash: { value: number };
     uFlashColor: { value: THREE.Color };
     uFlashDir: { value: THREE.Vector3 };
+    uNightMoon: { value: number };
   };
 
   // Campus ground, opposite wing & mountain ridges
@@ -865,6 +870,7 @@ export class ExteriorSystem {
       uBottomColor: { value: new THREE.Color('#633748') },
       uSkyOverrideColor: { value: new THREE.Color('#ffffff') },
       uSkyOverrideMix: { value: 0.0 },
+      uSkyGain: { value: new THREE.Vector3(1, 1, 1) },
       uSunDir: { value: new THREE.Vector3(-0.85, 0.25, 0.1).normalize() },
       uSunColor: { value: new THREE.Color('#ff8a47') },
       uSunIntensity: { value: 1.0 },
@@ -896,6 +902,7 @@ export class ExteriorSystem {
       uFlash: { value: 0.0 },
       uFlashColor: { value: new THREE.Color('#dfe6ff') },
       uFlashDir: { value: new THREE.Vector3(-1, 0.3, 0).normalize() },
+      uNightMoon: { value: 0.0 },
     };
 
     const skyMat = this.track(
@@ -915,6 +922,7 @@ export class ExteriorSystem {
         fragmentShader: /* glsl */ `
           varying vec3 vWorldDir;
           uniform vec3 uTopColor;
+          uniform vec3 uSkyGain;
           uniform vec3 uHorizonColor;
           uniform vec3 uBottomColor;
           uniform vec3 uSkyOverrideColor;
@@ -950,6 +958,7 @@ export class ExteriorSystem {
           uniform float uFlash;
           uniform vec3 uFlashColor;
           uniform vec3 uFlashDir;
+          uniform float uNightMoon;
 
           float hash21(vec2 p) {
             p = fract(p * vec2(123.34, 456.21));
@@ -978,6 +987,119 @@ export class ExteriorSystem {
               a *= 0.5;
             }
             return v;
+          }
+
+          // ---- Night full moon (夜・深夜): the sun disc drawn as a detailed grey-white moon ----
+          float hash31(vec3 p) {
+            p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+            p += dot(p, p.yxz + 33.33);
+            return fract((p.x + p.y) * p.z);
+          }
+          float noise3D(vec3 p) {
+            vec3 i = floor(p);
+            vec3 f = fract(p);
+            vec3 u = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), u.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), u.x), u.y),
+              mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), u.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), u.x), u.y),
+              u.z);
+          }
+          float fbm3(vec3 p) {
+            float v = 0.0;
+            float a = 0.5;
+            for (int i = 0; i < 4; i++) {
+              v += a * noise3D(p);
+              p = p * 2.03 + vec3(5.1, 1.7, 9.3);
+              a *= 0.5;
+            }
+            return v;
+          }
+          // Craters on the sphere: returns (rim brightening, floor darkening) for one cell size.
+          vec2 moonCraters(vec3 n, float scale, float density) {
+            vec3 q = n * scale;
+            vec3 cell = floor(q);
+            vec2 acc = vec2(0.0);
+            for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dz = -1; dz <= 1; dz++) {
+              vec3 c = cell + vec3(float(dx), float(dy), float(dz));
+              float h = hash31(c);
+              if (h > density) continue;
+              vec3 centre = c + vec3(hash31(c + 11.0), hash31(c + 23.0), hash31(c + 37.0));
+              float rad = 0.18 + 0.32 * hash31(c + 51.0);
+              float d = length(q - centre) / rad;
+              if (d > 1.35) continue;
+              acc.x += smoothstep(0.75, 0.95, d) * (1.0 - smoothstep(0.95, 1.3, d));
+              acc.y += 1.0 - smoothstep(0.55, 0.9, d);
+            }
+            return acc;
+          }
+          // Bright ray crater: small bright core plus thin rays fanning out across the face.
+          float moonRays(vec2 p, vec2 centre, float len, float seed) {
+            vec2 d = p - centre;
+            float r = length(d);
+            float a = atan(d.y, d.x);
+            float rays = pow(noise2D(vec2(a * 9.0 + seed, seed)), 3.0) * 1.4 + pow(noise2D(vec2(a * 23.0, seed * 1.7)), 4.0);
+            float fade = exp(-r / len);
+            float core = exp(-pow(r / 0.035, 2.0));
+            return rays * fade * smoothstep(0.02, 0.06, r) * 0.9 + core * 1.3 + exp(-r / (len * 0.25)) * 0.35;
+          }
+          float moonMare(vec2 p, vec2 c, vec2 r) {
+            vec2 d = (p - c) / r;
+            return exp(-dot(d, d) * 1.6);
+          }
+          // Albedo of the near side (1 = bright highland). p: disc coords, -1..1, +y up.
+          float moonAlbedo(vec2 p, vec3 n) {
+            vec2 w = p + (vec2(fbm3(n * 3.1), fbm3(n * 3.1 + 17.0)) - 0.5) * 0.22;
+            float mare = 0.0;
+            mare = max(mare, moonMare(w, vec2(-0.30, 0.42), vec2(0.45, 0.33)));  // Imbrium
+            mare = max(mare, moonMare(w, vec2(-0.58, 0.05), vec2(0.33, 0.60)));  // Procellarum
+            mare = max(mare, moonMare(w, vec2(0.12, 0.44), vec2(0.21, 0.21)));   // Serenitatis
+            mare = max(mare, moonMare(w, vec2(0.28, 0.12), vec2(0.30, 0.22)));   // Tranquillitatis
+            mare = max(mare, moonMare(w, vec2(0.66, 0.30), vec2(0.16, 0.14)));   // Crisium
+            mare = max(mare, moonMare(w, vec2(0.52, -0.16), vec2(0.16, 0.24)));  // Fecunditatis
+            mare = max(mare, moonMare(w, vec2(0.30, -0.24), vec2(0.16, 0.15)));  // Nectaris
+            mare = max(mare, moonMare(w, vec2(-0.18, -0.26), vec2(0.25, 0.19))); // Nubium
+            mare = max(mare, moonMare(w, vec2(-0.55, -0.45), vec2(0.18, 0.12))); // Humorum
+            mare = max(mare, moonMare(w, vec2(0.04, 0.72), vec2(0.47, 0.09)));   // Frigoris
+            float edgeN = fbm3(n * 7.0);
+            float edgeN2 = fbm3(n * 19.0);
+            float mareMask = smoothstep(0.36, 0.5, mare + (edgeN - 0.5) * 0.6 + (edgeN2 - 0.5) * 0.25);
+            // Engraved-looking fine texture on the highlands, smoother inside the maria
+            float fine = fbm3(n * 26.0) * 0.55 + noise3D(n * 90.0) * 0.45;
+            // fine engraved hatching: streaky high-frequency detail
+            float hatch = noise3D(vec3(n.x * 160.0, n.y * 55.0, n.z * 160.0));
+            float high = 0.22 + 0.9 * pow(clamp(fine, 0.0, 1.0), 1.6) * (0.75 + 0.35 * hatch);
+            float mareTone = 0.012 + 0.05 * fbm3(n * 11.0);
+            float a = mix(high, mareTone, mareMask);
+            // Craters: many small, fewer large; floors a little darker, rims bright
+            vec2 c1 = moonCraters(n, 9.0, 0.55);
+            vec2 c2 = moonCraters(n, 22.0, 0.6);
+            vec2 c3 = moonCraters(n, 48.0, 0.65);
+            float rim = c1.x * 0.16 + c2.x * 0.12 + c3.x * 0.08;
+            float flo = c1.y * 0.08 + c2.y * 0.05 + c3.y * 0.03;
+            a += rim * mix(1.0, 0.35, mareMask) - flo * (1.0 - mareMask * 0.8);
+            // Ray craters (Tycho lower middle, Copernicus and Kepler upper left)
+            float rays = moonRays(p, vec2(-0.12, -0.62), 0.55, 3.0) + moonRays(p, vec2(-0.27, 0.22), 0.28, 9.0) * 0.8 + moonRays(p, vec2(-0.52, 0.18), 0.16, 17.0) * 0.5;
+            a += rays * 0.5 * (1.0 - 0.7 * mareMask);
+            return clamp(a, 0.008, 1.35);
+          }
+          // Returns the moon's colour and coverage (a = 1 inside the disc).
+          vec4 nightMoon(vec3 dir, vec3 md, float radius) {
+            float ang = acos(clamp(dot(dir, md), -1.0, 1.0));
+            float x = ang / max(radius, 1e-3);
+            if (x > 1.02) return vec4(0.0);
+            vec3 up = abs(md.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            vec3 tx = normalize(cross(md, up));
+            vec3 ty = cross(tx, md);
+            vec2 p = vec2(dot(dir, tx), dot(dir, ty)) / max(sin(radius), 1e-3);
+            float r2 = dot(p, p);
+            vec3 n = vec3(p, sqrt(max(0.0, 1.0 - r2)));
+            float alb = moonAlbedo(p, n);
+            // Full moon: almost flat, only a slight darkening at the very limb
+            float limb = 0.78 + 0.22 * pow(n.z, 0.35);
+            float edge = 1.0 - smoothstep(1.0 - 0.012 / max(radius * 10.0, 0.1), 1.0, x);
+            return vec4(vec3(alb * limb), edge);
           }
 
           // 魔界 black moon: the glowing red outline sits BEHIND the dark grey-black body
@@ -1042,9 +1164,20 @@ export class ExteriorSystem {
             float sunDot = max(dot(dir, sunDir), 0.0);
             float horizonBand = exp(-abs(h) * 6.5) * pow(sunDot, 2.2) * 0.35 * uSunIntensity;
             float halo = pow(sunDot, 11.0) * 0.42 * uSunIntensity;
+            vec4 nightMoonCol = vec4(0.0);
+            float cloudDensityHere = 0.0;
             float discThresh = mix(0.9968, 0.9942, clamp(uSunDiscSize - 0.6, 0.0, 1.0));
             float disc = smoothstep(discThresh, discThresh + 0.0024, sunDot) * 1.45 * uSunIntensity;
-            col += uSunColor * (horizonBand + halo + disc);
+            if (uNightMoon > 0.5) {
+              // Night: the disc is a detailed moon (grey-white, faintly tinted by the moonlight colour)
+              col += uSunColor * (horizonBand + halo * 0.55);
+              nightMoonCol = nightMoon(dir, sunDir, acos(discThresh + 0.0012));
+              vec3 moonTint = mix(vec3(1.0), uSunColor / max(max(uSunColor.r, uSunColor.g), max(uSunColor.b, 1e-3)), 0.08);
+              nightMoonCol.rgb *= moonTint * (0.35 + 1.0 * uSunIntensity);
+              col = mix(col, nightMoonCol.rgb, nightMoonCol.a);
+            } else {
+              col += uSunColor * (horizonBand + halo + disc);
+            }
 
             // Subtle twinkling night stars
             if (uStarAmount > 0.01 && h > 0.02) {
@@ -1085,7 +1218,12 @@ export class ExteriorSystem {
                 cloudCol = mix(cloudCol, uFlashColor * 1.15, clamp(uFlash * (0.35 + 0.9 * flashLocal), 0.0, 0.85));
               }
 
-              col = mix(col, cloudCol, clamp(density, 0.0, 0.94 * uCloudOpacity));
+              cloudDensityHere = clamp(density, 0.0, 0.94 * uCloudOpacity);
+              col = mix(col, cloudCol, cloudDensityHere);
+            }
+            // The moon shines through thin cloud: only thick cloud hides it
+            if (nightMoonCol.a > 0.0) {
+              col = mix(col, nightMoonCol.rgb, nightMoonCol.a * (1.0 - smoothstep(0.35, 0.9, cloudDensityHere)) * 0.85);
             }
 
             // Lightning: the whole sky lifts a little, strongly around the strike
@@ -1094,7 +1232,7 @@ export class ExteriorSystem {
             }
             if (uMakai > 0.5 && uMoonFront > 0.5) col = applyMoon(col, dir);
 
-            gl_FragColor = vec4(col, 1.0);
+            gl_FragColor = vec4(col * uSkyGain, 1.0);
           }
         `,
       }),
@@ -1790,6 +1928,25 @@ export class ExteriorSystem {
     this.foregroundGroup.visible = !externalActive || keepProceduralForeground;
   }
 
+  /** Sky, cloud and wind time, so an animation can start from the same moment every time. */
+  public getClocks() {
+    return {
+      sky: this.skyClockSec,
+      cloud: this.cloudClockSec,
+      wind: this.windClockSec,
+      offsetX: this.cloudOffset.x,
+      offsetY: this.cloudOffset.y,
+    };
+  }
+
+  public setClocks(c: ReturnType<ExteriorSystem['getClocks']>): void {
+    this.skyClockSec = c.sky;
+    this.cloudClockSec = c.cloud;
+    this.windClockSec = c.wind;
+    this.cloudOffset.x = c.offsetX;
+    this.cloudOffset.y = c.offsetY;
+  }
+
   public update(
     dt: number,
     settings: ExteriorSettings,
@@ -1846,10 +2003,12 @@ export class ExteriorSystem {
       this.skyUniforms.uSkyOverrideMix.value = 0.0;
     }
 
+    this.skyUniforms.uSkyGain.value.set(...getCinematicLook(timeOfDay).skyGain);
     this.skyUniforms.uSunDir.value.copy(sunDirVec);
     this.skyUniforms.uSunColor.value.set(sunColorHex);
     this.skyUniforms.uSunIntensity.value = sunDiscIntensity;
     this.skyUniforms.uSunDiscSize.value = mood.sunDiscSize;
+    this.skyUniforms.uNightMoon.value = timeOfDay === 'night' || timeOfDay === 'midnight' ? 1 : 0;
 
     this.skyUniforms.uCloudsEnabled.value = settings.sky.cloudsEnabled ? 1.0 : 0.0;
     this.skyUniforms.uCloudAmount.value = settings.sky.cloudAmount;
