@@ -18,12 +18,15 @@ import {
   ANIMATION_MIN_SEC,
   CUE_KINDS,
   CUE_LABELS,
+  EASE_AMOUNT_MAX,
   EASING_LABELS,
   ORBIT_LABELS,
   PATH_LABELS,
   ZOOM_MAX,
   ZOOM_MIN,
   createAnimation,
+  easeAmountFrom,
+  easeAmountMatters,
   moveKeyInOrder,
   newAnimationId,
   reframeKey,
@@ -350,6 +353,12 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                       onChange={(easing) => editKey(k.id, { easing })}
                     />
                   )}
+                  {easeAmountMatters(animation.keys, i) && (
+                    <EaseAmount
+                      value={k.easeAmount}
+                      onChange={(easeAmount) => editKey(k.id, { easeAmount })}
+                    />
+                  )}
                   {k.path === 'orbit' && (
                     <Choice<OrbitDirection>
                       label="回る向き"
@@ -438,6 +447,19 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   update((a) => ({ ...a, zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, easing } : x)) }))
                 }
               />
+              {z.easing !== 'linear' && (
+                <div className="mt-2">
+                  <EaseAmount
+                    value={z.easeAmount}
+                    onChange={(easeAmount) =>
+                      update((a) => ({
+                        ...a,
+                        zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, easeAmount } : x)),
+                      }))
+                    }
+                  />
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -579,6 +601,37 @@ function Choice<T extends string>({
     </label>
   );
 }
+
+/** How pronounced the easing is: 0% = steady speed, 100% = as usual. */
+const EaseAmount: React.FC<{ value: number | undefined; onChange: (value: number | undefined) => void }> = ({
+  value = 1,
+  onChange,
+}) => {
+  const percent = Math.round(value * 100);
+  const set = (p: number) => onChange(easeAmountFrom(p / 100).easeAmount);
+  return (
+    <div className="col-span-2">
+      <div className="flex items-center justify-between text-[10px] text-zinc-400">
+        <span>イージングの度合い（標準 100）</span>
+        <NumberField label="イージングの度合いの数値" unit="%" value={percent} min={0} max={EASE_AMOUNT_MAX * 100} onCommit={set} />
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-400">
+        <span className="shrink-0">一定</span>
+        <input
+          type="range"
+          aria-label="イージングの度合い"
+          className="studio-slider min-w-0"
+          min={0}
+          max={EASE_AMOUNT_MAX * 100}
+          step={5}
+          value={percent}
+          onChange={(e) => set(parseFloat(e.target.value))}
+        />
+        <span className="shrink-0">強い</span>
+      </div>
+    </div>
+  );
+};
 
 // Room outline seen from above (m): windows on the left, chalkboard at the top.
 const ROOM_HALF_X = 4.8;

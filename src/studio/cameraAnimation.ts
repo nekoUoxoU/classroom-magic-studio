@@ -41,6 +41,8 @@ export interface CameraKey {
   /** How the camera travels from this key to the next one. */
   path: CameraPathKind;
   easing: CameraEasing;
+  /** How strongly the easing works; see EASE_AMOUNT_MAX. Missing = 1. */
+  easeAmount?: number;
   orbitDirection: OrbitDirection;
 }
 
@@ -53,6 +55,7 @@ export interface ZoomMove {
   zoom: number;
   /** 'auto' starts and stops gently. */
   easing: CameraEasing;
+  easeAmount?: number;
 }
 
 export type CueKind =
@@ -104,6 +107,8 @@ export interface CameraSample {
 
 export const ANIMATION_MIN_SEC = 1;
 export const ANIMATION_MAX_SEC = 300;
+/** 0 = no easing (steady speed), 1 = the usual one, 2 = far more pronounced. */
+export const EASE_AMOUNT_MAX = 2;
 export const ZOOM_MIN = 0.4;
 export const ZOOM_MAX = 6;
 /** Two keys are never closer than this (s). */
@@ -197,25 +202,41 @@ function easedProgress(u: number, startSpeed: number, endSpeed: number): number 
   return startSpeed * (u3 - 2 * u2 + u) + (3 * u2 - 2 * u3) + endSpeed * (u3 - u2);
 }
 
+const fromRest = (u: number, power: number) => u ** power;
+const toRest = (u: number, power: number) => 1 - (1 - u) ** power;
+const bothRest = (u: number, power: number) =>
+  u < 0.5 ? (2 * u) ** power / 2 : 1 - (2 * (1 - u)) ** power / 2;
+
 /** Progress 0..1 at u for an easing that does not depend on the moves beside it. */
-function easeProgress(easing: CameraEasing, u: number): number {
+function easeProgress(easing: CameraEasing, u: number, amount = 1): number {
+  if (easing === 'linear') return u;
+  let usual: number;
+  let pronounced: number;
   switch (easing) {
     case 'strongIn':
-      return u ** 4;
+      [usual, pronounced] = [fromRest(u, 4), fromRest(u, 10)];
+      break;
     case 'strongOut':
-      return 1 - (1 - u) ** 4;
+      [usual, pronounced] = [toRest(u, 4), toRest(u, 10)];
+      break;
     case 'strongInOut':
-      return u < 0.5 ? 8 * u ** 4 : 1 - 8 * (1 - u) ** 4;
-    case 'linear':
-      return u;
+      [usual, pronounced] = [bothRest(u, 4), bothRest(u, 10)];
+      break;
     case 'easeIn':
-      return easedProgress(u, 0, 1);
+      [usual, pronounced] = [easedProgress(u, 0, 1), fromRest(u, 4)];
+      break;
     case 'easeOut':
-      return easedProgress(u, 1, 0);
+      [usual, pronounced] = [easedProgress(u, 1, 0), toRest(u, 4)];
+      break;
     default:
-      return easedProgress(u, 0, 0);
+      [usual, pronounced] = [easedProgress(u, 0, 0), bothRest(u, 4)];
   }
+  return amount <= 1 ? lerp(u, usual, amount) : lerp(usual, pronounced, amount - 1);
 }
+
+const amountOf = (k: { easeAmount?: number }) => k.easeAmount ?? 1;
+/** What is left of the full speed where 'auto' starts or stops (0 = from a standstill). */
+const speedAtRest = (k: { easeAmount?: number }) => 1 - Math.min(1, amountOf(k));
 
 /**
  * Velocity (per second) through a key for a curve with an easing of its own: the time-weighted
@@ -294,6 +315,16 @@ function splineSpeeds(
   return right;
 }
 
+/** `splineSpeeds` with ends given as a speed, as left free, or as a share of the free speed. */
+type CurveEnd = { speed: number } | { share: number };
+const FREE: CurveEnd = { share: 1 };
+function curveSpeeds(times: number[], values: number[], start: CurveEnd, end: CurveEnd): number[] {
+  const free = splineSpeeds(times, values, null, null);
+  const speed = (e: CurveEnd, own: number) =>
+    'speed' in e ? e.speed : e.share === 1 ? null : e.share * own;
+  return splineSpeeds(times, values, speed(start, free[0]), speed(end, free[free.length - 1]));
+}
+
 /** Keeps the curve from swinging past a value or running backwards between two knots. */
 function limitSpeeds(times: number[], values: number[], speeds: number[]): number[] {
   return speeds.map((speed, i) => {
@@ -331,13 +362,15 @@ function sampleOrbitMovement(keys: CameraKey[], from: number, to: number, time: 
         orbitTurn(spheres[i - 1].azimuth, spheres[i].azimuth, run[i - 1].orbitDirection),
     );
   }
-  const start = run[0].easing === 'auto' && restsBeside(keys, from, -1) ? 0 : null;
-  const end = run[run.length - 2].easing === 'auto' && restsBeside(keys, to, 1) ? 0 : null;
+  const endAt = (n: number, side: -1 | 1, move: CameraKey): CurveEnd =>
+    move.easing === 'auto' && restsBeside(keys, n, side) ? { share: speedAtRest(move) } : FREE;
+  const start = endAt(from, -1, run[0]);
+  const end = endAt(to, 1, run[run.length - 2]);
   let i = 0;
   while (times[i + 1] <= time) i++;
   const span = times[i + 1] - times[i];
   const at = (values: number[]) => {
-    const speeds = limitSpeeds(times, values, splineSpeeds(times, values, start, end));
+    const speeds = limitSpeeds(times, values, curveSpeeds(times, values, start, end));
     const u = (time - times[i]) / span;
     return hermiteValue(values[i], values[i + 1], speeds[i], speeds[i + 1], u, span);
   };
@@ -383,14 +416,18 @@ function sampleCurve(
   const run = keys.slice(from, to + 1);
   const times = run.map((k) => k.time);
   const points = run.map(pick);
-  const speedAt = (n: number, side: -1 | 1, easing: CameraEasing): Vec3 | null => {
-    if (restsBeside(keys, n, side)) return easing === 'auto' ? [0, 0, 0] : null;
-    return neighbourVelocity(keys, n, side, pick);
+  const endAt = (n: number, side: -1 | 1, move: CameraKey) => {
+    if (restsBeside(keys, n, side)) {
+      const end = move.easing === 'auto' ? { share: speedAtRest(move) } : FREE;
+      return () => end;
+    }
+    const velocity = neighbourVelocity(keys, n, side, pick);
+    return (axis: number): CurveEnd => ({ speed: velocity[axis] });
   };
-  const start = speedAt(from, -1, run[0].easing);
-  const end = speedAt(to, 1, run[run.length - 2].easing);
+  const start = endAt(from, -1, run[0]);
+  const end = endAt(to, 1, run[run.length - 2]);
   const perAxis = [0, 1, 2].map((c) =>
-    splineSpeeds(times, points.map((p) => p[c]), start && start[c], end && end[c]),
+    curveSpeeds(times, points.map((p) => p[c]), start(c), end(c)),
   );
   const speed = (n: number): Vec3 => {
     const v: Vec3 = [perAxis[0][n], perAxis[1][n], perAxis[2][n]];
@@ -414,7 +451,7 @@ function straightProgress(keys: CameraKey[], i: number, u: number): number {
     (keys[n + 1].time - keys[n].time);
   const own = pace(i);
   const edge = (n: number, side: -1 | 1) => {
-    if (restsBeside(keys, n, side)) return keys[i].easing === 'auto' ? 0 : 1;
+    if (restsBeside(keys, n, side)) return keys[i].easing === 'auto' ? speedAtRest(keys[i]) : 1;
     const other = side < 0 ? n - 1 : n;
     if (keys[other].path !== 'straight' || !flows(keys[other]) || own < 1e-6) return 1;
     return Math.min((own + pace(other)) / 2, 2.5 * own, 2.5 * pace(other)) / own;
@@ -451,6 +488,14 @@ export function isSameFraming(a: CameraKey, b: CameraKey): boolean {
   );
 }
 
+/** The amount changes something on the move from key i: 'auto' only eases where the camera rests. */
+export function easeAmountMatters(keys: CameraKey[], i: number): boolean {
+  const a = keys[i];
+  const b = keys[i + 1];
+  if (!b || a.path === 'cut' || a.easing === 'linear' || isSameFraming(a, b)) return false;
+  return a.easing !== 'auto' || restsBeside(keys, i, -1) || restsBeside(keys, i + 1, 1);
+}
+
 /** Camera path at `time` without the zoom track. Null when there is no key yet. */
 export function samplePath(
   animation: Pick<CameraAnimation, 'keys'>,
@@ -475,19 +520,27 @@ export function samplePath(
   if (a.path === 'cut') return still(a);
 
   const span = b.time - a.time;
-  const u = (time - a.time) / span;
+  let u = (time - a.time) / span;
   if (isSameFraming(a, b)) return still(a);
+  const startsStill = a.easing === 'auto' && restsBeside(keys, i, -1);
+  const stops = a.easing === 'auto' && restsBeside(keys, i + 1, 1);
+  if (amountOf(a) > 1 && (startsStill || stops)) {
+    // Lingers at the standstill; where the camera moves on, the speed stays as it is.
+    u = lerp(u, easedProgress(u, startsStill ? 0 : 1, stops ? 0 : 1), amountOf(a) - 1);
+    time = a.time + u * span;
+    if (time >= b.time) return still(b); // rounding, just before the end
+  }
   const flowing = flows(a);
   if (a.path === 'orbit' && flowing) return sampleOrbitMovement(keys, ...movementOf(keys, i), time);
 
   const p = !flowing
-    ? easeProgress(a.easing, u)
+    ? easeProgress(a.easing, u, amountOf(a))
     : a.path === 'straight'
       ? straightProgress(keys, i, u)
       : easedProgress(
           u,
-          a.easing === 'auto' && restsBeside(keys, i, -1) ? 0 : 1,
-          a.easing === 'auto' && restsBeside(keys, i + 1, 1) ? 0 : 1,
+          startsStill ? speedAtRest(a) : 1,
+          stops ? speedAtRest(a) : 1,
         );
   const fov = lerp(a.fov, b.fov, p);
 
@@ -544,7 +597,7 @@ export function sampleZoom(zooms: ZoomMove[], time: number): number {
     if (time < z.time) break;
     const until = Math.min(time, zooms[i + 1]?.time ?? Number.POSITIVE_INFINITY);
     const u = z.duration > 0 ? (until - z.time) / z.duration : 1;
-    value = lerp(value, Math.log2(z.zoom), easeProgress(z.easing, clamp(u, 0, 1)));
+    value = lerp(value, Math.log2(z.zoom), easeProgress(z.easing, clamp(u, 0, 1), amountOf(z)));
   }
   return Math.pow(2, value);
 }
@@ -790,7 +843,7 @@ const BACKWARDS: Partial<Record<CameraEasing, CameraEasing>> = {
 };
 const OTHER_WAY: Record<OrbitDirection, OrbitDirection> = { short: 'short', left: 'right', right: 'left' };
 
-type Move = Pick<CameraKey, 'path' | 'easing' | 'orbitDirection'>;
+type Move = Pick<CameraKey, 'path' | 'easing' | 'easeAmount' | 'orbitDirection'>;
 
 /** The move from keys[from] to keys[to] that stays closest to the way the route takes between them. */
 function moveAlongRoute(keys: CameraKey[], from: number, to: number): Move {
@@ -813,7 +866,8 @@ function moveAlongRoute(keys: CameraKey[], from: number, to: number): Move {
       if (!anyWay && Math.abs(turn) > 0.02) orbitDirection = turn > 0 !== back ? 'left' : 'right';
     }
   }
-  return { path, easing, orbitDirection };
+  const easeAmount = steps.every((k) => k.easeAmount === steps[0].easeAmount) ? steps[0].easeAmount : 1;
+  return { path, easing, ...easeAmountFrom(easeAmount ?? 1), orbitDirection };
 }
 
 /** Keys as they are passed: a picture that is held still (two or more equal keys) is one stop. */
@@ -853,7 +907,8 @@ export function moveKeyInOrder(
     for (const i of stop) moved.push({ ...keys[i], time: roundTime(time + keys[i].time - start) });
     time += keys[end].time - start;
     if (n === order.length - 1) return;
-    Object.assign(moved[moved.length - 1], moveAlongRoute(keys, end, order[n + 1][0]));
+    const { easeAmount: _old, ...key } = moved[moved.length - 1];
+    moved[moved.length - 1] = { ...key, ...moveAlongRoute(keys, end, order[n + 1][0]) };
     const before = stops[n];
     time += keys[stops[n + 1][0]].time - keys[before[before.length - 1]].time;
   });
@@ -924,6 +979,10 @@ const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T)
 const records = (v: unknown): Array<Record<string, unknown>> =>
   Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [];
 
+/** Only written down where it is not the usual one. */
+export const easeAmountFrom = (v: unknown): { easeAmount?: number } =>
+  isNum(v) && v !== 1 ? { easeAmount: clamp(v, 0, EASE_AMOUNT_MAX) } : {};
+
 /** Reads saved data; broken entries are dropped instead of breaking the app. */
 export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -947,6 +1006,7 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
         fov: isNum(k.fov) ? clamp(k.fov, 10, 100) : 40,
         path: oneOf(k.path, Object.keys(PATH_LABELS) as CameraPathKind[], 'smooth'),
         easing: oneOf(k.easing, Object.keys(EASING_LABELS) as CameraEasing[], 'auto'),
+        ...easeAmountFrom(k.easeAmount),
         orbitDirection: oneOf(k.orbitDirection, Object.keys(ORBIT_LABELS) as OrbitDirection[], 'short'),
       })),
     zooms: records(r.zooms)
@@ -957,6 +1017,7 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
         duration: isNum(z.duration) ? z.duration : 1.5,
         zoom: z.zoom as number,
         easing: oneOf(z.easing, Object.keys(EASING_LABELS) as CameraEasing[], 'auto'),
+        ...easeAmountFrom(z.easeAmount),
       })),
     cues: records(r.cues)
       .filter((c) => isNum(c.time) && CUE_KINDS.includes(c.kind as CueKind))
