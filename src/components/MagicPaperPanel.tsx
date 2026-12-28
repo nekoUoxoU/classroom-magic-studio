@@ -1256,6 +1256,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
             />
             <MiniToggle
+              id="toggle-ember-streak"
+              label="線の火花にする"
+              description="丸い火の粉の代わりに、細く明るい筋の火花が速く散ってすぐ消えます"
+              checked={magic.emberStreakEnabled === true}
+              onChange={(v) => onUpdateMagic({ emberStreakEnabled: v })}
+            />
+            <MiniToggle
               id="toggle-ember-rim"
               label="火の粉のまわりを少し暗くする"
               description="芯のまわりの薄い暗い縁。明るい紙の上（真上から）で見やすくなります"
