@@ -186,3 +186,11 @@ test('flash size: default 1, clamped, old settings without it get 1', () => {
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { flashSize: 9 }).flashSize, 2.5);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { flashSize: 0 }).flashSize, 0.3);
 });
+
+test('ember pop toggle: on by default, old saves read as on', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberPopEnabled, true);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberPopEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberPopEnabled, true);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberPopEnabled: false }).emberPopEnabled, false);
+});

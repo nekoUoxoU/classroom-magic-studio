@@ -1182,6 +1182,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
             />
+            <MiniToggle
+              id="toggle-ember-pop"
+              label="生まれた直後に一瞬強く光る"
+              description="出た直後の約0.3秒だけ明るくなります"
+              checked={magic.emberPopEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberPopEnabled: v })}
+            />
           </div>
 
           {/* Playback Controls: 再生 / 停止 / 最初から再生 */}

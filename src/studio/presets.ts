@@ -500,6 +500,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     flashSize: 1,
     bloomEmberBrightness: 7,
     bloomEmberShare: 1,
+    emberPopEnabled: true,
   },
   environment: {
     timeOfDay: 'evening',

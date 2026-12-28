@@ -1064,6 +1064,7 @@ export class RitualPaperRig {
     this.emberMaterial.uniforms.uHotGlow.value = computeBloomEmberGlowBoost(settings.bloomEmberBrightness);
     const pool = this.sparkPool;
     const shape = this.emberShape;
+    const popOn = settings.emberPopEnabled !== false;
     let count = 0;
     for (let i = 0; i < pool.capacity; i++) {
       if (!isSparkAlive(pool, i)) {
@@ -1072,7 +1073,7 @@ export class RitualPaperRig {
       }
       const t = sparkAgeNorm(pool, i);
       const b =
-        (computeEmberBrightness(t, pool.seed[i], pool.age[i]) + computeEmberPop(pool.age[i])) *
+        (computeEmberBrightness(t, pool.seed[i], pool.age[i]) + (popOn ? computeEmberPop(pool.age[i]) : 0)) *
         pool.shape[i * 4 + 2];
       shape[i * 4] = pool.shape[i * 4] * computeEmberSizeFactor(t);
       // Flame-like waver of the glow around the core (slow, per ember).

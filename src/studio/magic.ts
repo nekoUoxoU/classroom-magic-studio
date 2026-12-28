@@ -348,6 +348,7 @@ export function clampMagicSettings(
     sparkAmount: sanitizeSparkAmount(patch.sparkAmount ?? prev.sparkAmount),
     flashSize: sanitizeFlashSize(patch.flashSize ?? prev.flashSize),
     bloomEmberBrightness: sanitizeBloomEmberBrightness(patch.bloomEmberBrightness ?? prev.bloomEmberBrightness),
+    emberPopEnabled: (patch.emberPopEnabled ?? prev.emberPopEnabled) !== false,
     bloomEmberShare: sanitizeBloomEmberShareScale(patch.bloomEmberShare ?? prev.bloomEmberShare),
   };
 }
