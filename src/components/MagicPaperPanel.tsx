@@ -25,6 +25,8 @@ import {
   BLOOM_EMBER_BRIGHTNESS_MIN,
   BLOOM_EMBER_SHARE_SCALE_MAX,
   EMBER_CANDLE_GLOW_MAX,
+  EMBER_SIZE_MAX,
+  EMBER_SIZE_MIN,
   EMBER_TRAIL_MAX,
   SPARK_AMOUNT_MAX,
   computeHotEmberShare,
@@ -1209,6 +1211,20 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
+            />
+            <NumericSlider
+              id="slider-ember-size"
+              label="火の粉の大きさ"
+              size="md"
+              decimals={2}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.emberSize}
+              value={magic.emberSize ?? 1}
+              min={EMBER_SIZE_MIN}
+              max={EMBER_SIZE_MAX}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ emberSize: v })}
             />
             <NumericSlider
               id="slider-bloom-ember-brightness"

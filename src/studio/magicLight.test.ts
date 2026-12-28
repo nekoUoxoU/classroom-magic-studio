@@ -221,3 +221,12 @@ test('ember stagger toggle: on by default, old saves read as on', () => {
   assert.equal(clampMagicSettings(old as MagicSettings, {}).emberStaggerEnabled, true);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberStaggerEnabled: false }).emberStaggerEnabled, false);
 });
+
+test('ember size: default 1, clamped 0.3 - 3', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberSize, 1);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberSize;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberSize, 1);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSize: 9 }).emberSize, 3);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSize: 0 }).emberSize, 0.3);
+});

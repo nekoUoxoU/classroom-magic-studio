@@ -56,6 +56,14 @@ export function sanitizeBloomEmberShareScale(value: number | undefined): number 
   return clamp(value, 0, BLOOM_EMBER_SHARE_SCALE_MAX);
 }
 
+/** Overall ember size multiplier (0.3 - 3, default 1); on screen only, the sim is unchanged. */
+export const EMBER_SIZE_MIN = 0.3;
+export const EMBER_SIZE_MAX = 3;
+export function sanitizeEmberSize(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, EMBER_SIZE_MIN, EMBER_SIZE_MAX);
+}
+
 /** Motion-trail length multiplier (0 = none, default 1, up to 2). */
 export const EMBER_TRAIL_MAX = 2;
 export function sanitizeEmberTrail(value: number | undefined): number {
