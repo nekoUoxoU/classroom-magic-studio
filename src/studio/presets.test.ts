@@ -30,7 +30,7 @@ test('all six time-of-day presets (魔界 last) exist with distinct lighting and
   assert.deepEqual(TIME_OF_DAY_ORDER, ['morning', 'day', 'evening', 'night', 'midnight', 'makai']);
   const skyColors = new Set<string>();
   for (const tod of TIME_OF_DAY_ORDER) {
-    const preset = getEnvironmentPreset(tod);
+    const preset = getEnvironmentPreset({ timeOfDay: tod });
     assert.equal(preset.id, tod);
     assert.ok(preset.sunIntensity > 0);
     assert.ok(preset.skyTopColor.startsWith('#'));

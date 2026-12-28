@@ -1,5 +1,5 @@
-import type { LightingSettings, QualityPreset, TimeOfDay } from './types';
-import { TIME_OF_DAY_PRESETS, clamp } from './presets';
+import type { EnvironmentSettings, LightingSettings, QualityPreset } from './types';
+import { clamp, getEnvironmentPreset } from './presets';
 
 export interface QualityTierConfig {
   id: QualityPreset;
@@ -96,7 +96,7 @@ export function computeSunPosition(
 }
 
 export function getTimeOfDayLightingPatch(
-  tod: TimeOfDay,
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
 ): Pick<
   LightingSettings,
   | 'sunIntensity'
@@ -106,7 +106,7 @@ export function getTimeOfDayLightingPatch(
   | 'volumetricColor'
   | 'volumetricIntensity'
 > {
-  const preset = TIME_OF_DAY_PRESETS[tod] ?? TIME_OF_DAY_PRESETS.evening;
+  const preset = getEnvironmentPreset(environment);
   return {
     sunIntensity: preset.sunIntensity,
     sunColor: preset.sunColor,

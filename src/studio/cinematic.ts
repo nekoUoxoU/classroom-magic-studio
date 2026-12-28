@@ -1,4 +1,4 @@
-import type { CameraSettings, SceneSettings, TimeOfDay } from './types';
+import type { CameraSettings, EnvironmentSettings, SceneSettings, TimeOfDay } from './types';
 
 /**
  * Extra light / grading of a time of day, on top of its TimeOfDayPreset. Multipliers act on
@@ -57,8 +57,54 @@ export const SUNBEAM_MORNING_LOOK: CinematicLook = {
   vignette: 0.2,
 };
 
-export function getCinematicLook(timeOfDay: TimeOfDay): CinematicLook {
-  return timeOfDay === 'morning' ? SUNBEAM_MORNING_LOOK : NEUTRAL_LOOK;
+/** 夜明けの青と金: deep blue shade against a pale gold sun just above the horizon. */
+export const DAWN_MORNING_LOOK: CinematicLook = {
+  ...SUNBEAM_MORNING_LOOK,
+  sunGain: 3,
+  skyGain: [2.1, 1.85, 1.95],
+  exposureGain: 1.42,
+  dustGain: 1.3,
+  shaftGain: 2.2,
+  shadowTint: [0.82, 0.98, 1.2],
+  highlightTint: [1.03, 1, 0.97],
+  vignette: 0.3,
+};
+
+/** 木漏れ日: a higher, brighter sun through leaves. */
+export const LEAFY_MORNING_LOOK: CinematicLook = {
+  ...SUNBEAM_MORNING_LOOK,
+  sunGain: 1.6,
+  skyGain: [2.2, 2.3, 2.1],
+  exposureGain: 1.4,
+  shaftGain: 3,
+  shadowTint: [0.95, 1.02, 0.98],
+  highlightTint: [1, 1, 1],
+  vignette: 0.15,
+};
+
+export interface MorningStyle {
+  dawn: boolean;
+  leaves: boolean;
+}
+
+export function resolveMorningStyle(
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
+): MorningStyle {
+  const morning = environment.timeOfDay === 'morning';
+  return {
+    dawn: morning && environment.morningDawn === true,
+    leaves: morning && environment.morningLeaves === true,
+  };
+}
+
+/** With both switches on, the colours are the dawn's and the leaves split its beams. */
+export function getCinematicLook(
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
+): CinematicLook {
+  if (environment.timeOfDay !== 'morning') return NEUTRAL_LOOK;
+  const style = resolveMorningStyle(environment);
+  if (style.dawn) return DAWN_MORNING_LOOK;
+  return style.leaves ? LEAFY_MORNING_LOOK : SUNBEAM_MORNING_LOOK;
 }
 
 type CurtainPair = Pick<SceneSettings, 'curtainOpenness' | 'curtainBlackout'>;
