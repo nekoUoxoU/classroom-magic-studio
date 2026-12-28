@@ -7,6 +7,7 @@ import {
   REAR_EQUIPMENT_RECTS,
   type BulletinNoticeSpec,
 } from '../studio/schoolProps';
+import { createNoticeBacking, NOTICE_SHEET_Z } from './noticeSheet';
 import {
   configurePropTexture,
   createCorkBoardTextures,
@@ -143,6 +144,7 @@ export function buildRearClassroomEquipment(
   for (const bx of [-bw * 0.38, 0, bw * 0.38]) {
     const br = new THREE.Mesh(bracketGeo, aluminumFrameMat);
     br.position.set(bx, bh / 2 + 0.008, 0.009);
+    br.receiveShadow = true;
     rearBulletinBoardGroup.add(br);
   }
 
@@ -177,6 +179,7 @@ export function buildRearClassroomEquipment(
     head.rotation.x = Math.PI / 2;
     head.position.z = 0.008;
     head.castShadow = true;
+    head.receiveShadow = true;
     pGroup.add(head);
     parent.add(pGroup);
   };
@@ -197,7 +200,7 @@ export function buildRearClassroomEquipment(
       const vDown = Math.max(0, 0.5 - vy / spec.height);
       const cornerLift =
         Math.pow(vDown, 1.8) * (0.0012 + 0.0028 * Math.abs(u - 0.5) * 2);
-      posAttr.setZ(vi, cornerLift + 0.0012);
+      posAttr.setZ(vi, cornerLift + NOTICE_SHEET_Z);
     }
     paperGeo.computeVertexNormals();
 
@@ -220,13 +223,7 @@ export function buildRearClassroomEquipment(
     paperMesh.receiveShadow = true;
     sheetGroup.add(paperMesh);
 
-    const backing = new THREE.Mesh(
-      track(new THREE.BoxGeometry(spec.width, spec.height, 0.0014)),
-      track(new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.92 })),
-    );
-    backing.position.z = 0.0004;
-    backing.castShadow = true;
-    sheetGroup.add(backing);
+    sheetGroup.add(createNoticeBacking(spec.width, spec.height, track));
 
     if (spec.dualPin) {
       addPin(sheetGroup, -spec.width * 0.36, spec.height * 0.42, 0.0016, spec.pinStyle);

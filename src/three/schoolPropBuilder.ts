@@ -5,6 +5,7 @@ import {
   type BulletinNoticeSpec,
   type NoticeTemplateKind,
 } from '../studio/schoolProps';
+import { createNoticeBacking, NOTICE_SHEET_Z } from './noticeSheet';
 import { heightCanvasToNormalTexture, type TextureBundle } from './textures';
 
 export interface SchoolPropsRig {
@@ -1156,6 +1157,7 @@ export function buildFrontWallSchoolProps(
     head.rotation.x = Math.PI / 2;
     head.position.z = 0.008;
     head.castShadow = true;
+    head.receiveShadow = true;
     pinGroup.add(head);
     parent.add(pinGroup);
   };
@@ -1185,7 +1187,7 @@ export function buildFrontWallSchoolProps(
       const vDown = Math.max(0, 0.5 - vy / spec.height); // 0 (top) .. 1 (bottom)
       const cornerLift =
         Math.pow(vDown, 1.8) * (0.0012 + 0.0028 * Math.abs(u - 0.5) * 2);
-      posAttr.setZ(vi, cornerLift + 0.0012);
+      posAttr.setZ(vi, cornerLift + NOTICE_SHEET_Z);
     }
     paperGeo.computeVertexNormals();
 
@@ -1208,13 +1210,7 @@ export function buildFrontWallSchoolProps(
     sheetGroup.add(sheetMesh);
 
     // Subtle paper edge shadow bevel backing
-    const backLip = new THREE.Mesh(
-      track(new THREE.BoxGeometry(spec.width, spec.height, 0.0014)),
-      track(new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.92 })),
-    );
-    backLip.position.z = 0.0004;
-    backLip.castShadow = true;
-    sheetGroup.add(backLip);
+    sheetGroup.add(createNoticeBacking(spec.width, spec.height, track));
 
     if (spec.dualPin) {
       addPinOrMagnet(
