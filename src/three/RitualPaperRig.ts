@@ -57,6 +57,10 @@ import {
   computeEmberBrightness,
   computeEmberSizeFactor,
   computeHotEmberShare,
+  computeBloomEmberGlowBoost,
+  sanitizeBloomEmberBrightness,
+  BLOOM_EMBER_BRIGHTNESS_DEFAULT,
+  computeEmberPop,
   sanitizeFlashSize,
   computeSparkBurstCount,
   countLiveSparks,
@@ -846,6 +850,8 @@ export class RitualPaperRig {
         uViewportH: { value: 1080 },
         uIntensity: { value: EMBER_INTENSITY },
         uHotShare: { value: computeHotEmberShare(undefined) },
+        uHotCore: { value: BLOOM_EMBER_BRIGHTNESS_DEFAULT },
+        uHotGlow: { value: computeBloomEmberGlowBoost(undefined) },
       },
       vertexShader: EMBER_VERTEX_SHADER,
       fragmentShader: EMBER_FRAGMENT_SHADER,
@@ -1053,7 +1059,9 @@ export class RitualPaperRig {
     this.emberField.radius = circleRadius;
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
-    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount);
+    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
+    this.emberMaterial.uniforms.uHotCore.value = sanitizeBloomEmberBrightness(settings.bloomEmberBrightness);
+    this.emberMaterial.uniforms.uHotGlow.value = computeBloomEmberGlowBoost(settings.bloomEmberBrightness);
     const pool = this.sparkPool;
     const shape = this.emberShape;
     let count = 0;
@@ -1063,7 +1071,9 @@ export class RitualPaperRig {
         continue;
       }
       const t = sparkAgeNorm(pool, i);
-      const b = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
+      const b =
+        (computeEmberBrightness(t, pool.seed[i], pool.age[i]) + computeEmberPop(pool.age[i])) *
+        pool.shape[i * 4 + 2];
       shape[i * 4] = pool.shape[i * 4] * computeEmberSizeFactor(t);
       // Flame-like waver of the glow around the core (slow, per ember).
       const s = pool.seed[i] * 40;
@@ -1728,6 +1738,8 @@ varying float vWaver;
 varying vec3 vForm;
 varying float vGrow;
 varying float vTop;
+uniform float uHotCore;
+uniform float uHotGlow;
 varying float vHot;
 void main() {
   float d2 = dot(vUv, vUv);
@@ -1745,8 +1757,8 @@ void main() {
   float core = 1.0 - smoothstep(cr * 0.75, cr, d);
   // Hot ones: much brighter core (well over the bloom threshold, a bright red-orange halo)
   // and a stronger glow; green kept a little lower so tone mapping does not turn them white.
-  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, 7.0, vHot);
-  vec3 col = vColor * 0.42 * glow * mix(1.0, 1.8, vHot) + coreCol * core;
+  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, uHotCore, vHot);
+  vec3 col = vColor * 0.42 * glow * mix(1.0, uHotGlow, vHot) + coreCol * core;
   // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
   // off from bright paper (a little stronger in the top view).
   float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));

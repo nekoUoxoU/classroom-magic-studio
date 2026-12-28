@@ -380,6 +380,8 @@ export interface MagicSettings {
   flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
   sparkAmount: number; // 0 - 5 (default 1 = 72 sparks per press)
   flashSize: number; // 0.3 - 2.5 (default 1): size of the flash glow on the paper
+  bloomEmberBrightness: number; // 1 - 15 (default 7): core brightness of bloom embers (x normal)
+  bloomEmberShare: number; // 0 - 3 (default 1): multiplier on the automatic bloom-ember share
 }
 
 export interface EnvironmentSettings {

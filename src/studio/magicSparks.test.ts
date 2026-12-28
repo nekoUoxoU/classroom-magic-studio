@@ -240,3 +240,24 @@ test('pressing again keeps the earlier embers (default and maximum amount)', asy
     });
   }
 });
+
+test('embers pop brightly just after birth, then settle', async () => {
+  const { computeEmberPop } = await import('./magicSparks');
+  assert.equal(computeEmberPop(0), 0);
+  assert.ok(computeEmberPop(0.03) > 1.2);
+  assert.ok(computeEmberPop(0.5) < 0.05);
+  assert.equal(computeEmberPop(NaN), 0);
+});
+
+test('bloom ember brightness and share settings', async () => {
+  const m = await import('./magicSparks');
+  assert.equal(m.sanitizeBloomEmberBrightness(undefined), 7);
+  assert.equal(m.sanitizeBloomEmberBrightness(99), 15);
+  assert.equal(m.sanitizeBloomEmberBrightness(0), 1);
+  assert.ok(Math.abs(m.computeBloomEmberGlowBoost(7) - 1.8) < 1e-12);
+  assert.equal(m.computeBloomEmberGlowBoost(1), 1);
+  assert.ok(Math.abs(m.computeHotEmberShare(1, 2) - 0.4) < 1e-12);
+  assert.equal(m.computeHotEmberShare(1, 0), 0);
+  assert.equal(m.computeHotEmberShare(0, 3), 1);
+  assert.ok(Math.abs(m.computeHotEmberShare(1, undefined) - 0.2) < 1e-12);
+});

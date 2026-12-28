@@ -1,7 +1,13 @@
 import { resolveMagicBurnColorId } from './magicBurnPalette';
 import { DESK_DIMENSIONS, clamp } from './presets';
 import { sanitizeCircleLightIntensity } from './magicLight';
-import { sanitizeFlashSize, sanitizeFlashStrength, sanitizeSparkAmount } from './magicSparks';
+import {
+  sanitizeBloomEmberBrightness,
+  sanitizeBloomEmberShareScale,
+  sanitizeFlashSize,
+  sanitizeFlashStrength,
+  sanitizeSparkAmount,
+} from './magicSparks';
 import { clampSpinSettings } from './magicSpin';
 import {
   PAPER_IMAGE_OFFSET_LIMIT,
@@ -341,6 +347,8 @@ export function clampMagicSettings(
     flashStrength: sanitizeFlashStrength(patch.flashStrength ?? prev.flashStrength),
     sparkAmount: sanitizeSparkAmount(patch.sparkAmount ?? prev.sparkAmount),
     flashSize: sanitizeFlashSize(patch.flashSize ?? prev.flashSize),
+    bloomEmberBrightness: sanitizeBloomEmberBrightness(patch.bloomEmberBrightness ?? prev.bloomEmberBrightness),
+    bloomEmberShare: sanitizeBloomEmberShareScale(patch.bloomEmberShare ?? prev.bloomEmberShare),
   };
 }
 

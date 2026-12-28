@@ -38,6 +38,30 @@ export function sanitizeFlashSize(value: number | undefined): number {
   return clamp(value, FLASH_SIZE_MIN, FLASH_SIZE_MAX);
 }
 
+// Bloom embers (the few tiniest embers that glow past the bloom threshold).
+export const BLOOM_EMBER_BRIGHTNESS_MIN = 1;
+export const BLOOM_EMBER_BRIGHTNESS_MAX = 15;
+export const BLOOM_EMBER_BRIGHTNESS_DEFAULT = 7;
+export const BLOOM_EMBER_SHARE_SCALE_MAX = 3;
+
+/** Core brightness of bloom embers, x times a normal ember (1 - 15, default 7). */
+export function sanitizeBloomEmberBrightness(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return BLOOM_EMBER_BRIGHTNESS_DEFAULT;
+  return clamp(value, BLOOM_EMBER_BRIGHTNESS_MIN, BLOOM_EMBER_BRIGHTNESS_MAX);
+}
+
+/** Multiplier on the automatic bloom-ember share (0 - 3, default 1). */
+export function sanitizeBloomEmberShareScale(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, 0, BLOOM_EMBER_SHARE_SCALE_MAX);
+}
+
+/** Glow (halo) boost of bloom embers that goes with the core brightness: 1.8x at the default 7x. */
+export function computeBloomEmberGlowBoost(brightness: number | undefined): number {
+  const b = sanitizeBloomEmberBrightness(brightness);
+  return 1 + (0.8 * (b - 1)) / (BLOOM_EMBER_BRIGHTNESS_DEFAULT - 1);
+}
+
 export function sanitizeFlashStrength(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return FLASH_DEFAULT_STRENGTH;
   return clamp(value, 0, FLASH_STRENGTH_MAX);
@@ -56,7 +80,12 @@ export function computeSparkBurstCount(amount: number | undefined): number {
  * Share of the tiniest embers that burn hot enough for a touch of bloom: 20 % at the default
  * amount and above, rising to 40 % as the amount goes down to 0 (few embers stay visible).
  */
-export function computeHotEmberShare(amount: number | undefined): number {
+export function computeHotEmberShare(amount: number | undefined, shareScale?: number): number {
+  const k = sanitizeBloomEmberShareScale(shareScale);
+  return clamp(computeAutoHotEmberShare(amount) * k, 0, 1);
+}
+
+function computeAutoHotEmberShare(amount: number | undefined): number {
   const raw = sanitizeSparkAmount(amount);
   if (raw <= 1) return 0.4 - 0.2 * clamp(raw, 0, 1);
   // Above the default amount the share rises a little again (20% → 28% at the maximum).
@@ -375,6 +404,17 @@ export function computeEmberBrightness(ageNorm: number, seed: number, ageSec: nu
     0.18 * Math.sin(ageSec * (5 + seed * 6) + seed * 40) +
     0.12 * Math.sin(ageSec * (11 + seed * 7) + seed * 17);
   return rise * fade * twinkle;
+}
+
+/**
+ * Brief pop of light right after an ember is born (added to its brightness, on screen only;
+ * the lingering room light does not use it): up within 0.025 s, mostly gone by ~0.3 s.
+ */
+export const EMBER_POP_PEAK = 1.8;
+export const EMBER_POP_DECAY_SEC = 0.12;
+export function computeEmberPop(ageSec: number): number {
+  if (!(ageSec >= 0)) return 0;
+  return EMBER_POP_PEAK * Math.min(1, ageSec / 0.025) * Math.exp(-ageSec / EMBER_POP_DECAY_SEC);
 }
 
 /** Size factor 1 -> 0.6 as the ember cools. */

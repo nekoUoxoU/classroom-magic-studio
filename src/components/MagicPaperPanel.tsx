@@ -18,7 +18,14 @@ import {
   computePaperDimensions,
   isSupportedImageFile,
 } from '../studio/magic';
-import { SPARK_AMOUNT_MAX, computeSparkBurstCount } from '../studio/magicSparks';
+import {
+  BLOOM_EMBER_BRIGHTNESS_MAX,
+  BLOOM_EMBER_BRIGHTNESS_MIN,
+  BLOOM_EMBER_SHARE_SCALE_MAX,
+  SPARK_AMOUNT_MAX,
+  computeHotEmberShare,
+  computeSparkBurstCount,
+} from '../studio/magicSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
@@ -1150,6 +1157,30 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
+            />
+            <MiniSlider
+              id="slider-bloom-ember-brightness"
+              label="ブルームの明るさ"
+              valueText={`${(magic.bloomEmberBrightness ?? 7).toFixed(1)}倍`}
+              value={magic.bloomEmberBrightness ?? 7}
+              min={BLOOM_EMBER_BRIGHTNESS_MIN}
+              max={BLOOM_EMBER_BRIGHTNESS_MAX}
+              step={0.5}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ bloomEmberBrightness: v })}
+            />
+            <MiniSlider
+              id="slider-bloom-ember-share"
+              label="ブルームの割合"
+              valueText={`${(magic.bloomEmberShare ?? 1).toFixed(2)}倍（${Math.round(
+                computeHotEmberShare(magic.sparkAmount, magic.bloomEmberShare) * 100,
+              )}%）`}
+              value={magic.bloomEmberShare ?? 1}
+              min={0}
+              max={BLOOM_EMBER_SHARE_SCALE_MAX}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
             />
           </div>
 
