@@ -1,4 +1,4 @@
-import type { CameraSettings, EnvironmentSettings, SceneSettings, TimeOfDay } from './types';
+import type { CameraSettings, EnvironmentSettings, MorningSwitches, SceneSettings, TimeOfDay } from './types';
 
 /**
  * Extra light / grading of a time of day, on top of its TimeOfDayPreset. Multipliers act on
@@ -12,9 +12,30 @@ export interface CinematicLook {
   exposureGain: number;
   bloomGain: number;
   dustGain: number;
+  /** Candle flames: brighter, so they still glow in a sunlit room. */
+  flameGain: number;
   /** Light shafts: strength multiplier, phase floor / forward peak / anisotropy. */
   shaftGain: number;
   shaftPhase: [number, number, number];
+  /**
+   * Separation of the beams: above 1, thin haze darkens and full beams brighten around the
+   * mid level (1 = as measured). Needs shaftSmooth.
+   */
+  shaftContrast: number;
+  /** How fast shafts fade away from the windows (1 = as before, lower reaches further). */
+  shaftFalloff: number;
+  /** Splits wide shafts into soft separate rays, 0 - 1 (0 = even light). */
+  shaftRays: number;
+  /**
+   * Share of the shafts left when looking away from the sun, 0 - 1 (1 = same all around).
+   * With the light behind the camera they are a veil over the room, not beams.
+   */
+  shaftAway: number;
+  /**
+   * 0 - 1: how far shafts take on the colour and brightness of what they cross, so furniture
+   * is not washed out to white (0 = simply added). Needs shaftSmooth.
+   */
+  shaftBlend: number;
   /** Shafts are blurred along the dither pattern (0 / 1): needed once they are this strong. */
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
@@ -32,8 +53,14 @@ export const NEUTRAL_LOOK: CinematicLook = {
   exposureGain: 1,
   bloomGain: 1,
   dustGain: 1,
+  flameGain: 1,
   shaftGain: 1,
   shaftPhase: [0.11, 1.85, 0.62],
+  shaftContrast: 1,
+  shaftFalloff: 1,
+  shaftRays: 0,
+  shaftAway: 1,
+  shaftBlend: 0,
   shaftSmooth: false,
   highlightKnee: 0,
   shadowTint: [1, 1, 1],
@@ -42,14 +69,20 @@ export const NEUTRAL_LOOK: CinematicLook = {
 };
 
 /** 朝日の光芒: a low sun through half-drawn curtains, bright windows, the far side in shade. */
-export const SUNBEAM_MORNING_LOOK: CinematicLook = {
+const SOFT_SUNBEAM_LOOK: CinematicLook = {
   sunGain: 2.1,
   skyGain: [2.6, 2.45, 2.3],
   exposureGain: 1.25,
   bloomGain: 1.35,
   dustGain: 1.6,
+  flameGain: 1.5,
   shaftGain: 3.2,
   shaftPhase: [0.26, 1.5, 0.55],
+  shaftContrast: 1,
+  shaftFalloff: 1,
+  shaftRays: 0,
+  shaftAway: 0.08,
+  shaftBlend: 0,
   shaftSmooth: true,
   highlightKnee: 0.75,
   shadowTint: [0.95, 0.98, 1.06],
@@ -57,9 +90,9 @@ export const SUNBEAM_MORNING_LOOK: CinematicLook = {
   vignette: 0.2,
 };
 
-/** 夜明けの青と金: deep blue shade against a pale gold sun just above the horizon. */
-export const DAWN_MORNING_LOOK: CinematicLook = {
-  ...SUNBEAM_MORNING_LOOK,
+/** 夜明けの青と金: deep blue shade against pale gold sunlight. */
+const SOFT_DAWN_LOOK: CinematicLook = {
+  ...SOFT_SUNBEAM_LOOK,
   sunGain: 3,
   skyGain: [2.1, 1.85, 1.95],
   exposureGain: 1.42,
@@ -71,8 +104,8 @@ export const DAWN_MORNING_LOOK: CinematicLook = {
 };
 
 /** 木漏れ日: a higher, brighter sun through leaves. */
-export const LEAFY_MORNING_LOOK: CinematicLook = {
-  ...SUNBEAM_MORNING_LOOK,
+const SOFT_LEAFY_LOOK: CinematicLook = {
+  ...SOFT_SUNBEAM_LOOK,
   sunGain: 1.6,
   skyGain: [2.2, 2.3, 2.1],
   exposureGain: 1.4,
@@ -82,29 +115,117 @@ export const LEAFY_MORNING_LOOK: CinematicLook = {
   vignette: 0.15,
 };
 
+/**
+ * Each morning light without / with くっきりした光の筋: separate rays that reach deep into a
+ * slightly darker room.
+ */
+const MORNING_LOOKS = {
+  sunbeam: {
+    soft: SOFT_SUNBEAM_LOOK,
+    rays: {
+      ...SOFT_SUNBEAM_LOOK,
+      sunGain: 2.6,
+      exposureGain: 0.95,
+      shaftGain: 7,
+      shaftContrast: 2.1,
+      shaftFalloff: 0.4,
+      shaftRays: 1,
+      shaftBlend: 1,
+    },
+  },
+  dawn: {
+    soft: SOFT_DAWN_LOOK,
+    rays: {
+      ...SOFT_DAWN_LOOK,
+      sunGain: 3.6,
+      exposureGain: 1.15,
+      shaftGain: 3.9,
+      shaftContrast: 1.9,
+      shaftFalloff: 0.4,
+      shaftRays: 1,
+      shaftBlend: 1,
+    },
+  },
+  leafy: {
+    soft: SOFT_LEAFY_LOOK,
+    rays: {
+      ...SOFT_LEAFY_LOOK,
+      sunGain: 1.9,
+      exposureGain: 1.12,
+      shaftGain: 8,
+      shaftContrast: 1.8,
+      shaftFalloff: 0.4,
+      shaftRays: 0.5,
+      shaftBlend: 1,
+    },
+  },
+} satisfies Record<string, { soft: CinematicLook; rays: CinematicLook }>;
+
+export type MorningEnvironment = Pick<EnvironmentSettings, 'timeOfDay'> & MorningSwitches;
+
 export interface MorningStyle {
   dawn: boolean;
   leaves: boolean;
+  /** くっきりした光の筋: 0 = off, 1 = standard, up to 2 (on unless switched off). */
+  rays: number;
+  /** 夜明けの青と金 also moves the sun: 0 = not, 1 = all the way to its dawn position. */
+  dawnSun: number;
 }
 
-export function resolveMorningStyle(
-  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
-): MorningStyle {
+export const MORNING_RAYS_RANGE = { min: 0.1, max: 2, initial: 1 } as const;
+export const MORNING_DAWN_SUN_RANGE = { min: 0.1, max: 1, initial: 1 } as const;
+
+/** Amount of a switch from (possibly older or broken) settings. */
+export function resolveAmount(value: number | undefined, range: { min: number; max: number; initial: number }): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return range.initial;
+  return Math.min(range.max, Math.max(range.min, value));
+}
+
+export function resolveMorningStyle(environment: MorningEnvironment): MorningStyle {
   const morning = environment.timeOfDay === 'morning';
+  const dawn = morning && environment.morningDawn === true;
   return {
-    dawn: morning && environment.morningDawn === true,
+    dawn,
     leaves: morning && environment.morningLeaves === true,
+    rays:
+      morning && environment.morningRays !== false
+        ? resolveAmount(environment.morningRaysAmount, MORNING_RAYS_RANGE)
+        : 0,
+    dawnSun:
+      dawn && environment.morningDawnSun === true
+        ? resolveAmount(environment.morningDawnSunAmount, MORNING_DAWN_SUN_RANGE)
+        : 0,
   };
 }
 
-/** With both switches on, the colours are the dawn's and the leaves split its beams. */
-export function getCinematicLook(
-  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
-): CinematicLook {
+/** With dawn and leaves both on, the colours are the dawn's and the leaves split its beams. */
+export function getCinematicLook(environment: MorningEnvironment): CinematicLook {
   if (environment.timeOfDay !== 'morning') return NEUTRAL_LOOK;
   const style = resolveMorningStyle(environment);
-  if (style.dawn) return DAWN_MORNING_LOOK;
-  return style.leaves ? LEAFY_MORNING_LOOK : SUNBEAM_MORNING_LOOK;
+  const look = MORNING_LOOKS[style.dawn ? 'dawn' : style.leaves ? 'leafy' : 'sunbeam'];
+  if (style.rays === 0) return look.soft;
+  return style.rays === 1 ? look.rays : mixRays(look.soft, look.rays, style.rays);
+}
+
+/**
+ * Between the two looks of a morning light, and stronger than the second one for amounts
+ * above 1. Splitting and contrast multiply, so they are eased to look half as strong at 0.5.
+ */
+function mixRays(soft: CinematicLook, rays: CinematicLook, amount: number): CinematicLook {
+  const share = Math.min(1, amount) ** 0.6;
+  const extra = Math.max(0, amount - 1);
+  const mix = (key: 'sunGain' | 'exposureGain' | 'shaftGain' | 'shaftContrast' | 'shaftFalloff' | 'shaftRays' | 'shaftBlend') =>
+    soft[key] + (rays[key] - soft[key]) * share;
+  return {
+    ...rays,
+    sunGain: mix('sunGain') * (1 + extra * 0.15),
+    exposureGain: mix('exposureGain') * (1 - extra * 0.12),
+    shaftGain: mix('shaftGain') * (1 + extra * 1.6),
+    shaftContrast: mix('shaftContrast') + extra * 0.3,
+    shaftFalloff: mix('shaftFalloff') * (1 - extra * 0.5),
+    shaftRays: mix('shaftRays'),
+    shaftBlend: mix('shaftBlend'),
+  };
 }
 
 type CurtainPair = Pick<SceneSettings, 'curtainOpenness' | 'curtainBlackout'>;

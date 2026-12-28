@@ -239,8 +239,12 @@ void main() {
 }
 `;
 
+/** Share of the background hidden by the densest part of the flame. */
+const FLAME_COVER = 0.55;
+
 const OUTER_FLAME_FRAGMENT_SHADER = /* glsl */ `
 uniform float uIntensity;
+uniform float uGain;
 uniform float uWarmth;
 uniform float uTime;
 uniform float uFlickerSpeed;
@@ -324,8 +328,16 @@ void main() {
     alpha *= mix(1.0, dissolveMask, uDissolve);
   }
 
-  float boost = (0.82 + uIntensity * 0.26) * mix(1.0, 0.56, uCoolShift);
-  gl_FragColor = vec4(flameCol * boost, clamp(alpha, 0.0, 1.0));
+  alpha = clamp(alpha, 0.0, 1.0);
+#ifdef FLAME_MASK
+  if (alpha < 0.02) discard;
+  gl_FragColor = vec4(alpha, alpha * vViewPosition.z, 0.0, 1.0);
+#else
+  float boost = (0.82 + uIntensity * 0.26) * uGain * mix(1.0, 0.56, uCoolShift);
+  // Premultiplied. A flame shines, it does not shade: part of what is behind it shows through,
+  // so its thin edge and tip never look darker than a bright background.
+  gl_FragColor = vec4(flameCol * boost * alpha, alpha * ${glslFloat(FLAME_COVER)});
+#endif
 }
 `;
 
@@ -371,6 +383,7 @@ void main() {
 
 const INNER_CORE_FRAGMENT_SHADER = /* glsl */ `
 uniform float uIntensity;
+uniform float uGain;
 uniform float uCoreAlpha;
 uniform float uDissolve;
 uniform float uTime;
@@ -399,7 +412,7 @@ void main() {
   float alpha = smoothstep(0.12, 0.28, h) * smoothstep(0.98, 0.66, h) * 0.62;
   alpha *= pow(thick, 1.3) * (0.80 + 0.28 * n.x);
   alpha *= uCoreAlpha * (1.0 - uDissolve * 0.85);
-  gl_FragColor = vec4(col * (0.85 + uIntensity * 0.22), clamp(alpha, 0.0, 1.0));
+  gl_FragColor = vec4(col * (0.85 + uIntensity * 0.22) * uGain, clamp(alpha, 0.0, 1.0));
 }
 `;
 
@@ -594,6 +607,21 @@ void main() {
 `;
 
 /**
+ * Draws the same flame as `outer` (shared uniforms), but writes (coverage, coverage x
+ * distance): flames write no depth, so passes that need to know where they are use this.
+ */
+export function createFlameMaskMaterial(outer: THREE.ShaderMaterial): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    defines: { FLAME_MASK: 1 },
+    uniforms: outer.uniforms,
+    vertexShader: outer.vertexShader,
+    fragmentShader: outer.fragmentShader,
+    blending: THREE.NoBlending,
+    toneMapped: false,
+  });
+}
+
+/**
  * Builds a realistic multi-layered candle flame bundle plus an independent wispy smoke plume.
  */
 export function buildRealisticCandleFlame(
@@ -653,6 +681,7 @@ export function buildRealisticCandleFlame(
         uSeed: { value: candleIndex },
         uFlameHeight: { value: FLAME_HEIGHT },
         uIntensity: { value: 1.0 },
+        uGain: { value: 1.0 },
         uWarmth: { value: 0.5 },
         uScaleY: { value: 1.0 },
         uScaleXZ: { value: 1.0 },
@@ -669,7 +698,9 @@ export function buildRealisticCandleFlame(
       vertexShader: OUTER_FLAME_VERTEX_SHADER,
       fragmentShader: OUTER_FLAME_FRAGMENT_SHADER,
       transparent: true,
-      blending: THREE.NormalBlending,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
       side: THREE.FrontSide,
       depthWrite: false,
       toneMapped: false,
@@ -692,6 +723,7 @@ export function buildRealisticCandleFlame(
         uFlameHeight: { value: INNER_CORE_PROFILE[INNER_CORE_PROFILE.length - 1][1] },
         uRefFlameHeight: { value: FLAME_HEIGHT },
         uIntensity: { value: 1.0 },
+        uGain: { value: 1.0 },
         uScaleY: { value: 1.0 },
         uScaleXZ: { value: 1.0 },
         uFlickerBlend: { value: 1.0 },

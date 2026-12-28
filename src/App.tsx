@@ -80,6 +80,7 @@ import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
   clampLightingPatch,
+  getMorningStyleLightingPatch,
   getTimeOfDayLightingPatch,
 } from './studio/lighting';
 import {
@@ -152,6 +153,7 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  MorningSwitches,
   TimeOfDay,
   WindowSettings,
 } from './studio/types';
@@ -585,9 +587,9 @@ export default function App() {
     }));
   }, []);
 
-  /** Switches 夜明けの青と金 / 木漏れ日; like choosing a time of day, this sets the sun sliders. */
+  /** Switches of 朝の雰囲気, with the sun sliders each of them sets. */
   const handleUpdateMorningStyle = useCallback(
-    (patch: Pick<StudioState['environment'], 'morningDawn' | 'morningLeaves'>) => {
+    (patch: MorningSwitches) => {
       setState((prev) => {
         const environment = { ...prev.environment, ...patch };
         return {
@@ -595,7 +597,7 @@ export default function App() {
           environment,
           lighting:
             environment.timeOfDay === 'morning'
-              ? clampLightingPatch(prev.lighting, getTimeOfDayLightingPatch(environment))
+              ? clampLightingPatch(prev.lighting, getMorningStyleLightingPatch(environment, patch))
               : prev.lighting,
         };
       });
