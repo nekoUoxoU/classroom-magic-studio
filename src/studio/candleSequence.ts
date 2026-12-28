@@ -7,12 +7,19 @@ export type CandleSequenceAction = 'ignite' | 'extinguish';
 
 export type CandleSequenceStatus = 'idle' | 'playing' | 'paused' | 'completed';
 
+/** Seconds between the 1st and 2nd, 2nd and 3rd, 3rd and 4th candle of the sequence. */
+export type CandleGaps = [number, number, number];
+
 export interface CandleSequenceSettings {
   mode: CandleSequenceMode;
   action: CandleSequenceAction;
   initialDelaySec: number; // 0.0 - 5.0
   igniteIntervalSec: number; // 0.0 - 5.0
   extinguishIntervalSec: number; // 0.0 - 5.0
+  /** A separate interval for every gap (1st to 2nd candle, ...) instead of one for all. */
+  perGapIntervals: boolean;
+  igniteGapsSec: CandleGaps;
+  extinguishGapsSec: CandleGaps;
   randomMinIntervalSec: number; // 0.0 - 5.0
   randomMaxIntervalSec: number; // 0.0 - 5.0
   order: [number, number, number, number];
@@ -41,6 +48,9 @@ export const DEFAULT_CANDLE_SEQUENCE_SETTINGS: CandleSequenceSettings = {
   initialDelaySec: 0.0,
   igniteIntervalSec: 0.45,
   extinguishIntervalSec: 0.45,
+  perGapIntervals: false,
+  igniteGapsSec: [0.45, 0.45, 0.45],
+  extinguishGapsSec: [0.45, 0.45, 0.45],
   randomMinIntervalSec: 0.2,
   randomMaxIntervalSec: 0.9,
   order: [...DEFAULT_CANDLE_ORDER] as [number, number, number, number],
@@ -73,6 +83,12 @@ export function normalizeCandleOrder(
     }
   }
   return valid.slice(0, 4) as [number, number, number, number];
+}
+
+/** Gaps within range; ones that are missing (older saved settings) take the common interval. */
+function clampGaps(gaps: readonly number[] | undefined, commonSec: number): CandleGaps {
+  const at = (i: number) => clamp(gaps?.[i] ?? commonSec, 0, 5.0);
+  return [at(0), at(1), at(2)];
 }
 
 export function clampCandleSequenceSettings(
@@ -132,6 +148,12 @@ export function clampCandleSequenceSettings(
     initialDelaySec,
     igniteIntervalSec,
     extinguishIntervalSec,
+    perGapIntervals: patch.perGapIntervals ?? prev.perGapIntervals ?? false,
+    igniteGapsSec: clampGaps(patch.igniteGapsSec ?? prev.igniteGapsSec, igniteIntervalSec),
+    extinguishGapsSec: clampGaps(
+      patch.extinguishGapsSec ?? prev.extinguishGapsSec,
+      extinguishIntervalSec,
+    ),
     randomMinIntervalSec,
     randomMaxIntervalSec,
     order,
@@ -252,17 +274,21 @@ export function buildCandleSequencePlan(
       });
     });
   } else if (settings.mode === 'sequential' || settings.mode === 'individual') {
-    const rawIntervalSec =
-      settings.action === 'ignite'
-        ? settings.igniteIntervalSec
-        : settings.extinguishIntervalSec;
-    const intervalMs = Math.round(clamp(rawIntervalSec, 0, 5.0) * 1000);
+    const ignite = settings.action === 'ignite';
+    const commonSec = ignite ? settings.igniteIntervalSec : settings.extinguishIntervalSec;
+    const gapsSec = settings.perGapIntervals
+      ? (ignite ? settings.igniteGapsSec : settings.extinguishGapsSec)
+      : null;
 
+    let cursorMs = baseDelayMs;
     targetIndices.forEach((candleIndex, stepIndex) => {
+      if (stepIndex > 0) {
+        cursorMs += Math.round(clamp(gapsSec?.[stepIndex - 1] ?? commonSec, 0, 5.0) * 1000);
+      }
       steps.push({
         stepIndex,
         candleIndex,
-        triggerAtMs: intervalMs <= 0 ? baseDelayMs : baseDelayMs + stepIndex * intervalMs,
+        triggerAtMs: cursorMs,
         targetLit,
       });
     });

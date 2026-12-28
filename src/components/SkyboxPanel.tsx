@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { NumericSlider } from './NumericSlider';
 import {
   AlertCircle,
   CheckCircle2,
@@ -50,52 +51,6 @@ const ENV_TINT_SWATCHES = [
 ];
 
 const RESOLUTION_TIERS: SkyboxResolutionTier[] = ['1K', '2K', '4K'];
-
-interface RangeFieldProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  disabled?: boolean;
-  onChange: (v: number) => void;
-}
-
-const RangeField: React.FC<RangeFieldProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  disabled = false,
-  onChange,
-}) => (
-  <div className={`py-1.5 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
-    <div className="flex items-center justify-between mb-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-xs text-zinc-300 font-mono-tabular">
-        {valueText}
-      </span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
 
 export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
   timeOfDay,
@@ -564,10 +519,12 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
         <h3 className="text-xs font-semibold text-zinc-200 mb-1">
           Skybox背景の表示設定（カメラ・環境光から独立）
         </h3>
-        <RangeField
+        <NumericSlider
           id="slider-skybox-brightness"
           label="背景の明るさ"
-          valueText={skybox.backgroundBrightness.toFixed(2)}
+          size="md"
+          decimals={2}
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.backgroundBrightness}
           value={skybox.backgroundBrightness}
           min={0.0}
           max={3.0}
@@ -575,10 +532,13 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           disabled={!isUsingExternalSkybox}
           onChange={(v) => onUpdateSkybox({ backgroundBrightness: v })}
         />
-        <RangeField
+        <NumericSlider
           id="slider-skybox-rotation"
           label="背景の回転角度"
-          valueText={`${Math.round(skybox.backgroundRotationDeg)}°`}
+          size="md"
+          decimals={0}
+          unit="°"
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.backgroundRotationDeg}
           value={skybox.backgroundRotationDeg}
           min={0}
           max={360}
@@ -586,10 +546,13 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           disabled={!isUsingExternalSkybox}
           onChange={(v) => onUpdateSkybox({ backgroundRotationDeg: v })}
         />
-        <RangeField
+        <NumericSlider
           id="slider-skybox-scale"
           label="背景の表示スケール"
-          valueText={`${skybox.backgroundScale.toFixed(2)}x`}
+          size="md"
+          decimals={2}
+          unit="x"
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.backgroundScale}
           value={skybox.backgroundScale}
           min={0.6}
           max={2.0}
@@ -597,10 +560,14 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           disabled={!isUsingExternalSkybox}
           onChange={(v) => onUpdateSkybox({ backgroundScale: v })}
         />
-        <RangeField
+        <NumericSlider
           id="slider-skybox-blur"
           label="背景のぼかし"
-          valueText={`${Math.round(skybox.backgroundBlurriness * 100)}%`}
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.backgroundBlurriness}
           value={skybox.backgroundBlurriness}
           min={0.0}
           max={1.0}
@@ -608,10 +575,12 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           disabled={!isUsingExternalSkybox}
           onChange={(v) => onUpdateSkybox({ backgroundBlurriness: v })}
         />
-        <RangeField
+        <NumericSlider
           id="slider-skybox-exposure"
           label="背景の露出"
-          valueText={skybox.backgroundExposure.toFixed(2)}
+          size="md"
+          decimals={2}
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.backgroundExposure}
           value={skybox.backgroundExposure}
           min={0.2}
           max={2.5}
@@ -619,10 +588,13 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           disabled={!isUsingExternalSkybox}
           onChange={(v) => onUpdateSkybox({ backgroundExposure: v })}
         />
-        <RangeField
+        <NumericSlider
           id="slider-skybox-tone"
           label="背景の色調（寒色 ↔ 暖色）"
-          valueText={`${skybox.backgroundTone >= 0 ? '+' : ''}${skybox.backgroundTone.toFixed(2)}`}
+          size="md"
+          decimals={2}
+          signed
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.backgroundTone}
           value={skybox.backgroundTone}
           min={-1.0}
           max={1.0}
@@ -677,10 +649,12 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           </button>
         </div>
 
-        <RangeField
+        <NumericSlider
           id="slider-env-intensity"
           label="環境光の強さ"
-          valueText={skybox.envIntensity.toFixed(2)}
+          size="md"
+          decimals={2}
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.envIntensity}
           value={skybox.envIntensity}
           min={0.0}
           max={2.5}
@@ -689,10 +663,13 @@ export const SkyboxPanel: React.FC<SkyboxPanelProps> = ({
           onChange={(v) => onUpdateSkybox({ envIntensity: v })}
         />
 
-        <RangeField
+        <NumericSlider
           id="slider-env-rotation"
           label="環境光の回転角度"
-          valueText={`${Math.round(skybox.envRotationDeg)}°`}
+          size="md"
+          decimals={0}
+          unit="°"
+          defaultValue={DEFAULT_SKYBOX_SETTINGS.envRotationDeg}
           value={skybox.envRotationDeg}
           min={0}
           max={360}

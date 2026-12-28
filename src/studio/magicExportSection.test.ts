@@ -110,7 +110,8 @@ test('export section: renders the settings form with default frame count and no 
   assert.match(html, /透過PNG連番 \(ZIP\)/);
   assert.match(html, /1920×1080px/);
   assert.match(html, /透過2D素材を書き出す \(72枚\)/);
-  assert.match(html, /2\.4 秒 · 72フレーム/);
+  assert.match(html, /2\.4 秒</);
+  assert.match(html, /72フレーム/);
   assert.doesNotMatch(html, /role="status"/);
   // No MediaRecorder in Node: WebM must be offered as unavailable, with the reason.
   assert.match(html, /<button[^>]*disabled=""[^>]*title="[^"]*WebM[^"]*"/);

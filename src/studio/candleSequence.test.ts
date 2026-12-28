@@ -86,6 +86,24 @@ test('ignite and extinguish intervals operate independently in sequential mode',
   );
 });
 
+test('separate gaps replace the common interval, and older settings get them from it', () => {
+  const settings = clampCandleSequenceSettings(DEFAULT_CANDLE_SEQUENCE_SETTINGS, {
+    perGapIntervals: true,
+    igniteGapsSec: [0.12, 0, 9],
+    extinguishGapsSec: [1, 2, 3],
+  });
+  assert.deepEqual(settings.igniteGapsSec, [0.12, 0, 5]);
+  const times = (s: typeof settings) => buildCandleSequencePlan(s).steps.map((x) => x.triggerAtMs);
+  assert.deepEqual(times(settings), [0, 120, 120, 5120]);
+  assert.deepEqual(times({ ...settings, action: 'extinguish' }), [0, 1000, 3000, 6000]);
+  assert.deepEqual(times({ ...settings, perGapIntervals: false }), [0, 450, 900, 1350]);
+
+  const { perGapIntervals: _p, igniteGapsSec: _i, extinguishGapsSec: _e, ...older } = settings;
+  const upgraded = clampCandleSequenceSettings(older as typeof settings, { igniteIntervalSec: 0.3 });
+  assert.equal(upgraded.perGapIntervals, false);
+  assert.deepEqual(upgraded.igniteGapsSec, [0.3, 0.3, 0.3]);
+});
+
 test('random mode produces valid permutation and honors min/max interval bounds', () => {
   let seed = 0.25;
   const rng = () => {

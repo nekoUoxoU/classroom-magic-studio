@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NumericSlider } from './NumericSlider';
 import {
   Ban,
   CircleAlert,
@@ -67,52 +68,6 @@ const ACCENT_ACTIVE =
   'bg-[#e5a93c] border-[#e5a93c] text-zinc-950 font-semibold';
 const ACCENT_IDLE =
   'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white';
-
-interface ExportSliderProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  disabled?: boolean;
-  onChange: (val: number) => void;
-}
-
-const ExportSlider: React.FC<ExportSliderProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  disabled = false,
-  onChange,
-}) => (
-  <div className={`py-1.5 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
-    <div className="flex items-center justify-between gap-2 mb-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-[11px] text-zinc-300 font-mono-tabular whitespace-nowrap">
-        {valueText}
-      </span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
 
 function downloadBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
@@ -456,10 +411,13 @@ export const MagicExportSection: React.FC<MagicExportSectionProps> = ({
               GIFは各ピクセルが「完全に透明」か「不透明」のどちらかしか持てないため、半透明のグローはそのままでは保持できません。背景色は焼き込まず、しきい値未満を透明、それ以上を不透明にするので、白・黒・カラーなどどんな背景にも重ねられます。完全な半透明が必要な場合は「透過PNG連番 (ZIP)」をご利用ください。
             </p>
 
-            <ExportSlider
+            <NumericSlider
               id="slider-magic-gif-threshold"
               label="透明度のしきい値"
-              valueText={`${gifOptions.alphaThreshold} / 255`}
+              size="md"
+              decimals={0}
+              unit=" / 255"
+              defaultValue={DEFAULT_MAGIC_GIF_OPTIONS.alphaThreshold}
               value={gifOptions.alphaThreshold}
               min={1}
               max={254}
@@ -768,20 +726,24 @@ export const MagicExportSection: React.FC<MagicExportSectionProps> = ({
 
         {/* Progress range */}
         <div className="grid grid-cols-2 gap-3">
-          <ExportSlider
+          <NumericSlider
             id="slider-magic-export-start"
             label="開始進行度"
-            valueText={config.startProgress.toFixed(2)}
+            size="md"
+            decimals={2}
+            defaultValue={DEFAULT_MAGIC_EXPORT_CONFIG.startProgress}
             value={config.startProgress}
             min={0}
             max={1}
             step={0.01}
             onChange={(v) => update({ startProgress: v })}
           />
-          <ExportSlider
+          <NumericSlider
             id="slider-magic-export-end"
             label="終了進行度"
-            valueText={config.endProgress.toFixed(2)}
+            size="md"
+            decimals={2}
+            defaultValue={DEFAULT_MAGIC_EXPORT_CONFIG.endProgress}
             value={config.endProgress}
             min={0}
             max={1}
@@ -790,40 +752,54 @@ export const MagicExportSection: React.FC<MagicExportSectionProps> = ({
           />
         </div>
 
-        <ExportSlider
+        <NumericSlider
           id="slider-magic-export-speed"
           label="再生速度（書き出し尺に反映）"
-          valueText={`${config.playbackSpeed.toFixed(2)}x`}
+          size="md"
+          decimals={2}
+          unit="x"
+          defaultValue={DEFAULT_MAGIC_EXPORT_CONFIG.playbackSpeed}
           value={config.playbackSpeed}
           min={0.25}
           max={2.5}
           step={0.05}
           onChange={(v) => update({ playbackSpeed: v })}
         />
-        <ExportSlider
+        <NumericSlider
           id="slider-magic-export-duration"
           label="アニメーション時間"
-          valueText={`${config.durationSec.toFixed(1)} 秒 · ${summary.totalFrames}フレーム`}
+          note={`${summary.totalFrames}フレーム`}
+          size="md"
+          decimals={1}
+          unit=" 秒"
+          defaultValue={DEFAULT_MAGIC_EXPORT_CONFIG.durationSec}
           value={config.durationSec}
           min={0.3}
           max={10}
           step={0.1}
           onChange={(v) => update({ durationSec: v })}
         />
-        <ExportSlider
+        <NumericSlider
           id="slider-magic-export-margin"
           label="周囲の余白（発光・火花切れ防止）"
-          valueText={`${Math.round(config.marginPercent)}%`}
+          size="md"
+          decimals={0}
+          unit="%"
+          defaultValue={DEFAULT_MAGIC_EXPORT_CONFIG.marginPercent}
           value={config.marginPercent}
           min={5}
           max={35}
           step={1}
           onChange={(v) => update({ marginPercent: v })}
         />
-        <ExportSlider
+        <NumericSlider
           id="slider-magic-export-halo"
           label="透過ブルーム発光の広がり"
-          valueText={`${Math.round(config.haloSpread * 100)}%`}
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          defaultValue={DEFAULT_MAGIC_EXPORT_CONFIG.haloSpread}
           value={config.haloSpread}
           min={0}
           max={1}

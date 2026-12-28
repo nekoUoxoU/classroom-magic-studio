@@ -1,4 +1,5 @@
 import React from 'react';
+import { NumericSlider } from './NumericSlider';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,12 +12,14 @@ import {
 } from 'lucide-react';
 import { CANDLE_CORNER_LABELS } from '../studio/candles';
 import {
+  type CandleGaps,
   type CandleSequenceAction,
   type CandleSequenceMode,
   type CandleSequencePlan,
   type CandleSequenceSettings,
   type CandleSequenceStatus,
   DEFAULT_CANDLE_ORDER,
+  DEFAULT_CANDLE_SEQUENCE_SETTINGS,
   moveCandleOrderItem,
   toggleIndividualSelection,
 } from '../studio/candleSequence';
@@ -66,50 +69,10 @@ const STATUS_LABEL: Record<CandleSequenceStatus, string> = {
   completed: '完了',
 };
 
-interface SeqSliderProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  muted?: boolean;
-  onChange: (val: number) => void;
-}
-
-const SeqSlider: React.FC<SeqSliderProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  muted = false,
-  onChange,
-}) => (
-  <div className={`py-1.5 ${muted ? 'opacity-65' : ''}`}>
-    <div className="flex items-center justify-between mb-1.5">
-      <label htmlFor={id} className="text-[11px] font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-[11px] text-zinc-300 font-mono-tabular">
-        {valueText}
-      </span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
+const GAP_GROUPS = [
+  { key: 'igniteGapsSec', action: 'ignite', label: '点火の間隔' },
+  { key: 'extinguishGapsSec', action: 'extinguish', label: '消火の間隔' },
+] as const;
 
 export const CandleSequencePanel: React.FC<CandleSequencePanelProps> = ({
   settings,
@@ -126,6 +89,25 @@ export const CandleSequencePanel: React.FC<CandleSequencePanelProps> = ({
   const isPaused = playback.status === 'paused';
   const hasSelection =
     settings.mode !== 'individual' || settings.individualSelected.some(Boolean);
+
+  const togglePerGap = (perGapIntervals: boolean) => {
+    const patch: Partial<CandleSequenceSettings> = { perGapIntervals };
+    if (perGapIntervals) {
+      // Gaps nobody has set yet start from the common interval, so nothing changes by itself.
+      const untouched = (key: 'igniteGapsSec' | 'extinguishGapsSec') =>
+        settings[key].every((sec, i) => sec === DEFAULT_CANDLE_SEQUENCE_SETTINGS[key][i]);
+      const same = (sec: number): CandleGaps => [sec, sec, sec];
+      if (untouched('igniteGapsSec')) patch.igniteGapsSec = same(settings.igniteIntervalSec);
+      if (untouched('extinguishGapsSec')) patch.extinguishGapsSec = same(settings.extinguishIntervalSec);
+    }
+    onUpdateSettings(patch);
+  };
+
+  /** Candles that take part, in every mode with fixed intervals. */
+  const sequenceLength =
+    settings.mode === 'individual'
+      ? settings.individualSelected.filter(Boolean).length
+      : settings.order.length;
 
   const planSteps = playback.plan?.steps ?? [];
   const totalSteps = planSteps.length;
@@ -457,14 +439,16 @@ export const CandleSequencePanel: React.FC<CandleSequencePanelProps> = ({
           時間差の設定
         </span>
 
-        <SeqSlider
+        <NumericSlider
           id="slider-seq-initial-delay"
           label="最初の点火・消火までの待機"
-          valueText={`${settings.initialDelaySec.toFixed(2)}秒`}
+          decimals={2}
+          unit="秒"
+          defaultValue={DEFAULT_CANDLE_SEQUENCE_SETTINGS.initialDelaySec}
           value={settings.initialDelaySec}
           min={0}
           max={5.0}
-          step={0.05}
+          step={0.01}
           onChange={(v) => onUpdateSettings({ initialDelaySec: v })}
         />
 
@@ -476,36 +460,74 @@ export const CandleSequencePanel: React.FC<CandleSequencePanelProps> = ({
 
         {(settings.mode === 'sequential' || settings.mode === 'individual') && (
           <>
-            <SeqSlider
-              id="slider-seq-ignite-interval"
-              label="蝋燭同士の点火間隔"
-              valueText={
-                settings.igniteIntervalSec <= 0.001
-                  ? '0.00秒（一斉）'
-                  : `${settings.igniteIntervalSec.toFixed(2)}秒`
-              }
-              value={settings.igniteIntervalSec}
-              min={0}
-              max={5.0}
-              step={0.05}
-              muted={settings.action !== 'ignite'}
-              onChange={(v) => onUpdateSettings({ igniteIntervalSec: v })}
-            />
-            <SeqSlider
-              id="slider-seq-extinguish-interval"
-              label="蝋燭同士の消火間隔"
-              valueText={
-                settings.extinguishIntervalSec <= 0.001
-                  ? '0.00秒（一斉）'
-                  : `${settings.extinguishIntervalSec.toFixed(2)}秒`
-              }
-              value={settings.extinguishIntervalSec}
-              min={0}
-              max={5.0}
-              step={0.05}
-              muted={settings.action !== 'extinguish'}
-              onChange={(v) => onUpdateSettings({ extinguishIntervalSec: v })}
-            />
+            <label className="flex items-center gap-2 py-1 text-[11px] text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.perGapIntervals}
+                onChange={(e) => togglePerGap(e.target.checked)}
+                className="accent-[#e5a93c]"
+              />
+              <span>間隔を1本ごとに変える</span>
+            </label>
+            {settings.perGapIntervals ? (
+              GAP_GROUPS.map(({ key, action, label }) => (
+                <div key={key} className="pt-1">
+                  <span className="block text-[11px] font-semibold text-zinc-300">{label}</span>
+                  {settings[key].slice(0, Math.max(0, sequenceLength - 1)).map((sec, gap) => (
+                    <NumericSlider
+                      key={gap}
+                      id={`slider-seq-${action}-gap-${gap}`}
+                      label={`${gap + 1}本目 → ${gap + 2}本目`}
+                      note={sec <= 0 ? '同時' : undefined}
+                      decimals={2}
+                      unit="秒"
+                      defaultValue={DEFAULT_CANDLE_SEQUENCE_SETTINGS[key][gap]}
+                      value={sec}
+                      min={0}
+                      max={5.0}
+                      step={0.01}
+                      muted={settings.action !== action}
+                      onChange={(v) => {
+                        const gaps: CandleGaps = [...settings[key]];
+                        gaps[gap] = v;
+                        onUpdateSettings({ [key]: gaps });
+                      }}
+                    />
+                  ))}
+                </div>
+              ))
+            ) : (
+              <>
+              <NumericSlider
+                id="slider-seq-ignite-interval"
+                label="蝋燭同士の点火間隔"
+                note={settings.igniteIntervalSec <= 0 ? '一斉' : undefined}
+                decimals={2}
+                unit="秒"
+                defaultValue={DEFAULT_CANDLE_SEQUENCE_SETTINGS.igniteIntervalSec}
+                value={settings.igniteIntervalSec}
+                min={0}
+                max={5.0}
+                step={0.01}
+                muted={settings.action !== 'ignite'}
+                onChange={(v) => onUpdateSettings({ igniteIntervalSec: v })}
+              />
+              <NumericSlider
+                id="slider-seq-extinguish-interval"
+                label="蝋燭同士の消火間隔"
+                note={settings.extinguishIntervalSec <= 0 ? '一斉' : undefined}
+                decimals={2}
+                unit="秒"
+                defaultValue={DEFAULT_CANDLE_SEQUENCE_SETTINGS.extinguishIntervalSec}
+                value={settings.extinguishIntervalSec}
+                min={0}
+                max={5.0}
+                step={0.01}
+                muted={settings.action !== 'extinguish'}
+                onChange={(v) => onUpdateSettings({ extinguishIntervalSec: v })}
+              />
+              </>
+            )}
           </>
         )}
 
@@ -515,32 +537,29 @@ export const CandleSequencePanel: React.FC<CandleSequencePanelProps> = ({
               <Shuffle className="w-3 h-3 text-[#e5a93c]" aria-hidden="true" />
               <span>ランダムな順序と間隔で動作（0秒設定時は一斉動作）</span>
             </div>
-            <SeqSlider
+            <NumericSlider
               id="slider-seq-random-min"
               label="ランダム最小間隔"
-              valueText={
-                settings.randomMinIntervalSec <= 0.001
-                  ? '0.00秒'
-                  : `${settings.randomMinIntervalSec.toFixed(2)}秒`
-              }
+              decimals={2}
+              unit="秒"
+              defaultValue={DEFAULT_CANDLE_SEQUENCE_SETTINGS.randomMinIntervalSec}
               value={settings.randomMinIntervalSec}
               min={0}
               max={5.0}
-              step={0.05}
+              step={0.01}
               onChange={(v) => onUpdateSettings({ randomMinIntervalSec: v })}
             />
-            <SeqSlider
+            <NumericSlider
               id="slider-seq-random-max"
               label="ランダム最大間隔"
-              valueText={
-                settings.randomMaxIntervalSec <= 0.001
-                  ? '0.00秒（一斉）'
-                  : `${settings.randomMaxIntervalSec.toFixed(2)}秒`
-              }
+              note={settings.randomMaxIntervalSec <= 0 ? '一斉' : undefined}
+              decimals={2}
+              unit="秒"
+              defaultValue={DEFAULT_CANDLE_SEQUENCE_SETTINGS.randomMaxIntervalSec}
               value={settings.randomMaxIntervalSec}
               min={0}
               max={5.0}
-              step={0.05}
+              step={0.01}
               onChange={(v) => onUpdateSettings({ randomMaxIntervalSec: v })}
             />
           </>
