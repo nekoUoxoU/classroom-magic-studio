@@ -74,9 +74,17 @@ test('the studio opens in the morning, just as if 朝 had been picked', () => {
   };
   assert.notDeepEqual(evening.scene, start.scene);
   assert.deepEqual(curtainsForTimeOfDay(evening.scene, 'evening', 'morning'), start.scene);
-  assert.deepEqual(clampLightingPatch(evening.lighting, getTimeOfDayLightingPatch({ timeOfDay: 'morning' })), start.lighting);
+  assert.deepEqual(clampLightingPatch(evening.lighting, getTimeOfDayLightingPatch(start.environment)), start.lighting);
   assert.deepEqual(getTimeOfDayExteriorPatch('morning', evening.exterior), start.exterior);
   assert.equal(start.environment.fogDensity, TIME_OF_DAY_PRESETS.morning.fogDensity);
+});
+
+test('picking the morning starts with the dawn and the leaves', () => {
+  const { environment } = DEFAULT_STUDIO_STATE;
+  const picked = resolveMorningStyle({ ...environment, timeOfDay: 'morning' });
+  assert.deepEqual(picked, { dawn: true, leaves: true, rays: 1, dawnSun: 0 });
+  // Settings saved before the switches were on by default keep their look
+  assert.deepEqual(resolveMorningStyle({ timeOfDay: 'morning' }), { dawn: false, leaves: false, rays: 1, dawnSun: 0 });
 });
 
 const morning = { timeOfDay: 'morning' } as const;
@@ -96,7 +104,8 @@ test('the dawn only moves the sun with its own switch', () => {
 
 test('morning switches only touch the sun sliders they are about', () => {
   // A sun moved with the sliders
-  const moved = { ...DEFAULT_STUDIO_STATE.lighting, sunElevationDeg: 33, sunAzimuthDeg: 12, sunIntensity: 3 };
+  const plain = clampLightingPatch(DEFAULT_STUDIO_STATE.lighting, getTimeOfDayLightingPatch(morning));
+  const moved = { ...plain, sunElevationDeg: 33, sunAzimuthDeg: 12, sunIntensity: 3 };
   const change = (before: MorningSwitches, patch: MorningSwitches) =>
     clampLightingPatch(moved, getMorningStyleLightingPatch({ ...morning, ...before, ...patch }, patch));
   const base = getEnvironmentPreset(morning);
