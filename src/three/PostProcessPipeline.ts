@@ -230,6 +230,7 @@ class VolumetricScatteringPass extends Pass {
         uShaftGain: { value: 1.0 },
         uShaftFalloff: { value: 1.0 },
         uShaftRays: { value: 0.0 },
+        uShaftAway: { value: 1.0 },
         uKnee: { value: 0.0 },
         tLeafMask: { value: null },
         uLeafMask: { value: 0.0 },
@@ -282,6 +283,7 @@ class VolumetricScatteringPass extends Pass {
         uniform float uShaftGain;
         uniform float uShaftFalloff;
         uniform float uShaftRays;
+        uniform float uShaftAway;
         uniform float uKnee;
 
         ${HIGHLIGHT_KNEE_GLSL}
@@ -357,6 +359,8 @@ class VolumetricScatteringPass extends Pass {
 
           float cosTheta = dot(rayDir, normalize(uSunDir));
           float phase = (uPhase.x + henyeyGreenstein(cosTheta, uPhase.z) * uPhase.y) * uShaftGain;
+          // Full towards the sun and sideways, thinning out once it is behind the viewer
+          if (uShaftAway < 1.0) phase *= mix(uShaftAway, 1.0, smoothstep(-0.4, 0.15, cosTheta));
           float jitter = interleavedGradientNoise(gl_FragCoord.xy);
 
           vec3 sunAcross = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.0, 1e-5));
@@ -555,6 +559,7 @@ class VolumetricScatteringPass extends Pass {
     u.uShaftGain.value = this.look.shaftGain;
     u.uShaftFalloff.value = this.look.shaftFalloff;
     u.uShaftRays.value = this.look.shaftRays;
+    u.uShaftAway.value = this.look.shaftAway;
     u.uKnee.value = this.look.highlightKnee;
     u.tLeafMask.value = this.leafMask;
     u.uLeafMask.value = this.leafMask ? 1 : 0;
