@@ -50,6 +50,7 @@ export interface StudioEngineApi {
     | 'recordAnimation'
     | 'cancelRecording'
     | 'setZoomInput'
+    | 'setWalkInput'
   >;
   playMagicBurn: () => void;
   pauseMagicBurn: () => void;

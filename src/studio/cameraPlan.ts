@@ -6,6 +6,7 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
   createAnimation,
+  easeAmountFrom,
   createKey,
   isSameFraming,
   newAnimationId,
@@ -52,6 +53,8 @@ export interface PlanShot {
   holdSec: number;
   path: CameraPathKind;
   easing: CameraEasing;
+  /** 0 = steady, 100 = the usual easing, 200 = far more pronounced. */
+  easePercent: number;
   orbitDirection: OrbitDirection;
   /** Seconds to the next shot; null = worked out from the move. */
   travelSec: number | null;
@@ -64,6 +67,8 @@ export interface PlanZoom {
   durationSec: number;
   zoom: number;
   easing: CameraEasing;
+  /** 0 = steady, 100 = the usual easing, 200 = far more pronounced. */
+  easePercent: number;
 }
 export interface PlanCue {
   shot: number;
@@ -86,6 +91,8 @@ export interface CameraReply {
   /** Null when the AI only answers or asks something. */
   plan: CameraPlan | null;
 }
+
+const percentOf = (k: { easeAmount?: number }) => Math.round((k.easeAmount ?? 1) * 100);
 
 // ---------------------------------------------------------------- schema
 
@@ -131,11 +138,12 @@ export const CAMERA_REPLY_SCHEMA = obj({
           holdSec: num,
           path: choice(PATHS),
           easing: choice(EASINGS),
+          easePercent: num,
           orbitDirection: choice(DIRECTIONS),
           travelSec: orNull(num),
         }),
       ),
-      zooms: list(obj({ shot: num, offsetSec: num, durationSec: num, zoom: num, easing: choice(EASINGS) })),
+      zooms: list(obj({ shot: num, offsetSec: num, durationSec: num, zoom: num, easing: choice(EASINGS), easePercent: num })),
       cues: list(obj({ shot: num, offsetSec: num, kind: choice(CUE_KINDS) })),
       start: obj({ candles: choice(STARTS), circle: choice(STARTS), ceiling: choice(STARTS) }),
     }),
@@ -178,6 +186,7 @@ export function parseReply(json: string): CameraReply | null {
       holdSec: number(s.holdSec, 0, 60, 0),
       path: pick(s.path, PATHS, 'smooth'),
       easing: pick(s.easing, EASINGS, 'auto'),
+      easePercent: number(s.easePercent, 0, 200, 100),
       orbitDirection: pick(s.orbitDirection, DIRECTIONS, 'short'),
       travelSec: typeof s.travelSec === 'number' ? number(s.travelSec, 0.1, 120, 3) : null,
     };
@@ -198,6 +207,7 @@ export function parseReply(json: string): CameraReply | null {
         durationSec: number(z.durationSec, 0, 60, 1.5),
         zoom: number(z.zoom, ZOOM_MIN, ZOOM_MAX, 1),
         easing: pick(z.easing, EASINGS, 'auto'),
+        easePercent: number(z.easePercent, 0, 200, 100),
       })),
       cues: rawList(p.cues)
         .filter((c) => CUE_KINDS.includes(c.kind as CueKind))
@@ -340,6 +350,7 @@ export function describeForPlan(
       holdSec: r2(until - key.time),
       path: leave.path,
       easing: leave.easing,
+      easePercent: percentOf(leave),
       orbitDirection: leave.orbitDirection,
       travelSec: next && !cut ? r2(next.key.time - leave.time) : null,
     };
@@ -352,7 +363,7 @@ export function describeForPlan(
         name: animation.name,
         totalSec: animation.duration,
         shots,
-        zooms: animation.zooms.map((z) => ({ ...anchor(z.time), durationSec: z.duration, zoom: z.zoom, easing: z.easing })),
+        zooms: animation.zooms.map((z) => ({ ...anchor(z.time), durationSec: z.duration, zoom: z.zoom, easing: z.easing, easePercent: percentOf(z) })),
         cues: animation.cues.map((c) => ({ ...anchor(c.time), kind: c.kind })),
         start: animation.start,
       },
@@ -384,6 +395,7 @@ export function applyPlan(
       ...createKey(pose, 0),
       path: s.path,
       easing: s.easing,
+      ...easeAmountFrom(s.easePercent / 100),
       orbitDirection: s.orbitDirection,
     };
     if (!fresh && known?.keyId && !used.has(known.keyId)) {
@@ -404,7 +416,7 @@ export function applyPlan(
       return;
     }
     if (shot.holdSec >= 0.1 && shot.path !== 'cut') {
-      keys[keys.length - 1] = { ...key, time, path: 'straight', easing: 'auto', orbitDirection: 'short' };
+      keys[keys.length - 1] = { ...key, time, path: 'straight', easing: 'auto', easeAmount: undefined, orbitDirection: 'short' };
       time += shot.holdSec;
       keys.push({ ...key, id: newAnimationId('key'), time });
     }
@@ -429,6 +441,7 @@ export function applyPlan(
     duration: z.durationSec,
     zoom: z.zoom,
     easing: z.easing,
+    ...easeAmountFrom(z.easePercent / 100),
   }));
   const cues = plan.cues.map((c) => ({ id: newAnimationId('cue'), time: at(c), kind: c.kind }));
   const duration = Math.max(

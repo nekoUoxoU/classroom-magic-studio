@@ -1,16 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Crosshair, Move3d, Redo2, FilePlus2, Plus, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Crosshair,
+  FilePlus2,
+  GripVertical,
+  Merge,
+  Move3d,
+  Plus,
+  Redo2,
+  Sparkles,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import {
   ANIMATION_MAX_SEC,
   ANIMATION_MIN_SEC,
   CUE_KINDS,
   CUE_LABELS,
+  EASE_AMOUNT_MAX,
   EASING_LABELS,
   ORBIT_LABELS,
   PATH_LABELS,
   ZOOM_MAX,
   ZOOM_MIN,
   createAnimation,
+  easeAmountFrom,
+  easeAmountMatters,
+  mergeWithNext,
+  moveKeyInOrder,
   newAnimationId,
   reframeKey,
   roundTime,
@@ -22,6 +41,7 @@ import {
   type CameraPathKind,
   type CueKind,
   type KeyFraming,
+  type MergePlace,
   type OrbitDirection,
   type StartChoice,
   type Vec3,
@@ -45,6 +65,7 @@ interface PanelProps {
   onAddSample: () => void;
   /** The AI chat and the automatic timing. */
   ai: React.ReactNode;
+  scene: React.ReactNode;
   record: RecordSectionProps;
 }
 
@@ -61,6 +82,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   circle,
   onAddSample,
   ai,
+  scene,
   record,
 }) => {
   const { animations, current: animation, selected, setSelected, update } = store;
@@ -94,6 +116,28 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
     const status = getStatus();
     if (!status.active || status.playing || Math.abs(status.time - k.time) > 0.005) onSeek(k.time);
     update((a) => reframeKey(a, id, change));
+  };
+
+  const [draggedKey, setDraggedKey] = useState<string | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const reorder = (id: string, place: Parameters<typeof moveKeyInOrder>[2]) => {
+    const moved = moveKeyInOrder(animation, id, place);
+    if (moved === animation) return;
+    update(() => moved, true);
+    setSelected({ track: 'key', id });
+  };
+  /** The key whose merging with the next one is being chosen. */
+  const [merging, setMerging] = useState<string | null>(null);
+  const merge = (id: string, place: MergePlace) => {
+    const merged = mergeWithNext(animation, id, place);
+    update(() => merged, true);
+    setMerging(null);
+    setEditingKey(null);
+    setSelected({ track: 'key', id });
+  };
+  const endDrag = () => {
+    setDraggedKey(null);
+    setDropOn(null);
   };
 
   const addZoom = () => {
@@ -187,6 +231,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
             やり直す Ctrl+Y
           </button>
         </div>
+        {scene}
         <RouteTransfer store={store} />
         <div className="flex items-center justify-between gap-2 text-xs text-zinc-200">
           <span>全体の長さ</span>
@@ -220,13 +265,43 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
       <div className="space-y-2 border-t border-white/10 pt-3">
         <Heading>カメラの通過点</Heading>
         <p className="text-[11px] leading-relaxed text-zinc-400">
-          最初が開始位置、最後が停止位置です。視点を動かして追加するだけでつながります。
+          最初が開始位置、最後が停止位置です。視点を動かして追加するだけでつながります。順番は、矢印か左端のつまみのドラッグで入れ替えられます。
         </p>
         {animation.keys.map((k, i) => {
           const last = i === animation.keys.length - 1;
           return (
-            <div key={k.id} data-item={k.id} className={itemClass(k.id)}>
-              <div className="flex items-center gap-1.5">
+            <div
+              key={k.id}
+              data-item={k.id}
+              className={`${itemClass(k.id)} ${draggedKey === k.id ? 'opacity-50' : ''} ${
+                dropOn === k.id && draggedKey !== k.id ? 'outline-2 outline-[#e5a93c]' : ''
+              }`}
+              onDragOver={(e) => {
+                if (!draggedKey) return;
+                e.preventDefault();
+                setDropOn(k.id);
+              }}
+              onDrop={(e) => {
+                if (!draggedKey) return;
+                e.preventDefault();
+                reorder(draggedKey, { placeOf: k.id });
+                endDrag();
+              }}
+            >
+              <div className="flex items-center gap-1">
+                <span
+                  draggable
+                  title="ドラッグして順番を入れ替え"
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', k.id);
+                    setDraggedKey(k.id);
+                  }}
+                  onDragEnd={endDrag}
+                  className="-ml-1 shrink-0 cursor-grab text-zinc-500 hover:text-zinc-200"
+                >
+                  <GripVertical className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -247,6 +322,12 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   max={ANIMATION_MAX_SEC}
                   onCommit={(time) => editKey(k.id, { time })}
                 />
+                <RowButton label="順番を一つ前へ" disabled={i === 0} onClick={() => reorder(k.id, 'earlier')}>
+                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                </RowButton>
+                <RowButton label="順番を一つ後ろへ" disabled={last} onClick={() => reorder(k.id, 'later')}>
+                  <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </RowButton>
                 <RowButton
                   label="この通過点を削除"
                   onClick={() => update((a) => ({ ...a, keys: a.keys.filter((x) => x.id !== k.id) }))}
@@ -284,6 +365,12 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                       onChange={(easing) => editKey(k.id, { easing })}
                     />
                   )}
+                  {easeAmountMatters(animation.keys, i) && (
+                    <EaseAmount
+                      value={k.easeAmount}
+                      onChange={(easeAmount) => editKey(k.id, { easeAmount })}
+                    />
+                  )}
                   {k.path === 'orbit' && (
                     <Choice<OrbitDirection>
                       label="回る向き"
@@ -291,6 +378,37 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                       options={ORBIT_LABELS}
                       onChange={(orbitDirection) => editKey(k.id, { orbitDirection })}
                     />
+                  )}
+                  <button
+                    type="button"
+                    aria-expanded={merging === k.id}
+                    className={`${SMALL_BUTTON} col-span-2`}
+                    onClick={() => setMerging(merging === k.id ? null : k.id)}
+                  >
+                    <Merge className="h-3.5 w-3.5 text-[#e5a93c]" aria-hidden="true" />
+                    次の通過点と結合
+                  </button>
+                  {merging === k.id && (
+                    <div className="col-span-2 space-y-1">
+                      <p className="text-[10px] text-zinc-400">1つにまとめたあとの、カメラの位置</p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button type="button" className={SMALL_BUTTON} onClick={() => merge(k.id, 'first')}>
+                          {i + 1}の位置
+                        </button>
+                        <button
+                          type="button"
+                          className={SMALL_BUTTON}
+                          disabled={k.path === 'cut'}
+                          title={k.path === 'cut' ? 'カットの間には中間がありません' : '軌道の上の、ちょうど中間の時刻の位置'}
+                          onClick={() => merge(k.id, 'middle')}
+                        >
+                          中間
+                        </button>
+                        <button type="button" className={SMALL_BUTTON} onClick={() => merge(k.id, 'second')}>
+                          {i + 2}の位置
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
@@ -372,6 +490,19 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   update((a) => ({ ...a, zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, easing } : x)) }))
                 }
               />
+              {z.easing !== 'linear' && (
+                <div className="mt-2">
+                  <EaseAmount
+                    value={z.easeAmount}
+                    onChange={(easeAmount) =>
+                      update((a) => ({
+                        ...a,
+                        zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, easeAmount } : x)),
+                      }))
+                    }
+                  />
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -470,17 +601,19 @@ const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <h3 className="text-xs font-semibold text-zinc-200">{children}</h3>
 );
 
-const RowButton: React.FC<{ label: string; onClick: () => void; children: React.ReactNode }> = ({
-  label,
-  onClick,
-  children,
-}) => (
+const RowButton: React.FC<{
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}> = ({ label, disabled, onClick, children }) => (
   <button
     type="button"
     aria-label={label}
     title={label}
+    disabled={disabled}
     onClick={onClick}
-    className="shrink-0 rounded p-1 text-zinc-400 hover:bg-white/8 hover:text-white cursor-pointer"
+    className="shrink-0 rounded p-1 text-zinc-400 hover:bg-white/8 hover:text-white cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
   >
     {children}
   </button>
@@ -511,6 +644,37 @@ function Choice<T extends string>({
     </label>
   );
 }
+
+/** How pronounced the easing is: 0% = steady speed, 100% = as usual. */
+const EaseAmount: React.FC<{ value: number | undefined; onChange: (value: number | undefined) => void }> = ({
+  value = 1,
+  onChange,
+}) => {
+  const percent = Math.round(value * 100);
+  const set = (p: number) => onChange(easeAmountFrom(p / 100).easeAmount);
+  return (
+    <div className="col-span-2">
+      <div className="flex items-center justify-between text-[10px] text-zinc-400">
+        <span>イージングの度合い（標準 100）</span>
+        <NumberField label="イージングの度合いの数値" unit="%" value={percent} min={0} max={EASE_AMOUNT_MAX * 100} onCommit={set} />
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-400">
+        <span className="shrink-0">一定</span>
+        <input
+          type="range"
+          aria-label="イージングの度合い"
+          className="studio-slider min-w-0"
+          min={0}
+          max={EASE_AMOUNT_MAX * 100}
+          step={5}
+          value={percent}
+          onChange={(e) => set(parseFloat(e.target.value))}
+        />
+        <span className="shrink-0">強い</span>
+      </div>
+    </div>
+  );
+};
 
 // Room outline seen from above (m): windows on the left, chalkboard at the top.
 const ROOM_HALF_X = 4.8;

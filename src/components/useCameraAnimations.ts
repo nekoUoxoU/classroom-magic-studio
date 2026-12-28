@@ -8,8 +8,7 @@ import {
   saveAnimations,
   type CameraAnimation,
 } from '../studio/cameraAnimation';
-
-export type TrackItem = { track: 'key' | 'zoom' | 'cue'; id: string };
+import type { TrackItem } from '../studio/timelineEdit';
 
 /** Typing or arrow keys: changes at most this far apart are one step of 元に戻す (ms). */
 const TYPING_GAP_MS = 800;

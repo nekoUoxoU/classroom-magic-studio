@@ -2,6 +2,7 @@
 export type ShortcutAction =
   | 'zoomIn'
   | 'zoomOut'
+  | 'walk'
   | 'sparks'
   | 'candleSequence'
   | 'thunder'
@@ -19,6 +20,10 @@ export type ShortcutAction =
 const BY_CODE: Record<string, ShortcutAction> = {
   ArrowUp: 'zoomIn',
   ArrowDown: 'zoomOut',
+  KeyW: 'walk',
+  KeyA: 'walk',
+  KeyS: 'walk',
+  KeyD: 'walk',
   Space: 'sparks',
   Enter: 'candleSequence',
   NumpadEnter: 'candleSequence',
@@ -76,6 +81,7 @@ export function focusKindOf(el: Element | null): FocusKind {
 }
 
 export const SHORTCUT_HINTS: Array<{ keys: string; label: string }> = [
+  { keys: 'W A S D', label: '移動（Shiftで速く）' },
   { keys: '↑ ↓', label: 'アップ / ルーズ' },
   { keys: 'Space', label: '火花' },
   { keys: 'Enter', label: '蝋燭の再生' },

@@ -229,6 +229,9 @@ test('shortcuts leave typing, browser keys and focused buttons alone', () => {
   assert.equal(shortcutFor({ code: 'KeyK' }, 'choice'), null);
   assert.equal(shortcutFor({ code: 'ArrowUp' }, 'slider'), 'zoomIn');
   assert.equal(shortcutFor({ code: 'ArrowLeft' }, 'slider'), null);
+  assert.equal(shortcutFor({ code: 'KeyW', shiftKey: true }, 'slider'), 'walk');
+  assert.equal(shortcutFor({ code: 'KeyS', ctrlKey: true }, 'none'), null);
+  assert.equal(shortcutFor({ code: 'KeyA' }, 'typing'), null);
 });
 
 test('overhead framing keeps the desk upright (top of the picture towards the chalkboard)', () => {
