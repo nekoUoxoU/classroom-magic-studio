@@ -1845,7 +1845,7 @@ void main() {
   float trail = uTrail * (1.0 - vBokeh) * smoothstep(0.03, 0.2, sp);
   vLen = 1.0 + 3.5 * trail;
   // Streak sparks: always a short line along the motion, longer the faster it moves.
-  if (uStreak > 0.5) vLen = 1.0 + (0.35 + 0.8 * smoothstep(0.02, 0.3, sp)) * max(uTrail, 0.15);
+  if (uStreak > 0.5) vLen = 1.0 + (0.15 + 0.4 * smoothstep(0.02, 0.3, sp)) * max(uTrail, 0.15);
   vec2 c = -dir * (vLen - 1.0) * qHalf;
   mv.xy += c + dir * (position.x * qHalf * vLen) + vec2(-dir.y, dir.x) * (position.y * qHalf);
   gl_Position = projectionMatrix * mv;
