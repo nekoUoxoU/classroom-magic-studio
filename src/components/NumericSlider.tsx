@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Pencil } from 'lucide-react';
+import { ChevronDown, ChevronUp, Minus, Pencil, Plus } from 'lucide-react';
 import {
   formatNumber,
   numberText,
@@ -8,6 +8,7 @@ import {
   stepNumber,
   type NumericFormat,
 } from '../studio/numericInput';
+import { useTouchUi } from './useMobileLayout';
 
 interface NumericSliderProps extends NumericFormat {
   id: string;
@@ -17,11 +18,16 @@ interface NumericSliderProps extends NumericFormat {
   /** Where a click on the number goes back to. Missing = the number is not clickable. */
   defaultValue?: number;
   size?: 'sm' | 'md';
+  /** What the number means, shown small after the label. */
+  note?: string;
+  disabled?: boolean;
+  /** Dimmed, but usable: has no effect at the moment. */
+  muted?: boolean;
   onChange: (value: number) => void;
 }
 
 const ICON_BUTTON =
-  'flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer focus-visible:outline-1 focus-visible:outline-[#e5a93c]';
+  'flex items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer focus-visible:outline-1 focus-visible:outline-[#e5a93c]';
 
 /**
  * Slider whose number can also be set exactly: click it to go back to the initial value (again to
@@ -35,23 +41,28 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
   step,
   defaultValue,
   size = 'sm',
+  note,
+  disabled = false,
+  muted = false,
   onChange,
   ...format
 }) => {
+  const touch = useTouchUi();
   const sliderRef = useRef<HTMLInputElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   /** Text being typed; null = not typing. */
   const [draft, setDraft] = useState<string | null>(null);
-  /** Value before the last reset, until the value is changed in another way. */
-  const [beforeReset, setBeforeReset] = useState<number | null>(null);
+  /** The last reset, until the value is changed in another way. */
+  const [lastReset, setLastReset] = useState<{ from: number; to: number } | null>(null);
   const cancelled = useRef(false);
   const typing = draft !== null;
   const atDefault = defaultValue !== undefined && sameNumber(value, defaultValue);
-  const canRestore = atDefault && beforeReset !== null;
+  // The initial value can change too (time of day): then there is nothing to go back to.
+  const beforeReset = atDefault && lastReset?.to === defaultValue ? lastReset.from : null;
 
   const focusSlider = () => sliderRef.current?.focus({ preventScroll: true });
   const change = (next: number) => {
-    setBeforeReset(null);
+    setLastReset(null);
     if (!sameNumber(next, value)) onChange(next);
   };
   const stepBy = (delta: number) => {
@@ -63,12 +74,12 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
   };
   const resetOrRestore = () => {
     if (defaultValue === undefined) return;
-    if (canRestore) {
+    if (beforeReset !== null) {
       onChange(beforeReset);
-      setBeforeReset(null);
+      setLastReset(null);
     } else if (!atDefault) {
       onChange(defaultValue);
-      setBeforeReset(value);
+      setLastReset({ from: value, to: defaultValue });
     }
     focusSlider();
   };
@@ -118,7 +129,7 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
 
   const text = size === 'md' ? 'text-xs' : 'text-[11px]';
   const shown = formatNumber(value, format);
-  const resetHint = canRestore
+  const resetHint = beforeReset !== null
     ? `押すと元の値（${formatNumber(beforeReset, format)}）に戻します`
     : atDefault
       ? '初期値です'
@@ -126,11 +137,57 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
         ? undefined
         : `押すと初期値（${formatNumber(defaultValue, format)}）に戻します`;
 
+  const stepButton = (dir: 1 | -1) => {
+    const Icon = touch ? (dir > 0 ? Plus : Minus) : dir > 0 ? ChevronUp : ChevronDown;
+    return (
+      <button
+        key={dir}
+        type="button"
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          stepBy(dir * step * (e.shiftKey ? 10 : 1));
+          if (!typing) focusSlider();
+        }}
+        title={`${dir > 0 ? '増やす（↑キー' : '減らす（↓キー'}、Shift で10倍）`}
+        aria-label={`${label} を${dir > 0 ? '増やす' : '減らす'}`}
+        className={
+          touch
+            ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/8 text-zinc-200 active:bg-white/20'
+            : `${ICON_BUTTON} h-5 w-5`
+        }
+      >
+        <Icon className={touch ? 'h-4 w-4' : 'h-3.5 w-3.5'} aria-hidden="true" />
+      </button>
+    );
+  };
+  const slider = (
+    <input
+      ref={sliderRef}
+      id={id}
+      type="range"
+      min={format.min}
+      max={format.max}
+      step={step}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => change(parseFloat(e.target.value))}
+      onKeyDown={onSliderKey}
+      className="studio-slider"
+    />
+  );
+
   return (
-    <div className={size === 'md' ? 'py-2' : 'py-1'}>
+    <div
+      data-slider=""
+      className={`${size === 'md' ? 'py-2' : 'py-1'} ${
+        disabled ? 'opacity-45 pointer-events-none' : muted ? 'opacity-65' : ''
+      }`}
+    >
       <div className={`flex items-center justify-between gap-1 ${size === 'md' ? 'mb-1.5' : 'mb-0.5'}`}>
         <label htmlFor={id} className={`${text} min-w-0 font-medium text-zinc-200`}>
           {label}
+          {note && <span className="ml-1.5 text-[10px] font-normal text-zinc-400">{note}</span>}
         </label>
         <div className="flex shrink-0 items-center">
           {typing ? (
@@ -155,6 +212,7 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
             <button
               id={`${id}-reset`}
               type="button"
+              disabled={disabled}
               onClick={resetOrRestore}
               title={resetHint}
               aria-label={`${label} ${shown}、${resetHint}`}
@@ -167,49 +225,28 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
           )}
           <button
             type="button"
+            disabled={disabled}
             // Keeps the field from closing (and opening again) under the click.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => (typing ? fieldRef.current?.focus() : setDraft(numberText(value, format)))}
             title="数値を入力"
             aria-label={`${label} を数値で入力`}
-            className={ICON_BUTTON}
+            className={touch ? `${ICON_BUTTON} -mr-2 h-9 w-9` : `${ICON_BUTTON} h-5 w-5`}
           >
             <Pencil className="h-3 w-3" aria-hidden="true" />
           </button>
-          {([1, -1] as const).map((dir) => (
-            <button
-              key={dir}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                stepBy(dir * step * (e.shiftKey ? 10 : 1));
-                if (!typing) focusSlider();
-              }}
-              title={`${dir > 0 ? '増やす（↑キー' : '減らす（↓キー'}、Shift で10倍）`}
-              aria-label={`${label} を${dir > 0 ? '増やす' : '減らす'}`}
-              className={ICON_BUTTON}
-            >
-              {dir > 0 ? (
-                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </button>
-          ))}
+          {!touch && ([1, -1] as const).map(stepButton)}
         </div>
       </div>
-      <input
-        ref={sliderRef}
-        id={id}
-        type="range"
-        min={format.min}
-        max={format.max}
-        step={step}
-        value={value}
-        onChange={(e) => change(parseFloat(e.target.value))}
-        onKeyDown={onSliderKey}
-        className="studio-slider"
-      />
+      {touch ? (
+        <div className="flex items-center gap-2.5">
+          {stepButton(-1)}
+          {slider}
+          {stepButton(1)}
+        </div>
+      ) : (
+        slider
+      )}
     </div>
   );
 };

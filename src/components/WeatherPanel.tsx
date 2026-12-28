@@ -1,6 +1,8 @@
 import React from 'react';
+import { NumericSlider } from './NumericSlider';
 import { CloudLightning, Zap } from 'lucide-react';
 import {
+  DEFAULT_THUNDER_SETTINGS,
   THUNDER_RANGES,
   WEATHER_LABELS,
   WEATHER_ORDER,
@@ -18,37 +20,6 @@ interface WeatherPanelProps {
   onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
   onTriggerThunder: () => void;
 }
-
-interface RowProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  range: readonly [number, number];
-  step: number;
-  onChange: (v: number) => void;
-}
-
-const Row: React.FC<RowProps> = ({ id, label, valueText, value, range, step, onChange }) => (
-  <div className="py-1">
-    <div className="flex items-center justify-between mb-1">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-xs text-zinc-300 font-mono-tabular">{valueText}</span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={range[0]}
-      max={range[1]}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
 
 /** 天気 (directly under 時間帯 in the ENVIRONMENT tab): なし / 雷 and the thunder controls. */
 export const WeatherPanel: React.FC<WeatherPanelProps> = ({
@@ -126,75 +97,111 @@ export const WeatherPanel: React.FC<WeatherPanelProps> = ({
             <Zap className="w-3.5 h-3.5" aria-hidden="true" />
             今すぐ光らせる
           </button>
-          <Row
+          <NumericSlider
             id="thunder-interval-min"
             label="間隔（最短）"
-            valueText={`${t.intervalMinSec.toFixed(1)} 秒`}
+            size="md"
+            decimals={1}
+            unit=" 秒"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.intervalMinSec}
             value={t.intervalMinSec}
-            range={r.intervalMinSec}
+            min={r.intervalMinSec[0]}
+            max={r.intervalMinSec[1]}
             step={0.5}
             onChange={(v) => set({ intervalMinSec: v, intervalMaxSec: Math.max(v, t.intervalMaxSec) })}
           />
-          <Row
+          <NumericSlider
             id="thunder-interval-max"
             label="間隔（最長）"
-            valueText={`${t.intervalMaxSec.toFixed(1)} 秒`}
+            size="md"
+            decimals={1}
+            unit=" 秒"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.intervalMaxSec}
             value={t.intervalMaxSec}
-            range={r.intervalMaxSec}
+            min={r.intervalMaxSec[0]}
+            max={r.intervalMaxSec[1]}
             step={0.5}
             onChange={(v) => set({ intervalMaxSec: v, intervalMinSec: Math.min(v, t.intervalMinSec) })}
           />
-          <Row
+          <NumericSlider
             id="thunder-intensity"
             label="強さ"
-            valueText={`${Math.round(t.intensity * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.intensity}
             value={t.intensity}
-            range={r.intensity}
+            min={r.intensity[0]}
+            max={r.intensity[1]}
             step={0.05}
             onChange={(v) => set({ intensity: v })}
           />
-          <Row
+          <NumericSlider
             id="thunder-decay"
             label="減衰の速さ（消えるまでの目安）"
-            valueText={`${t.decaySec.toFixed(2)} 秒`}
+            size="md"
+            decimals={2}
+            unit=" 秒"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.decaySec}
             value={t.decaySec}
-            range={r.decaySec}
+            min={r.decaySec[0]}
+            max={r.decaySec[1]}
             step={0.01}
             onChange={(v) => set({ decaySec: v })}
           />
-          <Row
+          <NumericSlider
             id="thunder-multi"
             label="連続して瞬く確率"
-            valueText={`${Math.round(t.multiFlashChance * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.multiFlashChance}
             value={t.multiFlashChance}
-            range={r.multiFlashChance}
+            min={r.multiFlashChance[0]}
+            max={r.multiFlashChance[1]}
             step={0.05}
             onChange={(v) => set({ multiFlashChance: v })}
           />
-          <Row
+          <NumericSlider
             id="thunder-max-flashes"
             label="最大の連続回数"
-            valueText={`${t.maxFlashes} 回`}
+            size="md"
+            decimals={0}
+            unit=" 回"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.maxFlashes}
             value={t.maxFlashes}
-            range={r.maxFlashes}
+            min={r.maxFlashes[0]}
+            max={r.maxFlashes[1]}
             step={1}
             onChange={(v) => set({ maxFlashes: v })}
           />
-          <Row
+          <NumericSlider
             id="thunder-sky"
             label="空への影響"
-            valueText={`${Math.round(t.skyAmount * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.skyAmount}
             value={t.skyAmount}
-            range={r.skyAmount}
+            min={r.skyAmount[0]}
+            max={r.skyAmount[1]}
             step={0.05}
             onChange={(v) => set({ skyAmount: v })}
           />
-          <Row
+          <NumericSlider
             id="thunder-room"
             label="室内への影響"
-            valueText={`${Math.round(t.roomAmount * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={DEFAULT_THUNDER_SETTINGS.roomAmount}
             value={t.roomAmount}
-            range={r.roomAmount}
+            min={r.roomAmount[0]}
+            max={r.roomAmount[1]}
             step={0.05}
             onChange={(v) => set({ roomAmount: v })}
           />

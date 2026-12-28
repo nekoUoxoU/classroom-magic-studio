@@ -171,6 +171,14 @@ export function newPosterId(): string {
  * A new poster of `kind` on `surface`, put in the first free spot. When nothing is free it goes to
  * the centre and `crowded` is true (the UI then says so).
  */
+/** Place, size and tilt a poster goes back to; one the user added or moved to another place starts in its middle. */
+export function posterInitialPlacement(
+  p: PlacedPoster,
+): Pick<PlacedPoster, 'du' | 'dv' | 'scale' | 'rotationDeg'> {
+  const original = DEFAULT_POSTER_ITEMS.find((d) => d.id === p.id && d.surface === p.surface);
+  return original ?? { du: 0, dv: 0, scale: 1, rotationDeg: 0 };
+}
+
 export function createPoster(
   kind: PosterKind,
   variant: number,

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useTouchUi } from './useMobileLayout';
 import { Keyboard, Pause, Play, Plus, Repeat, SkipBack, X } from 'lucide-react';
 import {
   ANIMATION_MAX_SEC,
@@ -65,6 +66,8 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
   onClose,
 }) => {
   const { current: animation, selected, setSelected, update } = store;
+  /** On a phone the view can be narrower than the window: what is left out follows the view. */
+  const touch = useTouchUi();
   /** While several things are dragged, the scale stays even if the route gets longer. */
   const [heldScale, setHeldScale] = useState<number | null>(null);
   const duration = heldScale ?? animation.duration;
@@ -296,7 +299,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
         >
           {playing ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
         </button>
-        <span className="hidden sm:block">
+        <span className={touch ? 'hidden @min-[560px]:block' : 'hidden sm:block'}>
           <IconButton label="くり返し再生" pressed={loop} onClick={onToggleLoop}>
             <Repeat className="h-4 w-4" aria-hidden="true" />
           </IconButton>
@@ -325,7 +328,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           aria-pressed={keyCapture}
           aria-label="キーで演出を打ち込む"
           title="オンの間は、再生しながら Space・Enter・K・L・M を押した瞬間に、その演出がタイムラインに入ります"
-          className={`hidden sm:flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs whitespace-nowrap cursor-pointer ${
+          className={`${touch ? 'hidden @min-[560px]:flex' : 'hidden sm:flex'} h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs whitespace-nowrap cursor-pointer ${
             keyCapture
               ? 'border-rose-400/70 bg-rose-500/20 text-rose-100'
               : 'border-white/10 text-zinc-300 hover:bg-white/8'
@@ -397,7 +400,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
                 aria-label={`カメラ ${i + 1}（${k.time.toFixed(1)}秒）`}
                 title={`カメラ ${i + 1} · ${k.time.toFixed(1)}秒（ドラッグで時刻を変更）`}
                 {...dragProps({ track: 'key', id: k.id }, k.time)}
-                className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[3px] border cursor-ew-resize touch-none ${
+                className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 timeline-key rotate-45 rounded-[3px] border cursor-ew-resize touch-none ${
                   isSelected(k.id)
                     ? 'border-white bg-[#ffd27a]'
                     : 'border-[#14171d] bg-[#e5a93c] hover:bg-[#ffd27a]'
@@ -445,7 +448,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
                   type="button"
                   title={`${label.labelJa} · ${c.time.toFixed(1)}秒（ドラッグで時刻を変更）`}
                   {...dragProps({ track: 'cue', id: c.id }, c.time)}
-                  className={`absolute flex h-4 items-center rounded-r border-l-2 px-1 text-[10px] leading-none whitespace-nowrap cursor-ew-resize touch-none ${
+                  className={`timeline-cue absolute flex h-4 items-center rounded-r border-l-2 px-1 text-[10px] leading-none whitespace-nowrap cursor-ew-resize touch-none ${
                     isSelected(c.id) ? 'bg-white/30 text-white' : 'bg-white/10 text-zinc-200'
                   }`}
                   style={{ left: pct(c.time), top: 1 + row * 17, borderColor: label.color }}

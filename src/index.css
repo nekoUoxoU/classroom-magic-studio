@@ -89,3 +89,138 @@ input[type="range"].studio-slider::-moz-range-thumb {
   border: 2px solid #14171d;
   cursor: pointer;
 }
+
+/* ---- Phone layout (see src/studio/mobileLayout.ts) ---- */
+.mobile-ui {
+  --nav-size: calc(64px + env(safe-area-inset-bottom));
+  padding-left: env(safe-area-inset-left);
+  touch-action: manipulation;
+}
+.mobile-ui[data-mobile-layout="landscape"] {
+  --nav-size: calc(68px + env(safe-area-inset-right));
+}
+.mobile-nav {
+  height: var(--nav-size);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+[data-mobile-layout="landscape"] .mobile-nav {
+  width: var(--nav-size);
+  height: 100%;
+  padding-right: env(safe-area-inset-right);
+}
+.mobile-top {
+  top: calc(12px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+}
+[data-mobile-layout="landscape"] .mobile-top {
+  left: 76px;
+}
+.mobile-effect-tile {
+  height: min(56px, calc((100cqh - 48px) / 5));
+}
+[data-mobile-layout="portrait"] .studio-sheet {
+  height: 50%;
+}
+[data-mobile-layout="portrait"] .studio-sheet[data-tall="true"] {
+  height: 78%;
+}
+/* With the timeline, the picture and the timeline both stay in view. */
+[data-mobile-layout="portrait"] .studio-sheet[data-timeline="true"] {
+  height: 30%;
+}
+[data-mobile-layout="portrait"] .studio-sheet[data-timeline="true"][data-tall="true"] {
+  height: 48%;
+}
+[data-mobile-layout="landscape"] .studio-sheet {
+  width: min(330px, 46%);
+}
+.mobile-chips {
+  scrollbar-width: none;
+}
+.mobile-chips::-webkit-scrollbar {
+  display: none;
+}
+
+/* While a slider is dragged: the view fills the screen, only that slider stays. */
+.mobile-ui[data-adjusting] .studio-sheet {
+  position: absolute;
+  right: 0;
+  bottom: var(--nav-size);
+  visibility: hidden;
+}
+.mobile-ui[data-adjusting][data-mobile-layout="landscape"] .studio-sheet {
+  right: var(--nav-size);
+  bottom: 0;
+}
+.mobile-ui[data-adjusting] .mobile-nav {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  visibility: hidden;
+}
+.mobile-ui[data-adjusting] :is(.mobile-top, .mobile-side-effects) {
+  visibility: hidden;
+}
+.mobile-ui [data-adjusted] {
+  visibility: visible;
+  border-radius: 12px;
+  background: rgb(18 21 28 / 0.86);
+  box-shadow: 0 0 0 10px rgb(18 21 28 / 0.86);
+}
+
+/* Finger-sized controls and readable text inside the sheet. */
+.studio-sheet .text-\[10px\] { font-size: 12px; }
+.studio-sheet .text-\[11px\] { font-size: 13px; }
+.studio-sheet .text-xs { font-size: 14px; }
+.studio-sheet .studio-scroll button:not([role="switch"]) {
+  min-height: 40px;
+}
+.studio-sheet button[role="switch"] {
+  position: relative;
+}
+.studio-sheet button[role="switch"]::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+/* iPhones zoom the page in when a field has smaller text than this. */
+.studio-sheet :is(input:not([type="range"]), select, textarea) {
+  font-size: 16px;
+}
+.studio-sheet input[type="range"] {
+  touch-action: pan-y;
+}
+.studio-sheet input[type="range"].studio-slider {
+  height: 40px;
+  background: transparent;
+}
+.studio-sheet input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.studio-sheet input[type="range"].studio-slider::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  transition: none;
+}
+.studio-sheet input[type="range"].studio-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.studio-sheet input[type="range"].studio-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+}
+.mobile-ui .timeline-key {
+  width: 22px;
+  height: 22px;
+}
+.mobile-ui :is(.timeline-key, .timeline-cue)::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}

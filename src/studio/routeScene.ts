@@ -73,6 +73,8 @@ export const picturesOf = ({ magic }: Pick<StudioState, 'magic'>): string[] =>
 
 const DEFAULTS = {
   ...DEFAULT_STUDIO_STATE,
+  // Routes saved before 朝 started with its switches on keep the plain morning.
+  environment: { ...DEFAULT_STUDIO_STATE.environment, morningDawn: false, morningLeaves: false },
   exterior: clampExteriorSettings(DEFAULT_STUDIO_STATE.exterior, {}),
   weather: resolveWeather(undefined),
   candleSequence: DEFAULT_CANDLE_SEQUENCE_SETTINGS,
