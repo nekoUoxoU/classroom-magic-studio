@@ -42,7 +42,7 @@ export function sanitizeFlashSize(value: number | undefined): number {
 export const BLOOM_EMBER_BRIGHTNESS_MIN = 1;
 export const BLOOM_EMBER_BRIGHTNESS_MAX = 15;
 export const BLOOM_EMBER_BRIGHTNESS_DEFAULT = 7;
-export const BLOOM_EMBER_SHARE_SCALE_MAX = 3;
+export const BLOOM_EMBER_SHARE_SCALE_MAX = 5;
 
 /** Core brightness of bloom embers, x times a normal ember (1 - 15, default 7). */
 export function sanitizeBloomEmberBrightness(value: number | undefined): number {
@@ -50,7 +50,7 @@ export function sanitizeBloomEmberBrightness(value: number | undefined): number 
   return clamp(value, BLOOM_EMBER_BRIGHTNESS_MIN, BLOOM_EMBER_BRIGHTNESS_MAX);
 }
 
-/** Multiplier on the automatic bloom-ember share (0 - 3, default 1). */
+/** Multiplier on the automatic bloom-ember share (0 - 5, default 1; the share itself tops out at 100%). */
 export function sanitizeBloomEmberShareScale(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
   return clamp(value, 0, BLOOM_EMBER_SHARE_SCALE_MAX);
