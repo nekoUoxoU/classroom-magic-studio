@@ -22,7 +22,6 @@ import {
   TIME_OF_DAY_PRESETS,
   getEnvironmentPreset,
 } from '../studio/presets';
-import { MORNING_DAWN_SUN_RANGE, MORNING_RAYS_RANGE, resolveAmount } from '../studio/cinematic';
 import {
   WIND_STRENGTH_PRESETS,
   WIND_STRENGTH_PRESET_ORDER,
@@ -60,6 +59,7 @@ import {
   getNeighbourDeskCell,
   getRitualPropsDesk,
 } from '../studio/ritualProps';
+import { MORNING_DAWN_SUN_RANGE, MORNING_RAYS_RANGE, resolveAmount } from '../studio/cinematic';
 import type { RitualPropsDeskChoice } from '../studio/types';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
