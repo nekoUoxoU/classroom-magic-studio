@@ -502,6 +502,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     bloomEmberBrightness: 7,
     bloomEmberShare: 1,
     emberPopEnabled: false,
+    emberStaggerEnabled: true,
     emberTrail: 1,
     emberDepthEnabled: true,
     emberCandleGlow: 1,

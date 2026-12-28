@@ -959,7 +959,7 @@ export class RitualPaperRig {
       centre,
       this.random,
       Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII),
-      EMBER_BIRTH_STAGGER_SEC,
+      settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC,
     );
   }
 

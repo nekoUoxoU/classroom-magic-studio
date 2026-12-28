@@ -384,6 +384,7 @@ export interface MagicSettings {
   emberTrail: number; // 0 - 2 (default 1): motion-trail length of fast embers
   emberDepthEnabled: boolean; // default true: near embers become soft bokeh, far ones crisp
   emberCandleGlow: number; // 0 - 3 (default 1): how strongly the embers light the candle wax
+  emberStaggerEnabled: boolean; // default true: a burst's embers appear over ~0.35 s, not all at once
   emberPopEnabled: boolean; // default true: embers flash brightly for a moment just after birth
   bloomEmberShare: number; // 0 - 3 (default 1): multiplier on the automatic bloom-ember share
 }
