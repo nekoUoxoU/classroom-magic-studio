@@ -2,20 +2,16 @@ import * as THREE from 'three';
 import {
   fineSparkBrightness,
   fineSparkTemperature,
+  fineSparkTrailSec,
   isFineSparkAlive,
   type FineSparkPool,
 } from '../studio/fineSparks';
 
 /** Pieces a trail is made of (it bends along the spark's real path). */
 const SEGMENTS = 8;
-/** Exposure of the drawn trail (s): how far back along its path a spark smears. */
-const TRAIL_SEC = 0.022;
-/** Longest trail (m), so the fastest sparks stay short too. */
-const TRAIL_MAX_M = 0.02;
 
 const VERTEX = /* glsl */ `
 uniform float uViewportH;
-uniform float uTrail;
 uniform float uSizeScale;
 // Candles (props frame): x, base y, z, radius; and height (wax + flame), on.
 uniform vec4 uEmCandleA[4];
@@ -23,7 +19,7 @@ uniform vec2 uEmCandleB[4];
 attribute vec3 iPos;
 attribute vec3 iVel;
 attribute vec3 iAcc;
-attribute vec4 iLook; // core width (m), temperature, brightness, trail time available (s)
+attribute vec4 iLook; // core width (m), temperature, brightness, trail time (s)
 varying float vAlong;   // m from the head, negative = in front of it
 varying float vAcross;  // m
 varying float vLen;     // m
@@ -68,8 +64,7 @@ void main() {
   vOverWax = overWax(head);
   float px = 2.0 * max(-head.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
 
-  float speed = length(iVel);
-  float back = min(min(${TRAIL_SEC.toFixed(4)}, ${TRAIL_MAX_M.toFixed(4)} / max(speed, 1e-4)) * uTrail, iLook.w);
+  float back = iLook.w;
   // Never thinner than ~1.3 px (it would shimmer); a thinner one is drawn dimmer instead.
   float w = iLook.x * uSizeScale;
   float minW = px * 1.3;
@@ -172,7 +167,6 @@ export class FineSparkMesh {
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         uViewportH: { value: 1080 },
-        uTrail: { value: 1 },
         uSizeScale: { value: 1 },
         uGain: { value: 1.5 },
         uHot: { value: 2.4 },
@@ -220,15 +214,13 @@ export class FineSparkMesh {
       look[i * 4] = p.shape[i * 4];
       look[i * 4 + 1] = fineSparkTemperature(p, i);
       look[i * 4 + 2] = fineSparkBrightness(p, i);
-      // A trail never reaches back past the spark's birth or its last skip off the desk.
-      look[i * 4 + 3] = Math.max(0, p.age[i] - p.kind[i * 4 + 2]);
+      look[i * 4 + 3] = fineSparkTrailSec(p, i, trail);
       count = i + 1;
     }
     this.geometry.instanceCount = count;
     this.mesh.visible = visible && count > 0;
     if (!this.mesh.visible) return;
     this.material.uniforms.uSizeScale.value = size;
-    this.material.uniforms.uTrail.value = trail;
     this.material.uniforms.uHot.value = 2.4 * (bloom / 7);
     for (const name of ['iPos', 'iVel', 'iAcc', 'iLook']) this.geometry.getAttribute(name).needsUpdate = true;
   }

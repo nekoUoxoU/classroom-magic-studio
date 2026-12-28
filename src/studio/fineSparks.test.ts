@@ -9,7 +9,9 @@ import {
   fineSparkArrays,
   fineSparkBrightness,
   fineSparkTemperature,
+  fineSparkTrailSec,
   isFineSparkAlive,
+  sanitizeFineSparkFloat,
   stepFineSparks,
 } from './fineSparks';
 import { clampMagicSettings } from './magic';
@@ -103,4 +105,38 @@ test('off by default, also for settings saved before it', () => {
   delete old.emberFineEnabled;
   assert.equal(clampMagicSettings(old as MagicSettings, {}).emberFineEnabled, false);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberFineEnabled: true }).emberFineEnabled, true);
+});
+
+test('floating sparks drift round the circle for seconds, low over the desk, and still burst', () => {
+  const p = createFineSparkPool();
+  emitFineSparks(p, 100, origin, seeded(), 0.05, 0.35, 1);
+  let peak = 0;
+  for (let k = 0; k < 90; k++) {
+    stepFineSparks(p, 1 / 60, field, desk);
+    peak = Math.max(peak, countLiveFineSparks(p));
+    for (let i = 0; i < p.capacity; i++) {
+      if (!isFineSparkAlive(p, i)) continue;
+      const [x, y, z] = p.pos.subarray(i * 3, i * 3 + 3);
+      assert.ok(Math.hypot(x, z) < field.radius * 2.2, `r ${Math.hypot(x, z)}`);
+      assert.ok(y >= field.floorY - 1e-5 && y < field.floorY + 0.25, `y ${y - field.floorY}`);
+      assert.ok(fineSparkTrailSec(p, i, 1) <= p.age[i] + 1e-9 || p.age[i] < 0);
+    }
+  }
+  assert.ok(peak > 100);
+  assert.ok(countLiveFineSparks(p) > 40, 'most still dance after 1.5 s');
+  for (let k = 0; k < 60 * 5; k++) stepFineSparks(p, 1 / 60, field, desk);
+  assert.equal(countLiveFineSparks(p), 0);
+});
+
+test('the share sets how many float; 0 leaves the thrown sparks as they were', () => {
+  const plain = thrown(100);
+  const zero = createFineSparkPool();
+  emitFineSparks(zero, 100, origin, seeded(), 0.05, 0.35, 0);
+  assert.deepEqual(plain.vel, zero.vel);
+  const mixed = createFineSparkPool();
+  emitFineSparks(mixed, 100, origin, seeded(), 0.05, 0.35, 0.3);
+  assert.equal(Array.from({ length: 100 }, (_, i) => mixed.kind[i * 4 + 1]).filter((m) => m === 2).length, 30);
+  assert.equal(sanitizeFineSparkFloat(undefined), 0);
+  assert.equal(sanitizeFineSparkFloat(3), 1);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberFineFloat: 0.4 }).emberFineFloat, 0.4);
 });
