@@ -12,6 +12,10 @@ export interface CinematicLook {
   exposureGain: number;
   bloomGain: number;
   dustGain: number;
+  /** Candle flames: brighter, so they still glow in a sunlit room. */
+  flameGain: number;
+  /** 0 - 1: dims and warms what is right behind a flame, so a sunlit background does not outshine it. */
+  flameShade: number;
   /** Light shafts: strength multiplier, phase floor / forward peak / anisotropy. */
   shaftGain: number;
   shaftPhase: [number, number, number];
@@ -29,6 +33,11 @@ export interface CinematicLook {
    * With the light behind the camera they are a veil over the room, not beams.
    */
   shaftAway: number;
+  /**
+   * 0 - 1: how far shafts take on the colour and brightness of what they cross, so furniture
+   * is not washed out to white (0 = simply added). Needs shaftSmooth.
+   */
+  shaftBlend: number;
   /** Shafts are blurred along the dither pattern (0 / 1): needed once they are this strong. */
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
@@ -46,12 +55,15 @@ export const NEUTRAL_LOOK: CinematicLook = {
   exposureGain: 1,
   bloomGain: 1,
   dustGain: 1,
+  flameGain: 1,
+  flameShade: 0,
   shaftGain: 1,
   shaftPhase: [0.11, 1.85, 0.62],
   shaftContrast: 1,
   shaftFalloff: 1,
   shaftRays: 0,
   shaftAway: 1,
+  shaftBlend: 0,
   shaftSmooth: false,
   highlightKnee: 0,
   shadowTint: [1, 1, 1],
@@ -66,12 +78,15 @@ const SOFT_SUNBEAM_LOOK: CinematicLook = {
   exposureGain: 1.25,
   bloomGain: 1.35,
   dustGain: 1.6,
+  flameGain: 1.5,
+  flameShade: 1,
   shaftGain: 3.2,
   shaftPhase: [0.26, 1.5, 0.55],
   shaftContrast: 1,
   shaftFalloff: 1,
   shaftRays: 0,
   shaftAway: 0.08,
+  shaftBlend: 0,
   shaftSmooth: true,
   highlightKnee: 0.75,
   shadowTint: [0.95, 0.98, 1.06],
@@ -119,6 +134,7 @@ const MORNING_LOOKS = {
       shaftContrast: 2.1,
       shaftFalloff: 0.4,
       shaftRays: 1,
+      shaftBlend: 1,
     },
   },
   dawn: {
@@ -131,6 +147,7 @@ const MORNING_LOOKS = {
       shaftContrast: 1.9,
       shaftFalloff: 0.4,
       shaftRays: 1,
+      shaftBlend: 1,
     },
   },
   leafy: {
@@ -143,6 +160,7 @@ const MORNING_LOOKS = {
       shaftContrast: 1.8,
       shaftFalloff: 0.4,
       shaftRays: 0.5,
+      shaftBlend: 1,
     },
   },
 } satisfies Record<string, { soft: CinematicLook; rays: CinematicLook }>;
@@ -200,7 +218,7 @@ export function getCinematicLook(environment: MorningEnvironment): CinematicLook
 function mixRays(soft: CinematicLook, rays: CinematicLook, amount: number): CinematicLook {
   const share = Math.min(1, amount) ** 0.6;
   const extra = Math.max(0, amount - 1);
-  const mix = (key: 'sunGain' | 'exposureGain' | 'shaftGain' | 'shaftContrast' | 'shaftFalloff' | 'shaftRays') =>
+  const mix = (key: 'sunGain' | 'exposureGain' | 'shaftGain' | 'shaftContrast' | 'shaftFalloff' | 'shaftRays' | 'shaftBlend') =>
     soft[key] + (rays[key] - soft[key]) * share;
   return {
     ...rays,
@@ -210,6 +228,7 @@ function mixRays(soft: CinematicLook, rays: CinematicLook, amount: number): Cine
     shaftContrast: mix('shaftContrast') + extra * 0.3,
     shaftFalloff: mix('shaftFalloff') * (1 - extra * 0.5),
     shaftRays: mix('shaftRays'),
+    shaftBlend: mix('shaftBlend'),
   };
 }
 

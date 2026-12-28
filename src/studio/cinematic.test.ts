@@ -120,12 +120,17 @@ test('every morning style has distinct rays, which can be switched off', () => {
   assert.equal(NEUTRAL_LOOK.shaftContrast, 1);
   assert.equal(NEUTRAL_LOOK.shaftFalloff, 1);
   assert.equal(NEUTRAL_LOOK.shaftAway, 1);
+  assert.equal(NEUTRAL_LOOK.shaftBlend, 0);
+  assert.equal(NEUTRAL_LOOK.flameGain, 1);
+  assert.equal(NEUTRAL_LOOK.flameShade, 0);
   for (const morningDawn of [false, true]) {
     for (const morningLeaves of [false, true]) {
       const rays = getCinematicLook({ ...morning, morningDawn, morningLeaves });
       const soft = getCinematicLook({ ...morning, morningDawn, morningLeaves, morningRays: false });
       assert.ok(rays.shaftRays > 0 && rays.shaftContrast > 1);
       assert.ok(soft.shaftRays === 0 && soft.shaftContrast === 1);
+      // Strong rays settle on the furniture instead of washing it out
+      assert.ok(rays.shaftBlend === 1 && soft.shaftBlend === 0);
       for (const look of [rays, soft]) {
         // Contrast needs smoothing; only a trace is left with the sun behind the camera
         assert.ok(look.shaftSmooth);

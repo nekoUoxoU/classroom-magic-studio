@@ -83,6 +83,7 @@ export interface CandleRig {
   smokeMaterial: THREE.ShaderMaterial;
   wickTipPos: THREE.Vector3;
   haloSprite: THREE.Sprite;
+  shadeMaterial: THREE.ShaderMaterial;
   light: THREE.PointLight;
   defaultLightPos: THREE.Vector3;
   laggedTiltX: number;
@@ -732,6 +733,7 @@ export function buildClassroomScene(
   track(curtainMats.material);
   track(curtainMats.depthMaterial);
   track(curtainMats.aoNormalMaterial);
+  track(curtainMats.depthFirstMaterial);
 
   const runnerGeo = track(new THREE.BoxGeometry(0.012, 0.02, 0.012));
   const runnerMat = track(
@@ -775,6 +777,7 @@ export function buildClassroomScene(
           material: curtainMats.material,
           depthMaterial: curtainMats.depthMaterial,
           aoNormalMaterial: curtainMats.aoNormalMaterial,
+          depthFirstMaterial: curtainMats.depthFirstMaterial,
         },
         spec.width,
       );
@@ -1377,6 +1380,7 @@ export function buildClassroomScene(
       smokeMaterial: flameBundle.smokeMaterial,
       wickTipPos: flameBundle.wickTipPos,
       haloSprite: flameBundle.haloSprite,
+      shadeMaterial: flameBundle.shadeMaterial,
       light: pointLight,
       defaultLightPos,
       laggedTiltX: 0,

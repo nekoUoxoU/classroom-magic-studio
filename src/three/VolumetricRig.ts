@@ -51,6 +51,8 @@ export class VolumetricRig {
         uPixelRatio: { value: 1 },
         uSunShadowMatrix: { value: new THREE.Matrix4() },
         uSunShadowDepth: { value: null },
+        tSceneDepth: { value: null },
+        uAfterScene: { value: 0 },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aSeed;
@@ -77,7 +79,8 @@ export class VolumetricRig {
           gl_Position = projectionMatrix * mvPosition;
 
           float dist = max(0.35, -mvPosition.z);
-          gl_PointSize = clamp((19.0 * aSeed.y * uPixelRatio) / dist, 1.5, 11.0);
+          // Limits in screen pixels, so a mote looks the same size at any render resolution
+          gl_PointSize = clamp((19.0 * aSeed.y) / dist, 0.75, 5.5) * uPixelRatio;
 
           float twinkle = 0.58 + 0.42 * sin(uTime * 1.15 * aSeed.z + aSeed.x * 3.0);
           float nearFade = smoothstep(0.28, 0.85, dist);
@@ -89,6 +92,9 @@ export class VolumetricRig {
         uniform sampler2D uSprite;
         uniform vec3 uColor;
         uniform float uOpacity;
+        // 1: drawn on the finished image (drawAfterScene), so hidden motes are found here
+        uniform float uAfterScene;
+        uniform highp sampler2D tSceneDepth;
         #ifdef USE_SHADOW_MASK
           uniform sampler2DShadow uSunShadowDepth;
         #endif
@@ -98,6 +104,7 @@ export class VolumetricRig {
         varying vec4 vShadowCoord;
 
         void main() {
+          if (uAfterScene > 0.5 && gl_FragCoord.z > texelFetch(tSceneDepth, ivec2(gl_FragCoord.xy), 0).x) discard;
           vec4 tex = texture2D(uSprite, gl_PointCoord);
           if (tex.a < 0.02) discard;
 
@@ -187,6 +194,31 @@ export class VolumetricRig {
     } else {
       u.uSunShadowDepth.value = null;
     }
+  }
+
+  /**
+   * Draws the motes on top of an image whose lens blur is already done: blurred, these tiny
+   * lights would swell to large discs. `target` must have the size of `sceneDepth`.
+   */
+  public drawAfterScene(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    target: THREE.WebGLRenderTarget | null,
+    sceneDepth: THREE.DepthTexture,
+  ): void {
+    if (!this.points.visible) return;
+    const u = this.material.uniforms;
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    u.tSceneDepth.value = sceneDepth;
+    u.uAfterScene.value = 1;
+    this.material.depthTest = false;
+    renderer.setRenderTarget(target);
+    renderer.render(this.points, camera);
+    this.material.depthTest = true;
+    u.uAfterScene.value = 0;
+    u.tSceneDepth.value = null; // the scene pass writes that texture
+    renderer.autoClear = autoClear;
   }
 
   public dispose(): void {
