@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   BUILTIN_TREE_SPECIES,
+  EXTERIOR_MOUNTAIN_DEFAULTS,
   EXTERIOR_TIME_MOODS,
   MOUNTAIN_HEIGHT_RANGE,
   MOUNTAIN_HEIGHT_SKY_HINT,
@@ -19,6 +20,7 @@ import {
 import type { MakaiSkyPatch } from '../studio/makaiSky';
 import { MakaiSkyPanel } from './MakaiSkyPanel';
 import { NumericSlider } from './NumericSlider';
+import { getInitialSettings } from '../studio/initialSettings';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type {
   ExteriorAtmosphereSettings,
@@ -71,50 +73,6 @@ function windDirectionLabel(deg: number): string {
   return `${Math.round(deg)}° (${dirs[idx]})`;
 }
 
-interface MiniSliderProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  disabled?: boolean;
-  onChange: (val: number) => void;
-}
-
-const MiniSlider: React.FC<MiniSliderProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  disabled = false,
-  onChange,
-}) => (
-  <div className={`py-1.5 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
-    <div className="flex items-center justify-between mb-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-xs text-zinc-300 font-mono-tabular">{valueText}</span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
-
 interface MiniToggleProps {
   id: string;
   label: string;
@@ -159,6 +117,7 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
   onSelectTimeOfDay,
   onUpdateExterior,
 }) => {
+  const initial = getInitialSettings({ timeOfDay });
   const todPreset = TIME_OF_DAY_PRESETS[timeOfDay];
   const mountainHeight = resolveExteriorMountains(exterior.mountains).heightScale;
   const todMood = EXTERIOR_TIME_MOODS[timeOfDay];
@@ -273,10 +232,14 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           checked={exterior.sky.cloudsEnabled}
           onChange={(v) => onUpdateExterior({ sky: { cloudsEnabled: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-ext-cloud-amount"
           label="雲の量"
-          valueText={`${Math.round(exterior.sky.cloudAmount * 100)}%`}
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          defaultValue={initial.exterior.sky.cloudAmount}
           value={exterior.sky.cloudAmount}
           min={0}
           max={1}
@@ -420,10 +383,14 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           </div>
         </div>
 
-        <MiniSlider
+        <NumericSlider
           id="slider-leaf-density"
           label="葉の密度"
-          valueText={`${Math.round(exterior.trees.leafDensity * 100)}%`}
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          defaultValue={initial.exterior.trees.leafDensity}
           value={exterior.trees.leafDensity}
           min={0.2}
           max={1.5}
@@ -438,10 +405,14 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           <Mountain className="w-3.5 h-3.5 text-[#e5a93c]" aria-hidden="true" />
           <span>【MOUNTAINS】山並み</span>
         </h3>
-        <MiniSlider
+        <NumericSlider
           id="slider-mountain-height"
           label="山の高さ"
-          valueText={`${Math.round(mountainHeight * 100)}%`}
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          defaultValue={EXTERIOR_MOUNTAIN_DEFAULTS.heightScale}
           value={mountainHeight}
           min={MOUNTAIN_HEIGHT_RANGE.min}
           max={MOUNTAIN_HEIGHT_RANGE.max}
@@ -479,10 +450,13 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           checked={exterior.wind.enabled}
           onChange={(v) => onUpdateExterior({ wind: { enabled: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-wind-speed"
           label="風速"
-          valueText={`${exterior.wind.speed.toFixed(2)}x`}
+          size="md"
+          decimals={2}
+          unit="x"
+          defaultValue={initial.exterior.wind.speed}
           value={exterior.wind.speed}
           min={0}
           max={3.0}
@@ -490,10 +464,12 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           disabled={!exterior.wind.enabled}
           onChange={(v) => onUpdateExterior({ wind: { speed: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-wind-strength"
           label="揺れの強さ"
-          valueText={`${exterior.wind.strength.toFixed(2)}`}
+          size="md"
+          decimals={2}
+          defaultValue={initial.exterior.wind.strength}
           value={exterior.wind.strength}
           min={0}
           max={4.0}
@@ -501,10 +477,14 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           disabled={!exterior.wind.enabled}
           onChange={(v) => onUpdateExterior({ wind: { strength: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-wind-dir"
           label="風向き"
-          valueText={windDirectionLabel(exterior.wind.directionDeg)}
+          note={windDirectionLabel(exterior.wind.directionDeg)}
+          size="md"
+          decimals={0}
+          unit="°"
+          defaultValue={initial.exterior.wind.directionDeg}
           value={exterior.wind.directionDeg}
           min={0}
           max={360}
@@ -526,10 +506,12 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           checked={exterior.atmosphere.fogEnabled}
           onChange={(v) => onUpdateExterior({ atmosphere: { fogEnabled: v } })}
         />
-        <MiniSlider
+        <NumericSlider
           id="slider-haze-strength"
           label="霞の強さ"
-          valueText={exterior.atmosphere.hazeStrength.toFixed(3)}
+          size="md"
+          decimals={3}
+          defaultValue={initial.exterior.atmosphere.hazeStrength}
           value={exterior.atmosphere.hazeStrength}
           min={0}
           max={0.06}
@@ -572,10 +554,14 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
             />
           </div>
         </div>
-        <MiniSlider
+        <NumericSlider
           id="slider-far-visibility"
           label="遠景の見え方"
-          valueText={`${Math.round(exterior.atmosphere.farVisibility * 100)}%`}
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          defaultValue={initial.exterior.atmosphere.farVisibility}
           value={exterior.atmosphere.farVisibility}
           min={0.2}
           max={1.5}

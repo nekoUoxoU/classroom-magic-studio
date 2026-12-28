@@ -22,6 +22,7 @@ import {
   TIME_OF_DAY_PRESETS,
   getEnvironmentPreset,
 } from '../studio/presets';
+import { getInitialSettings } from '../studio/initialSettings';
 import {
   WIND_STRENGTH_PRESETS,
   WIND_STRENGTH_PRESET_ORDER,
@@ -335,52 +336,6 @@ const ToggleRow: React.FC<ToggleRowProps> = ({
   </div>
 );
 
-interface SliderRowProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  disabled?: boolean;
-  onChange: (val: number) => void;
-}
-
-const SliderRow: React.FC<SliderRowProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  disabled = false,
-  onChange,
-}) => (
-  <div className={`py-2 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
-    <div className="flex items-center justify-between mb-2">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-xs text-zinc-300 font-mono-tabular">
-        {valueText}
-      </span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
-
 export const StudioInspector: React.FC<StudioInspectorProps> = ({
   state,
   activeTab,
@@ -489,6 +444,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     ? (state.scene.curtainGapLightBoost as number)
     : 1;
   // Missing offsets (older settings) show as the original position
+  const initial = getInitialSettings(state.environment);
   const ritualOffset = getRitualOffset(state.scene);
   const ritualPropsDesk = getRitualPropsDesk(state.scene);
 
@@ -880,10 +836,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 checked={state.scene.showCurtains}
                 onChange={(v) => onUpdateScene({ showCurtains: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-curtain-open"
                 label="カーテンの開き具合"
-                valueText={`${Math.round(state.scene.curtainOpenness * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.scene.curtainOpenness}
                 value={state.scene.curtainOpenness}
                 min={0}
                 max={1}
@@ -891,10 +851,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.scene.showCurtains}
                 onChange={(v) => onUpdateScene({ curtainOpenness: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-curtain-count"
                 label="カーテンの枚数"
-                valueText={`${curtainCount}枚`}
+                size="md"
+                decimals={0}
+                unit="枚"
+                defaultValue={initial.scene.curtainCount}
                 value={curtainCount}
                 min={CURTAIN_COUNT_MIN}
                 max={CURTAIN_COUNT_MAX}
@@ -936,10 +899,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   })}
                 </div>
               </div>
-              <SliderRow
+              <NumericSlider
                 id="slider-curtain-blackout"
                 label="遮光率"
-                valueText={`${Math.round(curtainBlackout * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.scene.curtainBlackout}
                 value={curtainBlackout}
                 min={0}
                 max={1}
@@ -955,10 +922,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   隙間の光
                 </summary>
                 <div className="pt-2 space-y-2">
-                  <SliderRow
+                  <NumericSlider
                     id="slider-curtain-gap-center"
                     label="合わせ目の隙間（2枚の窓）"
-                    valueText={`${curtainGapsCm.center.toFixed(1)} cm`}
+                    size="md"
+                    decimals={1}
+                    unit=" cm"
+                    defaultValue={initial.scene.curtainGapCenterCm}
                     value={curtainGapsCm.center}
                     min={0}
                     max={CURTAIN_GAP_CENTER_MAX_CM}
@@ -966,10 +936,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     disabled={!state.scene.showCurtains}
                     onChange={(v) => onUpdateScene({ curtainGapCenterCm: v })}
                   />
-                  <SliderRow
+                  <NumericSlider
                     id="slider-curtain-gap-edge"
                     label="窓枠側の隙間"
-                    valueText={`${curtainGapsCm.edge.toFixed(1)} cm`}
+                    size="md"
+                    decimals={1}
+                    unit=" cm"
+                    defaultValue={initial.scene.curtainGapEdgeCm}
                     value={curtainGapsCm.edge}
                     min={0}
                     max={CURTAIN_GAP_EDGE_MAX_CM}
@@ -977,10 +950,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     disabled={!state.scene.showCurtains}
                     onChange={(v) => onUpdateScene({ curtainGapEdgeCm: v })}
                   />
-                  <SliderRow
+                  <NumericSlider
                     id="slider-curtain-gap-hem"
                     label="裾の隙間"
-                    valueText={`${curtainGapsCm.hem.toFixed(1)} cm`}
+                    size="md"
+                    decimals={1}
+                    unit=" cm"
+                    defaultValue={initial.scene.curtainGapHemCm}
                     value={curtainGapsCm.hem}
                     min={0}
                     max={CURTAIN_GAP_HEM_MAX_CM}
@@ -988,10 +964,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     disabled={!state.scene.showCurtains}
                     onChange={(v) => onUpdateScene({ curtainGapHemCm: v })}
                   />
-                  <SliderRow
+                  <NumericSlider
                     id="slider-curtain-gap-boost"
                     label="隙間の光の強さ"
-                    valueText={curtainGapBoost.toFixed(2)}
+                    size="md"
+                    decimals={2}
+                    defaultValue={initial.scene.curtainGapLightBoost}
                     value={curtainGapBoost}
                     min={0}
                     max={2}
@@ -1057,10 +1035,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </button>
               </div>
 
-              <SliderRow
+              <NumericSlider
                 id="slider-window-openness"
                 label="開口率（一括）"
-                valueText={`${Math.round(state.windows.openness * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.windows.openness}
                 value={state.windows.openness}
                 min={0}
                 max={1}
@@ -1074,10 +1056,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 }
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-window-speed"
                 label="スライド開閉速度"
-                valueText={`${state.windows.animationSpeed.toFixed(1)}x`}
+                size="md"
+                decimals={2}
+                unit="x"
+                defaultValue={initial.windows.animationSpeed}
                 value={state.windows.animationSpeed}
                 min={0.25}
                 max={3.0}
@@ -1119,11 +1104,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   {Array.from({ length: WINDOW_BAY_COUNT }, (_, idx) => {
                     const val = getTargetBayOpenness(state.windows, idx);
                     return (
-                      <SliderRow
+                      <NumericSlider
                         key={idx}
                         id={`slider-window-bay-${idx}`}
                         label={`窓 #${idx + 1}${idx === 0 ? '（黒板側）' : idx === WINDOW_BAY_COUNT - 1 ? '（後側）' : ''}`}
-                        valueText={`${Math.round(val * 100)}%`}
+                        size="md"
+                        decimals={0}
+                        factor={100}
+                        unit="%"
+                        defaultValue={initial.windows.openness}
                         value={val}
                         min={0}
                         max={1}
@@ -1206,10 +1195,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </div>
               </div>
 
-              <SliderRow
+              <NumericSlider
                 id="slider-curtain-wind-strength"
                 label="風の強さ"
-                valueText={state.curtainWind.strength.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.curtainWind.strength}
                 value={state.curtainWind.strength}
                 min={0}
                 max={CURTAIN_WIND_STRENGTH_MAX}
@@ -1218,10 +1209,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCurtainWind({ strength: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-curtain-wind-speed"
                 label="風の揺れ速度"
-                valueText={`${state.curtainWind.speed.toFixed(2)}x`}
+                size="md"
+                decimals={2}
+                unit="x"
+                defaultValue={initial.curtainWind.speed}
                 value={state.curtainWind.speed}
                 min={0.2}
                 max={2.5}
@@ -1230,16 +1224,20 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCurtainWind({ speed: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-curtain-wind-dir"
                 label="風の向き"
-                valueText={
+                note={
                   Math.abs(state.curtainWind.directionDeg) < 3
-                    ? '正面 (0°)'
+                    ? '正面'
                     : state.curtainWind.directionDeg < 0
-                      ? `黒板側 (${Math.round(state.curtainWind.directionDeg)}°)`
-                      : `教室奥 (${Math.round(state.curtainWind.directionDeg)}°)`
+                      ? '黒板側'
+                      : '教室奥'
                 }
+                size="md"
+                decimals={0}
+                unit="°"
+                defaultValue={initial.curtainWind.directionDeg}
                 value={state.curtainWind.directionDeg}
                 min={-65}
                 max={65}
@@ -1296,20 +1294,25 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
 
             <div className="pt-3 border-t border-white/10 space-y-1">
-              <SliderRow
+              <NumericSlider
                 id="slider-camera-fov"
                 label="画角 (FOV)"
-                valueText={`${state.camera.fov}°`}
+                size="md"
+                decimals={0}
+                unit="°"
+                defaultValue={initial.camera.fov}
                 value={state.camera.fov}
                 min={18}
                 max={85}
                 step={1}
                 onChange={(v) => onUpdateCamera({ fov: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-camera-damping"
                 label="カメラ操作の滑らかさ"
-                valueText={state.camera.damping.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.camera.damping}
                 value={state.camera.damping}
                 min={0.02}
                 max={0.2}
@@ -1343,11 +1346,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   ['cinemaGrain', 'フィルムの粒子', cinema.grain],
                 ] as const
               ).map(([key, label, value]) => (
-                <SliderRow
+                <NumericSlider
                   key={key}
                   id={`slider-${key}`}
                   label={label}
-                  valueText={`${Math.round(value * 100)}%`}
+                  size="md"
+                  decimals={0}
+                  factor={100}
+                  unit="%"
+                  defaultValue={initial.camera[key]}
                   value={value}
                   min={0}
                   max={1}
@@ -1368,10 +1375,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 checked={state.camera.filterVignetteEnabled === true}
                 onChange={(v) => onUpdateCamera({ filterVignetteEnabled: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-camera-filter-opacity"
                 label="濃さ"
-                valueText={`${Math.round((state.camera.filterVignetteOpacity ?? 0.75) * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.camera.filterVignetteOpacity}
                 value={state.camera.filterVignetteOpacity ?? 0.75}
                 min={0}
                 max={1}
@@ -1379,10 +1390,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={state.camera.filterVignetteEnabled !== true}
                 onChange={(v) => onUpdateCamera({ filterVignetteOpacity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-camera-filter-radius"
                 label="中心の透明な範囲"
-                valueText={(state.camera.filterVignetteRadius ?? 0.45).toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.camera.filterVignetteRadius}
                 value={state.camera.filterVignetteRadius ?? 0.45}
                 min={0}
                 max={1.2}
@@ -1390,10 +1403,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={state.camera.filterVignetteEnabled !== true}
                 onChange={(v) => onUpdateCamera({ filterVignetteRadius: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-camera-filter-softness"
                 label="境目のぼかし"
-                valueText={(state.camera.filterVignetteSoftness ?? 0.7).toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.camera.filterVignetteSoftness}
                 value={state.camera.filterVignetteSoftness ?? 0.7}
                 min={0.02}
                 max={1.5}
@@ -1401,10 +1416,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={state.camera.filterVignetteEnabled !== true}
                 onChange={(v) => onUpdateCamera({ filterVignetteSoftness: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-camera-filter-pierce"
                 label="光の貫通"
-                valueText={`${Math.round((state.camera.filterVignettePierce ?? 0.8) * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.camera.filterVignettePierce}
                 value={state.camera.filterVignettePierce ?? 0.8}
                 min={0}
                 max={1}
@@ -1570,30 +1589,39 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   </button>
                 ))}
               </div>
-              <SliderRow
+              <NumericSlider
                 id="slider-sun-intensity"
                 label="太陽光の強さ"
-                valueText={state.lighting.sunIntensity.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.sunIntensity}
                 value={state.lighting.sunIntensity}
                 min={0}
                 max={6.0}
                 step={0.1}
                 onChange={(v) => onUpdateLighting({ sunIntensity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-sun-elevation"
                 label="太陽光の角度（高度）"
-                valueText={`${Math.round(state.lighting.sunElevationDeg)}°`}
+                size="md"
+                decimals={0}
+                unit="°"
+                defaultValue={initial.lighting.sunElevationDeg}
                 value={state.lighting.sunElevationDeg}
                 min={4}
                 max={75}
                 step={1}
                 onChange={(v) => onUpdateLighting({ sunElevationDeg: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-sun-azimuth"
                 label="太陽光の方向（左右角）"
-                valueText={`${state.lighting.sunAzimuthDeg >= 0 ? '+' : ''}${Math.round(state.lighting.sunAzimuthDeg)}°`}
+                size="md"
+                decimals={0}
+                unit="°"
+                signed
+                defaultValue={initial.lighting.sunAzimuthDeg}
                 value={state.lighting.sunAzimuthDeg}
                 min={-55}
                 max={55}
@@ -1638,10 +1666,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   })}
                 </div>
               </div>
-              <SliderRow
+              <NumericSlider
                 id="slider-shadow-darkness"
                 label="影の濃さ"
-                valueText={`${Math.round(state.lighting.shadowDarkness * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.lighting.shadowDarkness}
                 value={state.lighting.shadowDarkness}
                 min={0.1}
                 max={1.0}
@@ -1649,10 +1681,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.lighting.shadowsEnabled}
                 onChange={(v) => onUpdateLighting({ shadowDarkness: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-shadow-softness"
                 label="影の柔らかさ"
-                valueText={state.lighting.shadowSoftness.toFixed(1)}
+                size="md"
+                decimals={1}
+                defaultValue={initial.lighting.shadowSoftness}
                 value={state.lighting.shadowSoftness}
                 min={0.5}
                 max={5.0}
@@ -1706,10 +1740,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   </button>
                 ))}
               </div>
-              <SliderRow
+              <NumericSlider
                 id="slider-vol-intensity"
                 label="光の筋の強さ"
-                valueText={state.lighting.volumetricIntensity.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.volumetricIntensity}
                 value={state.lighting.volumetricIntensity}
                 min={0}
                 max={2.0}
@@ -1717,10 +1753,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.lighting.volumetricEnabled}
                 onChange={(v) => onUpdateLighting({ volumetricIntensity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-vol-density"
                 label="光の筋の濃さ"
-                valueText={state.lighting.volumetricDensity.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.volumetricDensity}
                 value={state.lighting.volumetricDensity}
                 min={0.1}
                 max={2.0}
@@ -1728,10 +1766,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.lighting.volumetricEnabled}
                 onChange={(v) => onUpdateLighting({ volumetricDensity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-dust-amount"
                 label="空気中の埃の量"
-                valueText={`${Math.round(state.lighting.dustAmount * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.lighting.dustAmount}
                 value={state.lighting.dustAmount}
                 min={0}
                 max={1.5}
@@ -1752,10 +1794,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 checked={state.lighting.aoEnabled}
                 onChange={(v) => onUpdateLighting({ aoEnabled: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-ao-intensity"
                 label="AO の強さ"
-                valueText={state.lighting.aoIntensity.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.aoIntensity}
                 value={state.lighting.aoIntensity}
                 min={0}
                 max={2.0}
@@ -1763,10 +1807,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.lighting.aoEnabled}
                 onChange={(v) => onUpdateLighting({ aoIntensity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-ao-radius"
                 label="AO の範囲"
-                valueText={`${state.lighting.aoRadius.toFixed(2)}m`}
+                size="md"
+                decimals={2}
+                unit="m"
+                defaultValue={initial.lighting.aoRadius}
                 value={state.lighting.aoRadius}
                 min={0.15}
                 max={1.2}
@@ -1789,10 +1836,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 checked={state.lighting.ceilingLightsOn}
                 onChange={(v) => onUpdateLighting({ ceilingLightsOn: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-ceiling-intensity"
                 label="蛍光灯の明るさ"
-                valueText={state.lighting.ceilingIntensity.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.ceilingIntensity}
                 value={state.lighting.ceilingIntensity}
                 min={0.1}
                 max={2.4}
@@ -1800,10 +1849,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.lighting.ceilingLightsOn}
                 onChange={(v) => onUpdateLighting({ ceilingIntensity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-ceiling-warmth"
                 label="照明の色温度（昼白色 ↔ 電球色）"
-                valueText={`${Math.round(state.lighting.ceilingWarmth * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.lighting.ceilingWarmth}
                 value={state.lighting.ceilingWarmth}
                 min={0}
                 max={1}
@@ -1824,10 +1877,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 checked={state.lighting.bloomEnabled}
                 onChange={(v) => onUpdateLighting({ bloomEnabled: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-bloom-strength"
                 label="Bloom の強さ"
-                valueText={state.lighting.bloomStrength.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.bloomStrength}
                 value={state.lighting.bloomStrength}
                 min={0}
                 max={1.2}
@@ -1835,30 +1890,37 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 disabled={!state.lighting.bloomEnabled}
                 onChange={(v) => onUpdateLighting({ bloomStrength: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-exposure"
                 label="露出 (Exposure)"
-                valueText={state.lighting.exposure.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.exposure}
                 value={state.lighting.exposure}
                 min={0.45}
                 max={2.0}
                 step={0.05}
                 onChange={(v) => onUpdateLighting({ exposure: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-contrast"
                 label="コントラスト"
-                valueText={state.lighting.contrast.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.lighting.contrast}
                 value={state.lighting.contrast}
                 min={0.75}
                 max={1.45}
                 step={0.02}
                 onChange={(v) => onUpdateLighting({ contrast: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-color-tone"
                 label="色調（寒色 ↔ 暖色）"
-                valueText={`${state.lighting.colorTone >= 0 ? '+' : ''}${state.lighting.colorTone.toFixed(2)}`}
+                size="md"
+                decimals={2}
+                signed
+                defaultValue={initial.lighting.colorTone}
                 value={state.lighting.colorTone}
                 min={-1.0}
                 max={1.0}
@@ -2004,10 +2066,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 }
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-ignite-speed"
                 label="点火速度（所要時間）"
-                valueText={`${state.candles.igniteDurationSec.toFixed(2)}秒`}
+                size="md"
+                decimals={2}
+                unit="秒"
+                defaultValue={initial.candles.igniteDurationSec}
                 value={state.candles.igniteDurationSec}
                 min={0.1}
                 max={1.8}
@@ -2016,10 +2081,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCandles({ igniteDurationSec: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-extinguish-speed"
                 label="消火速度（所要時間）"
-                valueText={`${state.candles.extinguishDurationSec.toFixed(2)}秒`}
+                size="md"
+                decimals={2}
+                unit="秒"
+                defaultValue={initial.candles.extinguishDurationSec}
                 value={state.candles.extinguishDurationSec}
                 min={0.1}
                 max={1.5}
@@ -2036,10 +2104,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCandles({ smokeEnabled: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-smoke-density"
                 label="煙の濃さ"
-                valueText={`${Math.round(state.candles.smokeDensity * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.candles.smokeDensity}
                 value={state.candles.smokeDensity}
                 min={0.1}
                 max={2.0}
@@ -2048,10 +2120,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCandles({ smokeDensity: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-smoke-duration"
                 label="煙の持続時間"
-                valueText={`${state.candles.smokeDurationSec.toFixed(1)}秒`}
+                size="md"
+                decimals={1}
+                unit="秒"
+                defaultValue={initial.candles.smokeDurationSec}
                 value={state.candles.smokeDurationSec}
                 min={1.0}
                 max={5.0}
@@ -2067,10 +2142,12 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 炎の表現・光量
               </h3>
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-intensity"
                 label="炎の光量"
-                valueText={state.candles.intensity.toFixed(2)}
+                size="md"
+                decimals={2}
+                defaultValue={initial.candles.intensity}
                 value={state.candles.intensity}
                 min={0.2}
                 max={3.0}
@@ -2079,10 +2156,13 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCandles({ intensity: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-flicker"
                 label="炎の揺らぎ速度"
-                valueText={`${state.candles.flickerSpeed.toFixed(1)}x`}
+                size="md"
+                decimals={1}
+                unit="x"
+                defaultValue={initial.candles.flickerSpeed}
                 value={state.candles.flickerSpeed}
                 min={0}
                 max={2.0}
@@ -2091,10 +2171,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCandles({ flickerSpeed: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-warmth"
                 label="炎の色温度"
-                valueText={`${Math.round(state.candles.warmth * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.candles.warmth}
                 value={state.candles.warmth}
                 min={0}
                 max={1}
@@ -2103,10 +2187,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 onChange={(v) => onUpdateCandles({ warmth: v })}
               />
 
-              <SliderRow
+              <NumericSlider
                 id="slider-candle-scale"
                 label="炎のサイズ"
-                valueText={`${Math.round(state.candles.flameScale * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.candles.flameScale}
                 value={state.candles.flameScale}
                 min={0.5}
                 max={1.5}
@@ -2262,10 +2350,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </p>
 
             <div className="pt-2 border-t border-white/10 space-y-1">
-              <SliderRow
+              <NumericSlider
                 id="slider-sun-mult"
                 label="窓から差し込む外光の強さ"
-                valueText={`${Math.round(state.environment.sunIntensityMultiplier * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.environment.sunIntensityMultiplier}
                 value={state.environment.sunIntensityMultiplier}
                 min={0.2}
                 max={2.0}
@@ -2274,20 +2366,26 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   onUpdateEnvironment({ sunIntensityMultiplier: v })
                 }
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-fog-density"
                 label="空気感・フォグ濃度"
-                valueText={state.environment.fogDensity.toFixed(3)}
+                size="md"
+                decimals={3}
+                defaultValue={initial.environment.fogDensity}
                 value={state.environment.fogDensity}
                 min={0}
                 max={0.05}
                 step={0.002}
                 onChange={(v) => onUpdateEnvironment({ fogDensity: v })}
               />
-              <SliderRow
+              <NumericSlider
                 id="slider-win-reflection"
                 label="窓ガラスの反射"
-                valueText={`${Math.round(state.environment.windowReflection * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={initial.environment.windowReflection}
                 value={state.environment.windowReflection}
                 min={0.05}
                 max={1.0}

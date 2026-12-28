@@ -1,4 +1,6 @@
 import React, { useRef } from 'react';
+import { NumericSlider } from './NumericSlider';
+import { DEFAULT_STUDIO_STATE } from '../studio/presets';
 import {
   FileImage,
   Flame,
@@ -75,6 +77,8 @@ const PAPER_IMAGE_PLACEMENT_RESET: Partial<MagicSettings> = {
   paperImageOffsetY: 0,
 };
 
+const MAGIC_DEFAULTS = DEFAULT_STUDIO_STATE.magic;
+
 interface MagicPaperPanelProps {
   magic: MagicSettings;
   burnRuntime: MagicBurnRuntimeState;
@@ -91,52 +95,6 @@ interface MagicPaperPanelProps {
   onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
 }
-
-interface MiniSliderProps {
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  disabled?: boolean;
-  onChange: (val: number) => void;
-}
-
-const MiniSlider: React.FC<MiniSliderProps> = ({
-  id,
-  label,
-  valueText,
-  value,
-  min,
-  max,
-  step,
-  disabled = false,
-  onChange,
-}) => (
-  <div className={`py-1.5 ${disabled ? 'opacity-45 pointer-events-none' : ''}`}>
-    <div className="flex items-center justify-between mb-1.5">
-      <label htmlFor={id} className="text-xs font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-[11px] text-zinc-300 font-mono-tabular">
-        {valueText}
-      </span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
 
 interface MiniToggleProps {
   id: string;
@@ -386,10 +344,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                 }
               />
               {magic.paperImageAspectLocked ? (
-                <MiniSlider
+                <NumericSlider
                   id="slider-paper-image-scale"
                   label="画像サイズ"
-                  valueText={`${Math.round(magic.paperImageScaleX * 100)}%`}
+                  size="md"
+                  decimals={0}
+                  factor={100}
+                  unit="%"
+                  defaultValue={MAGIC_DEFAULTS.paperImageScaleX}
                   value={magic.paperImageScaleX}
                   min={PAPER_IMAGE_SCALE_MIN}
                   max={PAPER_IMAGE_SCALE_MAX}
@@ -398,20 +360,28 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                 />
               ) : (
                 <>
-                  <MiniSlider
+                  <NumericSlider
                     id="slider-paper-image-scale-x"
                     label="画像の横幅"
-                    valueText={`${Math.round(magic.paperImageScaleX * 100)}%`}
+                    size="md"
+                    decimals={0}
+                    factor={100}
+                    unit="%"
+                    defaultValue={MAGIC_DEFAULTS.paperImageScaleX}
                     value={magic.paperImageScaleX}
                     min={PAPER_IMAGE_SCALE_MIN}
                     max={PAPER_IMAGE_SCALE_MAX}
                     step={0.01}
                     onChange={(v) => onUpdateMagic({ paperImageScaleX: v })}
                   />
-                  <MiniSlider
+                  <NumericSlider
                     id="slider-paper-image-scale-y"
                     label="画像の高さ"
-                    valueText={`${Math.round(magic.paperImageScaleY * 100)}%`}
+                    size="md"
+                    decimals={0}
+                    factor={100}
+                    unit="%"
+                    defaultValue={MAGIC_DEFAULTS.paperImageScaleY}
                     value={magic.paperImageScaleY}
                     min={PAPER_IMAGE_SCALE_MIN}
                     max={PAPER_IMAGE_SCALE_MAX}
@@ -420,20 +390,28 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                   />
                 </>
               )}
-              <MiniSlider
+              <NumericSlider
                 id="slider-paper-image-offset-x"
                 label="位置（左右）"
-                valueText={`${Math.round(magic.paperImageOffsetX * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={MAGIC_DEFAULTS.paperImageOffsetX}
                 value={magic.paperImageOffsetX}
                 min={-PAPER_IMAGE_OFFSET_LIMIT}
                 max={PAPER_IMAGE_OFFSET_LIMIT}
                 step={0.01}
                 onChange={(v) => onUpdateMagic({ paperImageOffsetX: v })}
               />
-              <MiniSlider
+              <NumericSlider
                 id="slider-paper-image-offset-y"
                 label="位置（前後）"
-                valueText={`${Math.round(magic.paperImageOffsetY * 100)}%`}
+                size="md"
+                decimals={0}
+                factor={100}
+                unit="%"
+                defaultValue={MAGIC_DEFAULTS.paperImageOffsetY}
                 value={magic.paperImageOffsetY}
                 min={-PAPER_IMAGE_OFFSET_LIMIT}
                 max={PAPER_IMAGE_OFFSET_LIMIT}
@@ -459,20 +437,28 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
                 />
                 {magic.paperWhiteKeyEnabled && (
                   <>
-                    <MiniSlider
+                    <NumericSlider
                       id="slider-paper-white-key-threshold"
                       label="白判定のしきい値"
-                      valueText={`${Math.round(magic.paperWhiteKeyThreshold * 100)}%`}
+                      size="md"
+                      decimals={0}
+                      factor={100}
+                      unit="%"
+                      defaultValue={MAGIC_DEFAULTS.paperWhiteKeyThreshold}
                       value={magic.paperWhiteKeyThreshold}
                       min={0}
                       max={PAPER_WHITE_KEY_THRESHOLD_MAX}
                       step={0.01}
                       onChange={(v) => onUpdateMagic({ paperWhiteKeyThreshold: v })}
                     />
-                    <MiniSlider
+                    <NumericSlider
                       id="slider-paper-white-key-softness"
                       label="境界のなめらかさ"
-                      valueText={`${Math.round(magic.paperWhiteKeySoftness * 100)}%`}
+                      size="md"
+                      decimals={0}
+                      factor={100}
+                      unit="%"
+                      defaultValue={MAGIC_DEFAULTS.paperWhiteKeySoftness}
                       value={magic.paperWhiteKeySoftness}
                       min={0}
                       max={PAPER_WHITE_KEY_SOFTNESS_MAX}
@@ -565,50 +551,70 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
 
         {/* Paper Physical & Material Sliders */}
         <div className="space-y-0.5 pt-1">
-          <MiniSlider
+          <NumericSlider
             id="slider-paper-size"
             label="紙のサイズ（14:9維持）"
-            valueText={`${Math.round(magic.paperSize * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={MAGIC_DEFAULTS.paperSize}
             value={magic.paperSize}
             min={0.65}
             max={1.3}
             step={0.01}
             onChange={(v) => onUpdateMagic({ paperSize: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-paper-aging"
             label="経年劣化（シミ・色ムラ・焼け）"
-            valueText={`${Math.round(magic.paperAging * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={MAGIC_DEFAULTS.paperAging}
             value={magic.paperAging}
             min={0}
             max={1}
             step={0.02}
             onChange={(v) => onUpdateMagic({ paperAging: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-paper-roughness"
             label="表面の粗さ（繊維の凹凸）"
-            valueText={`${Math.round(magic.paperRoughness * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={MAGIC_DEFAULTS.paperRoughness}
             value={magic.paperRoughness}
             min={0.15}
             max={1}
             step={0.02}
             onChange={(v) => onUpdateMagic({ paperRoughness: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-paper-thickness"
             label="紙の厚み"
-            valueText={`${(magic.paperThickness * 1000).toFixed(1)}mm`}
+            size="md"
+            decimals={1}
+            factor={1000}
+            unit="mm"
+            defaultValue={MAGIC_DEFAULTS.paperThickness}
             value={magic.paperThickness}
             min={0.0008}
             max={0.006}
             step={0.0002}
             onChange={(v) => onUpdateMagic({ paperThickness: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-paper-curl"
             label="紙の反り（四隅の浮き）"
-            valueText={`${Math.round(magic.paperCurl * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={MAGIC_DEFAULTS.paperCurl}
             value={magic.paperCurl}
             min={0}
             max={1}
@@ -742,10 +748,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
         <div
           className={`space-y-0.5 ${!magic.visible ? 'opacity-45 pointer-events-none' : ''}`}
         >
-          <MiniSlider
+          <NumericSlider
             id="slider-magic-scale"
             label="魔法陣の大きさ"
-            valueText={`${Math.round(magic.circleScale * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={MAGIC_DEFAULTS.circleScale}
             value={magic.circleScale}
             min={0.35}
             max={1.25}
@@ -753,10 +763,15 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleScale: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-magic-offset-x"
             label="位置 X（左右）"
-            valueText={`${magic.circleOffsetX >= 0 ? '+' : ''}${Math.round(magic.circleOffsetX * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            signed
+            defaultValue={MAGIC_DEFAULTS.circleOffsetX}
             value={magic.circleOffsetX}
             min={-0.45}
             max={0.45}
@@ -764,10 +779,15 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleOffsetX: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-magic-offset-y"
             label="位置 Y（上下）"
-            valueText={`${magic.circleOffsetY >= 0 ? '+' : ''}${Math.round(magic.circleOffsetY * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            signed
+            defaultValue={MAGIC_DEFAULTS.circleOffsetY}
             value={magic.circleOffsetY}
             min={-0.45}
             max={0.45}
@@ -775,10 +795,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleOffsetY: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-magic-rotation"
             label="回転角度"
-            valueText={`${Math.round(magic.circleRotationDeg)}°`}
+            size="md"
+            decimals={0}
+            unit="°"
+            defaultValue={MAGIC_DEFAULTS.circleRotationDeg}
             value={magic.circleRotationDeg}
             min={-180}
             max={180}
@@ -805,10 +828,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               </button>
             </div>
           )}
-          <MiniSlider
+          <NumericSlider
             id="slider-magic-opacity"
             label="透明度（不透明度）"
-            valueText={`${Math.round(magic.circleOpacity * 100)}%`}
+            size="md"
+            decimals={0}
+            factor={100}
+            unit="%"
+            defaultValue={MAGIC_DEFAULTS.circleOpacity}
             value={magic.circleOpacity}
             min={0}
             max={1}
@@ -816,10 +843,12 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleOpacity: v })}
           />
-          <MiniSlider
+          <NumericSlider
             id="slider-magic-glow"
             label="発光強度"
-            valueText={magic.glowIntensity.toFixed(2)}
+            size="md"
+            decimals={2}
+            defaultValue={MAGIC_DEFAULTS.glowIntensity}
             value={magic.glowIntensity}
             min={0}
             max={2.5}
@@ -894,10 +923,12 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               onChange={(v) => onUpdateMagic({ circleLightShadows: v })}
             />
           </div>
-          <MiniSlider
+          <NumericSlider
             id="slider-circle-light-intensity"
             label="周囲への光の強さ"
-            valueText={(magic.circleLightIntensity ?? 1).toFixed(2)}
+            size="md"
+            decimals={2}
+            defaultValue={MAGIC_DEFAULTS.circleLightIntensity}
             value={magic.circleLightIntensity ?? 1}
             min={0}
             max={3}
@@ -998,14 +1029,18 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
 
           {/* Spin: speed / ease in / ease out (clockwise, fixed). Starts with the appear. */}
           <div className="space-y-0.5">
-            <MiniSlider
+            <NumericSlider
               id="slider-magic-spin-speed"
               label="回転速度（時計回り）"
-              valueText={
-                spin.speedDegPerSec > 0
-                  ? `${Math.round(spin.speedDegPerSec)}°/秒 · ${(360 / spin.speedDegPerSec).toFixed(1)}秒で1回転`
-                  : '0°/秒 · 回転しない'
-              }
+              note={
+                  spin.speedDegPerSec > 0
+                    ? `${(360 / spin.speedDegPerSec).toFixed(1)}秒で1回転`
+                    : '回転しない'
+                }
+              size="md"
+              decimals={0}
+              unit="°/秒"
+              defaultValue={MAGIC_DEFAULTS.spinSpeedDegPerSec}
               value={spin.speedDegPerSec}
               min={MAGIC_SPIN_SPEED_MIN_DEG}
               max={MAGIC_SPIN_SPEED_MAX_DEG}
@@ -1013,10 +1048,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ spinSpeedDegPerSec: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-magic-spin-ease-in"
               label="回転開始のイーズイン"
-              valueText={`${spin.easeInSec.toFixed(1)}秒`}
+              size="md"
+              decimals={1}
+              unit="秒"
+              defaultValue={MAGIC_DEFAULTS.spinEaseInSec}
               value={spin.easeInSec}
               min={MAGIC_SPIN_EASE_MIN_SEC}
               max={MAGIC_SPIN_EASE_MAX_SEC}
@@ -1024,10 +1062,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible || spin.speedDegPerSec <= 0}
               onChange={(v) => onUpdateMagic({ spinEaseInSec: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-magic-spin-ease-out"
               label="回転停止のイーズアウト"
-              valueText={`${spin.easeOutSec.toFixed(1)}秒`}
+              size="md"
+              decimals={1}
+              unit="秒"
+              defaultValue={MAGIC_DEFAULTS.spinEaseOutSec}
               value={spin.easeOutSec}
               min={MAGIC_SPIN_EASE_MIN_SEC}
               max={MAGIC_SPIN_EASE_MAX_SEC}
@@ -1127,10 +1168,12 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             <p className="text-[10px] text-zinc-400">
               押すたびに中心が強く光り、周囲を一瞬照らして火花が舞います。「周囲への光」がOFFでも閃光は出ます。回転・燃焼・出現の進行は変わりません。
             </p>
-            <MiniSlider
+            <NumericSlider
               id="slider-flash-strength"
               label="閃光の強さ"
-              valueText={(magic.flashStrength ?? 1).toFixed(2)}
+              size="md"
+              decimals={2}
+              defaultValue={MAGIC_DEFAULTS.flashStrength}
               value={magic.flashStrength ?? 1}
               min={0}
               max={3}
@@ -1138,10 +1181,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ flashStrength: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-flash-size"
               label="閃光の大きさ"
-              valueText={`${(magic.flashSize ?? 1).toFixed(2)}倍`}
+              size="md"
+              decimals={2}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.flashSize}
               value={magic.flashSize ?? 1}
               min={0.3}
               max={2.5}
@@ -1149,10 +1195,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ flashSize: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-spark-amount"
               label="火の粉の量"
-              valueText={`${computeSparkBurstCount(magic.sparkAmount)}個`}
+              note={`${computeSparkBurstCount(magic.sparkAmount)}個`}
+              size="md"
+              decimals={2}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.sparkAmount}
               value={magic.sparkAmount ?? 1}
               min={0}
               max={SPARK_AMOUNT_MAX}
@@ -1278,10 +1328,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
 
           {/* Burn Parameters */}
           <div className="space-y-0.5">
-            <MiniSlider
+            <NumericSlider
               id="slider-burn-speed"
               label="アニメーション速度"
-              valueText={`${magic.burnSpeed.toFixed(2)}x`}
+              size="md"
+              decimals={2}
+              unit="x"
+              defaultValue={MAGIC_DEFAULTS.burnSpeed}
               value={magic.burnSpeed}
               min={0.25}
               max={2.5}
@@ -1289,10 +1342,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ burnSpeed: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-burn-edge-width"
               label="燃焼境界の幅"
-              valueText={`${Math.round(magic.burnEdgeWidth * 100)}%`}
+              size="md"
+              decimals={0}
+              factor={100}
+              unit="%"
+              defaultValue={MAGIC_DEFAULTS.burnEdgeWidth}
               value={magic.burnEdgeWidth}
               min={0.02}
               max={0.22}
@@ -1300,10 +1357,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ burnEdgeWidth: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-burn-irregularity"
               label="境界の不規則さ"
-              valueText={`${Math.round(magic.burnIrregularity * 100)}%`}
+              size="md"
+              decimals={0}
+              factor={100}
+              unit="%"
+              defaultValue={MAGIC_DEFAULTS.burnIrregularity}
               value={magic.burnIrregularity}
               min={0}
               max={1}

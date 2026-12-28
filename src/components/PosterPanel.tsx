@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { NumericSlider } from './NumericSlider';
 import { Crosshair, Eye, EyeOff, ImageUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { POSTER_KINDS, POSTER_KIND_ORDER } from '../studio/posters/catalog';
 import {
@@ -12,6 +13,7 @@ import {
 import {
   POSTER_PIN_STYLES,
   createPoster,
+  posterInitialPlacement,
   defaultPosterSettings,
   placedPosterRect,
   placedPosterSize,
@@ -54,36 +56,6 @@ const selectCls =
   'w-full rounded bg-zinc-900/80 border border-white/15 px-2 py-1 text-xs text-zinc-100 focus:outline-none focus:border-[#e5a93c]/70';
 const smallBtn =
   'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-200 border border-white/15 hover:bg-white/10 disabled:opacity-40';
-
-const Slider: React.FC<{
-  id: string;
-  label: string;
-  valueText: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number) => void;
-}> = ({ id, label, valueText, value, min, max, step, onChange }) => (
-  <div className="py-1">
-    <div className="flex items-center justify-between mb-1">
-      <label htmlFor={id} className="text-[11px] font-medium text-zinc-200">
-        {label}
-      </label>
-      <span className="text-[11px] text-zinc-300 font-mono-tabular">{valueText}</span>
-    </div>
-    <input
-      id={id}
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(parseFloat(e.target.value))}
-      className="studio-slider"
-    />
-  </div>
-);
 
 /** SCENE tab: posters on the boards and walls (add, move, remove, replace the map picture). */
 export const PosterPanel: React.FC<PosterPanelProps> = ({ posters, onChange, onFocusPoster }) => {
@@ -201,6 +173,7 @@ export const PosterPanel: React.FC<PosterPanelProps> = ({ posters, onChange, onF
 
   const kindDef = POSTER_KINDS[newKind];
   const surface = selected ? POSTER_SURFACES[selected.surface] : null;
+  const posterInitial = selected ? posterInitialPlacement(selected) : null;
   const size = selected ? placedPosterSize(selected) : null;
   const uRange = surface && size ? Math.max(0, (surface.uMax - surface.uMin - size.width) / 2) : 0;
   const vRange = surface && size ? Math.max(0, (surface.vMax - surface.vMin - size.height) / 2) : 0;
@@ -348,7 +321,7 @@ export const PosterPanel: React.FC<PosterPanelProps> = ({ posters, onChange, onF
               </button>
             </div>
 
-            {p.id === selectedId && selected && surface && size && (
+            {p.id === selectedId && selected && surface && size && posterInitial && (
               <div className="mt-1 ml-1 pl-2 border-l border-[#e5a93c]/40 space-y-1">
                 <label className="block text-[10px] text-zinc-400 space-y-0.5">
                   <span>貼る場所</span>
@@ -370,40 +343,54 @@ export const PosterPanel: React.FC<PosterPanelProps> = ({ posters, onChange, onF
                     ))}
                   </select>
                 </label>
-                <Slider
+                <NumericSlider
                   id={`poster-du-${p.id}`}
                   label="左右"
-                  valueText={`${selected.du >= 0 ? '+' : ''}${(selected.du * 100).toFixed(0)} cm`}
+                  decimals={0}
+                  factor={100}
+                  unit=" cm"
+                  signed
+                  defaultValue={posterInitial.du}
                   value={selected.du}
                   min={-uRange}
                   max={uRange}
                   step={0.01}
                   onChange={(v) => patchSelected({ du: v })}
                 />
-                <Slider
+                <NumericSlider
                   id={`poster-dv-${p.id}`}
                   label="上下"
-                  valueText={`${selected.dv >= 0 ? '+' : ''}${(selected.dv * 100).toFixed(0)} cm`}
+                  decimals={0}
+                  factor={100}
+                  unit=" cm"
+                  signed
+                  defaultValue={posterInitial.dv}
                   value={selected.dv}
                   min={-vRange}
                   max={vRange}
                   step={0.01}
                   onChange={(v) => patchSelected({ dv: v })}
                 />
-                <Slider
+                <NumericSlider
                   id={`poster-scale-${p.id}`}
                   label="大きさ"
-                  valueText={`${Math.round(selected.scale * 100)}%（${(size.width * 100).toFixed(0)}×${(size.height * 100).toFixed(0)} cm）`}
+                  note={`${(size.width * 100).toFixed(0)}×${(size.height * 100).toFixed(0)} cm`}
+                  decimals={0}
+                  factor={100}
+                  unit="%"
+                  defaultValue={posterInitial.scale}
                   value={selected.scale}
                   min={POSTER_SCALE_RANGE.min}
                   max={POSTER_SCALE_RANGE.max}
                   step={0.05}
                   onChange={(v) => patchSelected({ scale: v })}
                 />
-                <Slider
+                <NumericSlider
                   id={`poster-tilt-${p.id}`}
                   label="傾き"
-                  valueText={`${selected.rotationDeg.toFixed(1)}°`}
+                  decimals={1}
+                  unit="°"
+                  defaultValue={posterInitial.rotationDeg}
                   value={selected.rotationDeg}
                   min={POSTER_TILT_RANGE.min}
                   max={POSTER_TILT_RANGE.max}
