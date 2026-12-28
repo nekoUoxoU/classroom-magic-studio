@@ -400,14 +400,23 @@ export interface EnvironmentSettings {
   morningLeaves?: boolean;
   /** 朝 only: distinct rays reaching deep into the room. Undefined = on. */
   morningRays?: boolean;
+  /** How distinct the rays are, 0.1 - 2 (default 1). */
+  morningRaysAmount?: number;
   /** With morningDawn: also move the sun to a dawn position. Undefined = off. */
   morningDawnSun?: boolean;
+  /** How far the sun moves towards that position, 0.1 - 1 (default 1). */
+  morningDawnSunAmount?: number;
 }
 
 /** The switches of 朝の雰囲気. */
 export type MorningSwitches = Pick<
   EnvironmentSettings,
-  'morningDawn' | 'morningLeaves' | 'morningRays' | 'morningDawnSun'
+  | 'morningDawn'
+  | 'morningLeaves'
+  | 'morningRays'
+  | 'morningRaysAmount'
+  | 'morningDawnSun'
+  | 'morningDawnSunAmount'
 >;
 
 export interface ExteriorSkySettings {

@@ -60,6 +60,7 @@ import {
   getNeighbourDeskCell,
   getRitualPropsDesk,
 } from '../studio/ritualProps';
+import { MORNING_DAWN_SUN_RANGE, MORNING_RAYS_RANGE, resolveAmount } from '../studio/cinematic';
 import type { RitualPropsDeskChoice } from '../studio/types';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
@@ -2307,6 +2308,23 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   checked={state.environment.morningRays !== false}
                   onChange={(v) => onUpdateMorningStyle({ morningRays: v })}
                 />
+                {state.environment.morningRays !== false && (
+                  <div className="ml-3 pl-2 border-l border-white/10">
+                    <NumericSlider
+                      id="slider-morning-rays"
+                      label="光の筋のくっきり度"
+                      decimals={0}
+                      factor={100}
+                      unit="%"
+                      defaultValue={MORNING_RAYS_RANGE.initial}
+                      value={resolveAmount(state.environment.morningRaysAmount, MORNING_RAYS_RANGE)}
+                      min={MORNING_RAYS_RANGE.min}
+                      max={MORNING_RAYS_RANGE.max}
+                      step={0.05}
+                      onChange={(v) => onUpdateMorningStyle({ morningRaysAmount: v })}
+                    />
+                  </div>
+                )}
                 <ToggleRow
                   id="toggle-morning-dawn"
                   label="夜明けの青と金"
@@ -2323,6 +2341,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                       checked={state.environment.morningDawnSun === true}
                       onChange={(v) => onUpdateMorningStyle({ morningDawnSun: v })}
                     />
+                    {state.environment.morningDawnSun === true && (
+                      <NumericSlider
+                        id="slider-morning-dawn-sun"
+                        label="向きを変える度合い"
+                        decimals={0}
+                        factor={100}
+                        unit="%"
+                        defaultValue={MORNING_DAWN_SUN_RANGE.initial}
+                        value={resolveAmount(state.environment.morningDawnSunAmount, MORNING_DAWN_SUN_RANGE)}
+                        min={MORNING_DAWN_SUN_RANGE.min}
+                        max={MORNING_DAWN_SUN_RANGE.max}
+                        step={0.05}
+                        onChange={(v) => onUpdateMorningStyle({ morningDawnSunAmount: v })}
+                      />
+                    )}
                   </div>
                 )}
                 <ToggleRow

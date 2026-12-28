@@ -575,7 +575,7 @@ const DAWN_MORNING_PRESET: Partial<TimeOfDayPreset> = {
 };
 
 /** 光の向きも変える: a sun just above the horizon. */
-const DAWN_SUN: Partial<TimeOfDayPreset> = { sunElevationDeg: 9, sunAzimuthDeg: -22 };
+const DAWN_SUN = { sunElevationDeg: 9, sunAzimuthDeg: -22 };
 
 const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
   sunColor: '#ffe4be',
@@ -594,7 +594,15 @@ export function getEnvironmentPreset(
   const base = TIME_OF_DAY_PRESETS[environment.timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
   const { dawn, leaves, dawnSun } = resolveMorningStyle(environment);
   const style = leaves ? { ...base, ...LEAFY_MORNING_PRESET } : base;
-  return dawn ? { ...style, ...DAWN_MORNING_PRESET, ...(dawnSun ? DAWN_SUN : {}) } : style;
+  if (!dawn) return style;
+  const towardsDawn = (key: keyof typeof DAWN_SUN) =>
+    Math.round((style[key] + (DAWN_SUN[key] - style[key]) * dawnSun) * 10) / 10;
+  return {
+    ...style,
+    ...DAWN_MORNING_PRESET,
+    sunElevationDeg: towardsDawn('sunElevationDeg'),
+    sunAzimuthDeg: towardsDawn('sunAzimuthDeg'),
+  };
 }
 
 /**
