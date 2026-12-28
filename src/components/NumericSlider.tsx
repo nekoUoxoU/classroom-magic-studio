@@ -23,6 +23,10 @@ interface NumericSliderProps extends NumericFormat {
   disabled?: boolean;
   /** Dimmed, but usable: has no effect at the moment. */
   muted?: boolean;
+  /** Words at the two ends of the track. */
+  ends?: [string, string];
+  /** Track in equal ratios instead of equal steps (magnifications); needs min > 0. */
+  logScale?: boolean;
   onChange: (value: number) => void;
 }
 
@@ -44,6 +48,8 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
   note,
   disabled = false,
   muted = false,
+  ends,
+  logScale = false,
   onChange,
   ...format
 }) => {
@@ -127,6 +133,12 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
     setDraft(null);
   };
 
+  const track = logScale
+    ? { min: Math.log2(format.min), max: Math.log2(format.max), step: 0.01, value: Math.log2(value) }
+    : { min: format.min, max: format.max, step, value };
+  const onSlide = (position: number) =>
+    change(logScale ? stepNumber(Math.round(Math.pow(2, position) / step) * step, 0, format) : position);
+
   const text = size === 'md' ? 'text-xs' : 'text-[11px]';
   const shown = formatNumber(value, format);
   const resetHint = beforeReset !== null
@@ -166,16 +178,15 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
       ref={sliderRef}
       id={id}
       type="range"
-      min={format.min}
-      max={format.max}
-      step={step}
-      value={value}
+      {...track}
+      aria-valuetext={shown}
       disabled={disabled}
-      onChange={(e) => change(parseFloat(e.target.value))}
+      onChange={(e) => onSlide(parseFloat(e.target.value))}
       onKeyDown={onSliderKey}
-      className="studio-slider"
+      className="studio-slider min-w-0"
     />
   );
+  const end = (i: 0 | 1) => ends && <span className="shrink-0 text-[10px] text-zinc-400">{ends[i]}</span>;
 
   return (
     <div
@@ -241,11 +252,17 @@ export const NumericSlider: React.FC<NumericSliderProps> = ({
       {touch ? (
         <div className="flex items-center gap-2.5">
           {stepButton(-1)}
+          {end(0)}
           {slider}
+          {end(1)}
           {stepButton(1)}
         </div>
       ) : (
-        slider
+        <div className="flex items-center gap-2">
+          {end(0)}
+          {slider}
+          {end(1)}
+        </div>
       )}
     </div>
   );
