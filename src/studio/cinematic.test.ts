@@ -8,7 +8,8 @@ import {
   resolveCinemaCamera,
   resolveMorningStyle,
 } from './cinematic';
-import { getTimeOfDayLightingPatch } from './lighting';
+import { getTimeOfDayExteriorPatch } from './exterior';
+import { clampLightingPatch, getTimeOfDayLightingPatch } from './lighting';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from './presets';
 
 test('only the morning has a cinematic look', () => {
@@ -18,7 +19,7 @@ test('only the morning has a cinematic look', () => {
 });
 
 test('morning draws the standard curtains and puts them back afterwards', () => {
-  const scene = DEFAULT_STUDIO_STATE.scene;
+  const scene = curtainsForTimeOfDay(DEFAULT_STUDIO_STATE.scene, 'morning', 'evening');
   const morning = curtainsForTimeOfDay(scene, 'evening', 'morning');
   assert.equal(morning.curtainOpenness, MORNING_CURTAINS.curtainOpenness);
   assert.equal(morning.curtainBlackout, MORNING_CURTAINS.curtainBlackout);
@@ -59,4 +60,19 @@ test('the morning switches combine, and do nothing at other times of day', () =>
   assert.equal(getEnvironmentPreset(day), TIME_OF_DAY_PRESETS.day);
   assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false });
   assert.equal(getTimeOfDayLightingPatch(both).sunColor, dawn.sunColor);
+});
+
+test('the studio opens in the morning, just as if 朝 had been picked', () => {
+  const start = DEFAULT_STUDIO_STATE;
+  assert.equal(start.environment.timeOfDay, 'morning');
+  const evening = {
+    scene: curtainsForTimeOfDay(start.scene, 'morning', 'evening'),
+    lighting: clampLightingPatch(start.lighting, getTimeOfDayLightingPatch({ timeOfDay: 'evening' })),
+    exterior: getTimeOfDayExteriorPatch('evening', start.exterior),
+  };
+  assert.notDeepEqual(evening.scene, start.scene);
+  assert.deepEqual(curtainsForTimeOfDay(evening.scene, 'evening', 'morning'), start.scene);
+  assert.deepEqual(clampLightingPatch(evening.lighting, getTimeOfDayLightingPatch({ timeOfDay: 'morning' })), start.lighting);
+  assert.deepEqual(getTimeOfDayExteriorPatch('morning', evening.exterior), start.exterior);
+  assert.equal(start.environment.fogDensity, TIME_OF_DAY_PRESETS.morning.fogDensity);
 });

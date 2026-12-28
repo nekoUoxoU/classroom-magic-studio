@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA, resolveMorningStyle } from './cinematic';
+import { DEFAULT_CINEMA, MORNING_CURTAINS, resolveMorningStyle } from './cinematic';
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
 import { DEFAULT_WEATHER_SETTINGS } from './weather';
@@ -357,14 +357,16 @@ export const CAMERA_MODE_LABELS: Record<
   free: { labelJa: '自由操作', shortDesc: '回転・ズーム・平行移動' },
 };
 
+/** The studio opens in the morning, set up just as when 朝 is picked. */
+const START = TIME_OF_DAY_PRESETS.morning;
+
 export const DEFAULT_STUDIO_STATE: StudioState = {
   scene: {
     showOtherDesks: true,
     showCurtains: true,
-    curtainOpenness: 0.72,
+    ...MORNING_CURTAINS,
     curtainCount: 8,
     curtainColor: 'linen',
-    curtainBlackout: 0.45,
     curtainGapCenterCm: 1.5,
     curtainGapEdgeCm: 1.0,
     curtainGapHemCm: 3.0,
@@ -411,17 +413,17 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     ceilingLightsOn: false,
     ceilingIntensity: 1.15,
     ceilingWarmth: 0.25,
-    sunIntensity: TIME_OF_DAY_PRESETS.evening.sunIntensity,
-    sunColor: TIME_OF_DAY_PRESETS.evening.sunColor,
-    sunElevationDeg: TIME_OF_DAY_PRESETS.evening.sunElevationDeg,
-    sunAzimuthDeg: TIME_OF_DAY_PRESETS.evening.sunAzimuthDeg,
+    sunIntensity: START.sunIntensity,
+    sunColor: START.sunColor,
+    sunElevationDeg: START.sunElevationDeg,
+    sunAzimuthDeg: START.sunAzimuthDeg,
     shadowsEnabled: true,
     shadowQuality: 'HIGH',
     shadowDarkness: 0.94,
     shadowSoftness: 2.0,
     volumetricEnabled: true,
-    volumetricIntensity: TIME_OF_DAY_PRESETS.evening.volumetricIntensity,
-    volumetricColor: TIME_OF_DAY_PRESETS.evening.volumetricColor,
+    volumetricIntensity: START.volumetricIntensity,
+    volumetricColor: START.volumetricColor,
     volumetricDensity: 1.0,
     dustAmount: 0.85,
     aoEnabled: true,
@@ -500,9 +502,9 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     flashSize: 1,
   },
   environment: {
-    timeOfDay: 'evening',
+    timeOfDay: START.id,
     sunIntensityMultiplier: 1.0,
-    fogDensity: 0.012,
+    fogDensity: START.fogDensity,
     windowReflection: 0.65,
   },
   exterior: {
@@ -529,7 +531,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     },
     atmosphere: {
       fogEnabled: true,
-      hazeStrength: 0.012,
+      hazeStrength: START.fogDensity,
       hazeColorOverride: null,
       farVisibility: 0.95,
     },
