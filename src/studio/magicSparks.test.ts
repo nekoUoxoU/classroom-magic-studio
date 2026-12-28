@@ -261,3 +261,31 @@ test('bloom ember brightness and share settings', async () => {
   assert.equal(m.computeHotEmberShare(0, 3), 1);
   assert.ok(Math.abs(m.computeHotEmberShare(1, undefined) - 0.2) < 1e-12);
 });
+
+test('candle glow level from the ember swarm', async () => {
+  const { computeEmberCandleGlowLevel } = await import('./magicSparks');
+  assert.equal(computeEmberCandleGlowLevel(0), 0);
+  assert.ok(computeEmberCandleGlowLevel(40) > 0.6 && computeEmberCandleGlowLevel(40) < 0.65);
+  assert.ok(computeEmberCandleGlowLevel(1e6) <= 1);
+});
+
+test('staggered, spread-out births: embers wait unseen, then fade in', async () => {
+  const m = await import('./magicSparks');
+  const pool = createSparkPool();
+  m.emitSparkBurst(pool, 200, { x: 0, y: 0, z: 0 }, lcg(9), 0.05, 0.35);
+  let waiting = 0;
+  let far = 0;
+  for (let i = 0; i < 200; i++) {
+    if (pool.age[i] < 0) waiting++;
+    if (Math.hypot(pool.pos[i * 3], pool.pos[i * 3 + 2]) > 0.025) far++;
+  }
+  assert.ok(waiting > 190);
+  assert.ok(far > 50);
+  const x0 = pool.pos[0];
+  if (pool.age[0] < -0.05) {
+    m.stepSparks(pool, 0.01, { x: 0, z: 0, radius: 0.1, floorY: 0 });
+    assert.equal(pool.pos[0], x0);
+  }
+  assert.equal(m.computeEmberBrightness(0, 0.5, 0), 0);
+  assert.ok(m.computeEmberBrightness(0.01, 0.5, 0.05) < 0.15);
+});

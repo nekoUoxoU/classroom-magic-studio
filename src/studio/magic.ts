@@ -4,6 +4,8 @@ import { sanitizeCircleLightIntensity } from './magicLight';
 import {
   sanitizeBloomEmberBrightness,
   sanitizeBloomEmberShareScale,
+  sanitizeEmberCandleGlow,
+  sanitizeEmberTrail,
   sanitizeFlashSize,
   sanitizeFlashStrength,
   sanitizeSparkAmount,
@@ -348,7 +350,10 @@ export function clampMagicSettings(
     sparkAmount: sanitizeSparkAmount(patch.sparkAmount ?? prev.sparkAmount),
     flashSize: sanitizeFlashSize(patch.flashSize ?? prev.flashSize),
     bloomEmberBrightness: sanitizeBloomEmberBrightness(patch.bloomEmberBrightness ?? prev.bloomEmberBrightness),
-    emberPopEnabled: (patch.emberPopEnabled ?? prev.emberPopEnabled) !== false,
+    emberTrail: sanitizeEmberTrail(patch.emberTrail ?? prev.emberTrail),
+    emberDepthEnabled: (patch.emberDepthEnabled ?? prev.emberDepthEnabled) !== false,
+    emberCandleGlow: sanitizeEmberCandleGlow(patch.emberCandleGlow ?? prev.emberCandleGlow),
+    emberPopEnabled: (patch.emberPopEnabled ?? prev.emberPopEnabled) === true,
     bloomEmberShare: sanitizeBloomEmberShareScale(patch.bloomEmberShare ?? prev.bloomEmberShare),
   };
 }

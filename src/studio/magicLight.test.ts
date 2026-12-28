@@ -187,10 +187,29 @@ test('flash size: default 1, clamped, old settings without it get 1', () => {
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { flashSize: 0 }).flashSize, 0.3);
 });
 
-test('ember pop toggle: on by default, old saves read as on', () => {
-  assert.equal(DEFAULT_STUDIO_STATE.magic.emberPopEnabled, true);
+test('ember pop toggle: off by default, old saves read as off', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberPopEnabled, false);
   const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
   delete old.emberPopEnabled;
-  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberPopEnabled, true);
-  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberPopEnabled: false }).emberPopEnabled, false);
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberPopEnabled, false);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberPopEnabled: true }).emberPopEnabled, true);
+});
+
+test('ember trail, depth and candle-glow settings: defaults and clamps', () => {
+  const m = DEFAULT_STUDIO_STATE.magic;
+  assert.equal(m.emberTrail, 1);
+  assert.equal(m.emberDepthEnabled, true);
+  assert.equal(m.emberCandleGlow, 1);
+  const old = { ...m } as Partial<MagicSettings>;
+  delete old.emberTrail;
+  delete old.emberDepthEnabled;
+  delete old.emberCandleGlow;
+  const c = clampMagicSettings(old as MagicSettings, {});
+  assert.equal(c.emberTrail, 1);
+  assert.equal(c.emberDepthEnabled, true);
+  assert.equal(c.emberCandleGlow, 1);
+  const x = clampMagicSettings(m, { emberTrail: 9, emberCandleGlow: -1, emberDepthEnabled: false });
+  assert.equal(x.emberTrail, 2);
+  assert.equal(x.emberCandleGlow, 0);
+  assert.equal(x.emberDepthEnabled, false);
 });
