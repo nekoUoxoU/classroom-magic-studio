@@ -15,6 +15,15 @@ export interface CinematicLook {
   /** Light shafts: strength multiplier, phase floor / forward peak / anisotropy. */
   shaftGain: number;
   shaftPhase: [number, number, number];
+  /**
+   * Separation of the beams: above 1, thin haze darkens and full beams brighten around the
+   * mid level (1 = as measured). Needs shaftSmooth.
+   */
+  shaftContrast: number;
+  /** How fast shafts fade away from the windows (1 = as before, lower reaches further). */
+  shaftFalloff: number;
+  /** Splits wide shafts into soft separate rays, 0 - 1 (0 = even light). */
+  shaftRays: number;
   /** Shafts are blurred along the dither pattern (0 / 1): needed once they are this strong. */
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
@@ -34,6 +43,9 @@ export const NEUTRAL_LOOK: CinematicLook = {
   dustGain: 1,
   shaftGain: 1,
   shaftPhase: [0.11, 1.85, 0.62],
+  shaftContrast: 1,
+  shaftFalloff: 1,
+  shaftRays: 0,
   shaftSmooth: false,
   highlightKnee: 0,
   shadowTint: [1, 1, 1],
@@ -43,13 +55,16 @@ export const NEUTRAL_LOOK: CinematicLook = {
 
 /** 朝日の光芒: a low sun through half-drawn curtains, bright windows, the far side in shade. */
 export const SUNBEAM_MORNING_LOOK: CinematicLook = {
-  sunGain: 2.1,
+  sunGain: 2.6,
   skyGain: [2.6, 2.45, 2.3],
-  exposureGain: 1.25,
+  exposureGain: 0.95,
   bloomGain: 1.35,
   dustGain: 1.6,
-  shaftGain: 3.2,
+  shaftGain: 7,
   shaftPhase: [0.26, 1.5, 0.55],
+  shaftContrast: 2.1,
+  shaftFalloff: 0.4,
+  shaftRays: 1,
   shaftSmooth: true,
   highlightKnee: 0.75,
   shadowTint: [0.95, 0.98, 1.06],
@@ -60,26 +75,29 @@ export const SUNBEAM_MORNING_LOOK: CinematicLook = {
 /** 夜明けの青と金: deep blue shade against a pale gold sun just above the horizon. */
 export const DAWN_MORNING_LOOK: CinematicLook = {
   ...SUNBEAM_MORNING_LOOK,
-  sunGain: 3,
+  sunGain: 3.6,
   skyGain: [2.1, 1.85, 1.95],
-  exposureGain: 1.42,
+  exposureGain: 1.15,
   dustGain: 1.3,
-  shaftGain: 2.2,
+  shaftGain: 3.9,
   shadowTint: [0.82, 0.98, 1.2],
   highlightTint: [1.03, 1, 0.97],
   vignette: 0.3,
+  shaftContrast: 1.9,
 };
 
 /** 木漏れ日: a higher, brighter sun through leaves. */
 export const LEAFY_MORNING_LOOK: CinematicLook = {
   ...SUNBEAM_MORNING_LOOK,
-  sunGain: 1.6,
+  sunGain: 1.9,
   skyGain: [2.2, 2.3, 2.1],
-  exposureGain: 1.4,
-  shaftGain: 3,
+  exposureGain: 1.12,
+  shaftGain: 8,
   shadowTint: [0.95, 1.02, 0.98],
   highlightTint: [1, 1, 1],
   vignette: 0.15,
+  shaftContrast: 1.8,
+  shaftRays: 0.5,
 };
 
 export interface MorningStyle {

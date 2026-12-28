@@ -228,6 +228,8 @@ class VolumetricScatteringPass extends Pass {
         uScatterOnly: { value: 0.0 },
         uPhase: { value: new THREE.Vector3(0.11, 1.85, 0.62) },
         uShaftGain: { value: 1.0 },
+        uShaftFalloff: { value: 1.0 },
+        uShaftRays: { value: 0.0 },
         uKnee: { value: 0.0 },
         tLeafMask: { value: null },
         uLeafMask: { value: 0.0 },
@@ -271,11 +273,15 @@ class VolumetricScatteringPass extends Pass {
         uniform float uVolDensity;
         uniform float uSteps;
         uniform float uTime;
-        // 1: write only the shafts (low-resolution target); 0: base + shafts in one go.
+        // 1: write only the shafts (low-resolution target); 0: base + shafts in one go;
+        // 2: write the unfinished beam level, strength and distance, for the
+        // smoothing composite.
         uniform float uScatterOnly;
         // Phase function of the haze: floor, forward peak, anisotropy.
         uniform vec3 uPhase;
         uniform float uShaftGain;
+        uniform float uShaftFalloff;
+        uniform float uShaftRays;
         uniform float uKnee;
 
         ${HIGHLIGHT_KNEE_GLSL}
@@ -299,6 +305,17 @@ class VolumetricScatteringPass extends Pass {
           float g2 = g * g;
           float denom = max(0.05, 1.0 + g2 - 2.0 * g * cosTheta);
           return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
+        }
+
+        // Uneven light across the sun's direction, constant along it: soft parallel rays that
+        // drift very slowly. Averages about 1, so the overall strength stays the same.
+        float sunRays(vec3 p, vec3 across, vec3 up) {
+          float a = dot(p, across);
+          float b = dot(p, up);
+          float w = sin(a * 9.0 + 1.7 * sin(b * 2.3 + uTime * 0.05) + uTime * 0.04)
+            + 0.7 * sin(a * 16.7 - b * 3.1 + 2.0 - uTime * 0.03);
+          float ray = smoothstep(-0.5, 1.3, w);
+          return mix(1.0, ray * 2.4, uShaftRays);
         }
 
         void main() {
@@ -342,6 +359,9 @@ class VolumetricScatteringPass extends Pass {
           float phase = (uPhase.x + henyeyGreenstein(cosTheta, uPhase.z) * uPhase.y) * uShaftGain;
           float jitter = interleavedGradientNoise(gl_FragCoord.xy);
 
+          vec3 sunAcross = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.0, 1e-5));
+          vec3 sunUp = cross(sunAcross, normalize(uSunDir));
+
           float accum = 0.0;
           int maxSteps = int(uSteps);
           for (int i = 0; i < 32; i++) {
@@ -366,13 +386,21 @@ class VolumetricScatteringPass extends Pass {
             #endif
 
             float distFromWindow = max(0.0, p.x + 4.9);
-            float atten = exp(-distFromWindow * 0.18 * (0.55 + 0.45 * uVolDensity));
+            float atten = exp(-distFromWindow * 0.18 * uShaftFalloff * (0.55 + 0.45 * uVolDensity));
             float haze = 0.88 + 0.12 * sin(p.z * 1.45 + uTime * 0.22) * cos(p.y * 1.75 - uTime * 0.16);
+            if (uShaftRays > 0.0) lit *= sunRays(p, sunAcross, sunUp);
             accum += lit * atten * haze;
           }
 
           float pathWeight = clamp((tStop - tStart) * 0.15, 0.0, 0.92);
-          float scatter = (accum / uSteps) * pathWeight * phase * uVolIntensity * (0.5 + 0.45 * uVolDensity);
+          float beam = accum / uSteps;
+          float strength = pathWeight * phase * uVolIntensity * (0.5 + 0.45 * uVolDensity);
+          if (uScatterOnly > 1.5) {
+            // Still dithered: the composite averages it before adding contrast
+            gl_FragColor = vec4(beam, strength, -viewPos.z, 1.0);
+            return;
+          }
+          float scatter = beam * strength;
           scatter = scatter / (1.0 + scatter * 0.85);
 
           gl_FragColor = vec4(base.rgb + uVolColor * scatter, uScatterOnly > 0.5 ? 1.0 : base.a);
@@ -396,6 +424,8 @@ class VolumetricScatteringPass extends Pass {
         tDepth: { value: null },
         uTexel: { value: new THREE.Vector2() },
         uSmooth: { value: 0 },
+        uShaftContrast: { value: 1 },
+        uVolColor: { value: new THREE.Color() },
         uKnee: { value: 0 },
         uDepthRange: { value: new THREE.Vector2() },
       },
@@ -413,6 +443,8 @@ class VolumetricScatteringPass extends Pass {
         uniform highp sampler2D tDepth;
         uniform vec2 uTexel;
         uniform float uSmooth;
+        uniform float uShaftContrast;
+        uniform vec3 uVolColor;
         uniform float uKnee;
         uniform vec2 uDepthRange;
 
@@ -427,17 +459,21 @@ class VolumetricScatteringPass extends Pass {
         // Averages the ray-march dither away without smearing shafts across object edges.
         vec3 smoothScatter() {
           float d0 = viewDistance(vUv);
-          vec3 sum = vec3(0.0);
+          vec2 sum = vec2(0.0);
           float weight = 0.0;
-          for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
+          for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
               vec2 uv = vUv + vec2(float(x), float(y)) * uTexel;
-              float w = exp(-abs(viewDistance(uv) - d0) / (0.05 * d0)) + 0.002;
-              sum += texture2D(tScatter, uv).rgb * w;
+              vec3 s = texture2D(tScatter, uv).rgb;
+              float w = (exp(-abs(s.z - d0) / (0.05 * d0)) + 0.002) * float((3 - abs(x)) * (3 - abs(y)));
+              sum += s.xy * w;
               weight += w;
             }
           }
-          return sum / weight;
+          vec2 beam = sum / weight;
+          // Beams stand out against the haze between them; the mid level keeps its strength
+          float scatter = 0.25 * pow(max(beam.x, 0.0) / 0.25, uShaftContrast) * beam.y;
+          return uVolColor * (scatter / (1.0 + scatter * 0.85));
         }
 
         void main() {
@@ -517,13 +553,15 @@ class VolumetricScatteringPass extends Pass {
     u.uTime.value = this.elapsedSec;
     u.uPhase.value.set(...this.look.shaftPhase);
     u.uShaftGain.value = this.look.shaftGain;
+    u.uShaftFalloff.value = this.look.shaftFalloff;
+    u.uShaftRays.value = this.look.shaftRays;
     u.uKnee.value = this.look.highlightKnee;
     u.tLeafMask.value = this.leafMask;
     u.uLeafMask.value = this.leafMask ? 1 : 0;
 
     if (this.resolutionScale < 1 || this.look.shaftSmooth) {
       // Shafts alone at low resolution, then added to the full-resolution image.
-      u.uScatterOnly.value = 1;
+      u.uScatterOnly.value = this.look.shaftSmooth ? 2 : 1;
       renderer.setRenderTarget(this.scatterRT);
       this.fsQuad.render(renderer);
       u.uScatterOnly.value = 0;
@@ -533,6 +571,8 @@ class VolumetricScatteringPass extends Pass {
       cu.tDepth.value = this.beautyPass.depthTexture;
       cu.uTexel.value.set(1 / this.scatterRT.width, 1 / this.scatterRT.height);
       cu.uSmooth.value = this.look.shaftSmooth ? 1 : 0;
+      cu.uShaftContrast.value = this.look.shaftContrast;
+      cu.uVolColor.value.copy(this.volumetricColor);
       cu.uKnee.value = this.look.highlightKnee;
       cu.uDepthRange.value.set(this.camera.near, this.camera.far);
       if (this.renderToScreen) {
