@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, Pause, Play, Plus, Repeat, SkipBack, X } from 'lucide-react';
 import {
+  ANIMATION_MAX_SEC,
   CUE_LABELS,
+  KEY_MIN_GAP_SEC,
   type CameraAnimation,
   type CameraPathKind,
 } from '../studio/cameraAnimation';
-import type { CameraAnimationsStore, TrackItem } from './useCameraAnimations';
+import { setSecondsToNext, shiftItems, type TrackItem } from '../studio/timelineEdit';
+import { NumberField, SMALL_BUTTON } from './panelControls';
+import type { CameraAnimationsStore } from './useCameraAnimations';
 
 export const DOCK_HEIGHT_PX = 188;
 
@@ -42,6 +46,11 @@ function labelStep(duration: number): number {
 
 const snap = (t: number, free: boolean) => (free ? Math.round(t * 100) / 100 : Math.round(t * 10) / 10);
 
+/** A press that moves less than this is a click (px). */
+const CLICK_PX = 4;
+/** Height of the row with the seconds, where dragging moves the playhead (px). */
+const RULER_PX = 20;
+
 /** Timeline under the view: playhead, camera keys, zoom moves and cues, all in seconds. */
 export const CameraAnimationDock: React.FC<DockProps> = ({
   store,
@@ -56,7 +65,33 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
   onClose,
 }) => {
   const { current: animation, selected, setSelected, update } = store;
-  const { duration } = animation;
+  /** While several things are dragged, the scale stays even if the route gets longer. */
+  const [heldScale, setHeldScale] = useState<number | null>(null);
+  const duration = heldScale ?? animation.duration;
+  /** Several things chosen together; a single one is `selected`. */
+  const [picked, setPicked] = useState<TrackItem[]>([]);
+  /** The frame being drawn around things (px in the timeline). */
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  /** The key whose seconds to the next one are being edited. */
+  const [gapOf, setGapOf] = useState<string | null>(null);
+  useEffect(() => {
+    if (selected) setPicked([]);
+  }, [selected]);
+  useEffect(() => {
+    setPicked([]);
+    setGapOf(null);
+  }, [animation.id]);
+  const busy = picked.length > 0 || gapOf !== null;
+  useEffect(() => {
+    if (!busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setPicked([]);
+      setGapOf(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy]);
   const areaRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
@@ -90,26 +125,113 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
     [duration],
   );
 
-  const scrub = (e: React.PointerEvent) => {
-    if (e.type === 'pointerdown') {
-      if (e.button !== 0) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } else if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    seekRef.current = timeAt(e.clientX);
+  const choose = (items: TrackItem[]) => {
+    setSelected(items.length === 1 ? items[0] : null);
+    setPicked(items.length > 1 ? items : []);
+  };
+  const chosen = picked.length > 0 ? picked : selected ? [selected] : [];
+  const has = (items: TrackItem[], id: string) => items.some((x) => x.id === id);
+
+  /** On the seconds: moves the playhead. Below: a frame around things, or a plain click. */
+  const pressRef = useRef<
+    { mode: 'scrub' } | { mode: 'frame'; x: number; y: number; gap: string | null; keep: TrackItem[]; moved: boolean } | null
+  >(null);
+  const press = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // The seconds field gives up the focus, and so takes over what was typed.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setGapOf(null);
+    const r = e.currentTarget.getBoundingClientRect();
+    if (e.clientY - r.top < RULER_PX) {
+      pressRef.current = { mode: 'scrub' };
+      seekRef.current = timeAt(e.clientX);
+      return;
+    }
+    const segment = (e.target as HTMLElement).closest<HTMLElement>('[data-gap]');
+    pressRef.current = {
+      mode: 'frame',
+      x: e.clientX - r.left,
+      y: e.clientY - r.top,
+      gap: segment?.dataset.gap ?? null,
+      keep: e.shiftKey ? chosen : [],
+      moved: false,
+    };
+  };
+  const pressMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const p = pressRef.current;
+    if (!p) return;
+    if (p.mode === 'scrub') {
+      seekRef.current = timeAt(e.clientX);
+      return;
+    }
+    const area = e.currentTarget;
+    const r = area.getBoundingClientRect();
+    const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+    if (!p.moved && Math.hypot(x - p.x, y - p.y) < CLICK_PX) return;
+    p.moved = true;
+    const next = {
+      x0: Math.max(0, Math.min(x, p.x)),
+      y0: Math.max(0, Math.min(y, p.y)),
+      x1: Math.min(r.width, Math.max(x, p.x)),
+      y1: Math.min(r.height, Math.max(y, p.y)),
+    };
+    setBox(next);
+    const inside = [...area.querySelectorAll<HTMLElement>('[data-track]')].filter((el) => {
+      const b = el.getBoundingClientRect();
+      return (
+        b.right - r.left >= next.x0 && b.left - r.left <= next.x1 && b.bottom - r.top >= next.y0 && b.top - r.top <= next.y1
+      );
+    });
+    const found = inside.map((el) => ({ track: el.dataset.track, id: el.dataset.id }) as TrackItem);
+    choose([...p.keep, ...found.filter((f) => !has(p.keep, f.id))]);
+  };
+  const pressEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const p = pressRef.current;
+    pressRef.current = null;
+    setBox(null);
+    if (p?.mode !== 'frame' || p.moved || e.type === 'pointercancel') return;
+    setPicked([]);
+    if (p.gap) setGapOf(p.gap);
+    else seekRef.current = timeAt(e.clientX);
   };
 
-  const dragRef = useRef<{ item: TrackItem; grab: number; resize: boolean; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    item: TrackItem;
+    grab: number;
+    resize: boolean;
+    moved: boolean;
+    /** Several things move together: what they are, and the route and place it began with. */
+    group: { items: TrackItem[]; route: CameraAnimation; x: number; time: number } | null;
+  } | null>(null);
   const startDrag = (e: React.PointerEvent, item: TrackItem, time: number, resize = false) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    setGapOf(null);
+    if ((e.shiftKey || e.ctrlKey || e.metaKey) && !resize) {
+      choose(has(chosen, item.id) ? chosen.filter((x) => x.id !== item.id) : [...chosen, item]);
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { item, grab: timeAt(e.clientX) - time, resize, moved: false };
-    setSelected(item);
+    const group =
+      !resize && has(picked, item.id) ? { items: picked, route: animation, x: e.clientX, time } : null;
+    dragRef.current = { item, grab: timeAt(e.clientX) - time, resize, moved: false, group };
+    if (group) setHeldScale(duration);
+    else setSelected(item);
   };
   const drag = (e: React.PointerEvent) => {
     const d = dragRef.current;
     if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     e.stopPropagation();
+    if (d.group) {
+      const { items, route, x, time } = d.group;
+      if (!d.moved && Math.abs(e.clientX - x) < CLICK_PX) return;
+      d.moved = true;
+      const width = areaRef.current?.clientWidth || 1;
+      const to = snap(time + ((e.clientX - x) / width) * duration, e.altKey);
+      update(() => shiftItems(route, items, to - time));
+      return;
+    }
     const t = Math.max(0, snap(timeAt(e.clientX) - d.grab, e.altKey));
     d.moved = true;
     const { id, track } = d.item;
@@ -129,25 +251,35 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
     if (!d) return;
     e.stopPropagation();
     dragRef.current = null;
-    if (!d.moved) seekRef.current = time; // a plain click shows that moment
+    setHeldScale(null);
+    if (d.moved) return;
+    seekRef.current = time; // a plain click shows that moment
+    setSelected(d.item);
   };
   const dragProps = (item: TrackItem, time: number) => ({
+    'data-track': item.track,
+    'data-id': item.id,
     onPointerDown: (e: React.PointerEvent) => startDrag(e, item, time),
     onPointerMove: drag,
     onPointerUp: (e: React.PointerEvent) => endDrag(e, time),
-    onPointerCancel: () => (dragRef.current = null),
+    onPointerCancel: () => {
+      dragRef.current = null;
+      setHeldScale(null);
+    },
   });
 
   const pct = (t: number) => `${(t / duration) * 100}%`;
-  const isSelected = (track: TrackItem['track'], id: string) =>
-    selected?.track === track && selected.id === id;
+  const isSelected = (id: string) => has(chosen, id);
+  const count = picked.filter((x) =>
+    [...animation.keys, ...animation.zooms, ...animation.cues].some((y) => y.id === x.id),
+  ).length;
   const step = labelStep(duration);
   const seconds = Array.from({ length: Math.floor(duration) + 1 }, (_, i) => i);
 
   return (
     <section
       aria-label="カメラアニメーションのタイムライン"
-      className="absolute inset-x-0 bottom-0 z-10 flex flex-col border-t border-white/10 bg-[#10131a] px-3 pb-2 pt-1.5 select-none"
+      className="absolute inset-x-0 bottom-0 z-10 flex flex-col overflow-x-clip border-t border-white/10 bg-[#10131a] px-3 pb-2 pt-1.5 select-none"
       style={{ height: DOCK_HEIGHT_PX }}
     >
       <div className="flex h-9 shrink-0 items-center gap-1.5">
@@ -173,8 +305,19 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           <span ref={timeRef} id="animation-time" className="text-sm font-semibold text-zinc-100">
             0.00
           </span>{' '}
-          / {duration.toFixed(1)} 秒
+          / {animation.duration.toFixed(1)} 秒
         </div>
+        {count > 1 && (
+          <button
+            type="button"
+            title="選んだものをドラッグすると、まとめて動きます（Escで解除）"
+            onClick={() => setPicked([])}
+            className={`${SMALL_BUTTON} ml-2`}
+          >
+            {count}個を選択中
+            <X className="h-3 w-3" aria-label="選択を解除" />
+          </button>
+        )}
         <div className="flex-1" />
         <button
           type="button"
@@ -216,10 +359,17 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
         <div
           ref={areaRef}
           id="animation-timeline"
-          onPointerDown={scrub}
-          onPointerMove={scrub}
+          onPointerDown={press}
+          onPointerMove={pressMove}
+          onPointerUp={pressEnd}
+          onPointerCancel={pressEnd}
           className="relative mr-3 min-w-0 flex-1 cursor-pointer touch-none"
         >
+          <div
+            className="absolute inset-x-0 top-0 cursor-ew-resize"
+            style={{ height: RULER_PX }}
+            title="ドラッグで再生位置を動かす"
+          />
           {seconds.map((s) => (
             <React.Fragment key={s}>
               <div
@@ -228,7 +378,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
               />
               {s % step === 0 && (
                 <span
-                  className="absolute top-0 -translate-x-1/2 font-mono-tabular text-[10px] text-zinc-500"
+                  className="pointer-events-none absolute top-0 -translate-x-1/2 font-mono-tabular text-[10px] text-zinc-500"
                   style={{ left: pct(s) }}
                 >
                   {s}
@@ -238,7 +388,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           ))}
 
           <div className="absolute inset-x-0 top-5 h-9">
-            <CameraSegments animation={animation} pct={pct} />
+            <CameraSegments animation={animation} pct={pct} open={gapOf} onOpen={setGapOf} />
             {animation.keys.map((k, i) => (
               <button
                 key={k.id}
@@ -248,7 +398,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
                 title={`カメラ ${i + 1} · ${k.time.toFixed(1)}秒（ドラッグで時刻を変更）`}
                 {...dragProps({ track: 'key', id: k.id }, k.time)}
                 className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[3px] border cursor-ew-resize touch-none ${
-                  isSelected('key', k.id)
+                  isSelected(k.id)
                     ? 'border-white bg-[#ffd27a]'
                     : 'border-[#14171d] bg-[#e5a93c] hover:bg-[#ffd27a]'
                 }`}
@@ -267,7 +417,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
                 title={`${z.time.toFixed(1)}秒から${z.duration.toFixed(1)}秒かけて ${z.zoom.toFixed(1)}倍（ドラッグで移動、右端で長さ）`}
                 {...dragProps({ track: 'zoom', id: z.id }, z.time)}
                 className={`absolute top-1 bottom-1 flex min-w-9 items-center overflow-hidden rounded border px-1 text-[10px] whitespace-nowrap cursor-ew-resize touch-none ${
-                  isSelected('zoom', z.id)
+                  isSelected(z.id)
                     ? 'border-white bg-sky-500/50 text-white'
                     : 'border-sky-400/50 bg-sky-500/25 text-sky-100'
                 }`}
@@ -296,7 +446,7 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
                   title={`${label.labelJa} · ${c.time.toFixed(1)}秒（ドラッグで時刻を変更）`}
                   {...dragProps({ track: 'cue', id: c.id }, c.time)}
                   className={`absolute flex h-4 items-center rounded-r border-l-2 px-1 text-[10px] leading-none whitespace-nowrap cursor-ew-resize touch-none ${
-                    isSelected('cue', c.id) ? 'bg-white/30 text-white' : 'bg-white/10 text-zinc-200'
+                    isSelected(c.id) ? 'bg-white/30 text-white' : 'bg-white/10 text-zinc-200'
                   }`}
                   style={{ left: pct(c.time), top: 1 + row * 17, borderColor: label.color }}
                 >
@@ -305,6 +455,14 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
               );
             })}
           </div>
+
+          {box && (
+            <div
+              className="pointer-events-none absolute rounded-sm border border-[#e5a93c] bg-[#e5a93c]/15"
+              style={{ left: box.x0, top: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 }}
+            />
+          )}
+          <GapEditor animation={animation} keyId={gapOf} pct={pct} update={update} onClose={() => setGapOf(null)} />
 
           <div ref={headRef} className="pointer-events-none absolute top-0 bottom-0 w-0">
             <div className="absolute top-3.5 -translate-x-1/2 border-x-[5px] border-t-[7px] border-x-transparent border-t-rose-400" />
@@ -322,23 +480,96 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
   );
 };
 
-const CameraSegments: React.FC<{ animation: CameraAnimation; pct: (t: number) => string }> = ({
-  animation,
-  pct,
-}) => (
+/** Seconds between two camera keys, above the stretch that was clicked. */
+const GapEditor: React.FC<{
+  animation: CameraAnimation;
+  keyId: string | null;
+  pct: (t: number) => string;
+  update: CameraAnimationsStore['update'];
+  onClose: () => void;
+}> = ({ animation, keyId, pct, update, onClose }) => {
+  const [withEffects, setWithEffects] = useState(true);
+  const i = animation.keys.findIndex((k) => k.id === keyId);
+  const next = animation.keys[i + 1];
+  if (i < 0 || !next) return null;
+  const { id, time } = animation.keys[i];
+  const seconds = Math.round((next.time - time) * 100) / 100;
+  const max = Math.round((seconds + ANIMATION_MAX_SEC - animation.duration) * 100) / 100;
+  const set = (value: number) => update((a) => setSecondsToNext(a, id, value, withEffects), true);
+  return (
+    <div
+      role="dialog"
+      aria-label={`${i + 1}から${i + 2}までの秒数`}
+      onPointerDown={(e) => e.stopPropagation()}
+      className="absolute z-20 w-60 -translate-x-1/2 cursor-default space-y-2 rounded-lg border border-[#e5a93c]/60 bg-[#171b24] p-2.5 shadow-xl"
+      style={{
+        left: `clamp(7rem, ${pct((time + next.time) / 2)}, calc(100% - 7rem))`,
+        bottom: `calc(100% - ${RULER_PX}px)`,
+      }}
+    >
+      <div className="flex items-center justify-between text-xs font-semibold text-zinc-100">
+        {i + 1} → {i + 2} の秒数
+        <button type="button" aria-label="閉じる" onClick={onClose} className="rounded p-0.5 text-zinc-400 hover:text-white cursor-pointer">
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+      <div className="flex items-center justify-between gap-1.5">
+        <button type="button" className={SMALL_BUTTON} disabled={seconds <= KEY_MIN_GAP_SEC} onClick={() => set(seconds - 0.5)}>
+          −0.5
+        </button>
+        <NumberField
+          key={id}
+          autoFocus
+          label={`${i + 1}から${i + 2}までの秒数の数値`}
+          unit="秒"
+          value={seconds}
+          min={KEY_MIN_GAP_SEC}
+          max={max}
+          onCommit={set}
+        />
+        <button type="button" className={SMALL_BUTTON} disabled={seconds >= max} onClick={() => set(seconds + 0.5)}>
+          +0.5
+        </button>
+      </div>
+      <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={withEffects}
+          onChange={(e) => setWithEffects(e.target.checked)}
+          className="accent-[#e5a93c]"
+        />
+        アップと演出も一緒にずらす
+      </label>
+    </div>
+  );
+};
+
+const CameraSegments: React.FC<{
+  animation: CameraAnimation;
+  pct: (t: number) => string;
+  open: string | null;
+  onOpen: (keyId: string) => void;
+}> = ({ animation, pct, open, onOpen }) => (
   <>
     {animation.keys.slice(0, -1).map((k, i) => {
       const next = animation.keys[i + 1];
+      const seconds = (next.time - k.time).toFixed(1);
       return (
-        <div
+        <button
           key={k.id}
-          className={`pointer-events-none absolute top-1/2 flex h-3.5 -translate-y-1/2 items-center justify-center overflow-hidden text-[9px] text-[#f0cf94] ${
+          type="button"
+          data-gap={k.id}
+          aria-label={`${i + 1}から${i + 2}まで ${seconds}秒（押して変更）`}
+          title={`${seconds}秒（押して秒数を変更）`}
+          // With the mouse, the timeline tells a click from a frame being drawn.
+          onClick={(e) => e.detail === 0 && onOpen(k.id)}
+          className={`absolute top-1/2 flex h-5 -translate-y-1/2 items-center justify-center overflow-hidden whitespace-nowrap text-[9px] text-[#f0cf94] cursor-pointer ${
             k.path === 'cut' ? 'border-y border-dashed border-white/15' : 'bg-[#e5a93c]/25'
-          }`}
+          } ${open === k.id ? 'ring-1 ring-[#e5a93c] ring-inset' : 'hover:bg-[#e5a93c]/40'}`}
           style={{ left: pct(k.time), width: pct(next.time - k.time) }}
         >
-          {PATH_SHORT[k.path]}
-        </div>
+          {PATH_SHORT[k.path]} {seconds}秒
+        </button>
       );
     })}
   </>
