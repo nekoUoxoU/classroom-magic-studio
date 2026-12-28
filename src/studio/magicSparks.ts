@@ -38,6 +38,50 @@ export function sanitizeFlashSize(value: number | undefined): number {
   return clamp(value, FLASH_SIZE_MIN, FLASH_SIZE_MAX);
 }
 
+// Bloom embers (the few tiniest embers that glow past the bloom threshold).
+export const BLOOM_EMBER_BRIGHTNESS_MIN = 1;
+export const BLOOM_EMBER_BRIGHTNESS_MAX = 15;
+export const BLOOM_EMBER_BRIGHTNESS_DEFAULT = 7;
+export const BLOOM_EMBER_SHARE_SCALE_MAX = 3;
+
+/** Core brightness of bloom embers, x times a normal ember (1 - 15, default 7). */
+export function sanitizeBloomEmberBrightness(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return BLOOM_EMBER_BRIGHTNESS_DEFAULT;
+  return clamp(value, BLOOM_EMBER_BRIGHTNESS_MIN, BLOOM_EMBER_BRIGHTNESS_MAX);
+}
+
+/** Multiplier on the automatic bloom-ember share (0 - 3, default 1). */
+export function sanitizeBloomEmberShareScale(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, 0, BLOOM_EMBER_SHARE_SCALE_MAX);
+}
+
+/** Motion-trail length multiplier (0 = none, default 1, up to 2). */
+export const EMBER_TRAIL_MAX = 2;
+export function sanitizeEmberTrail(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, 0, EMBER_TRAIL_MAX);
+}
+
+/** How strongly the ember swarm lights the candle wax (0 = off, default 1, up to 3). */
+export const EMBER_CANDLE_GLOW_MAX = 3;
+export function sanitizeEmberCandleGlow(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, 0, EMBER_CANDLE_GLOW_MAX);
+}
+
+/** Candle-wax glow level 0..1 from the summed live ember brightness (saturates gently). */
+export function computeEmberCandleGlowLevel(glowSum: number): number {
+  if (!(glowSum > 0)) return 0;
+  return 1 - Math.exp(-glowSum / 40);
+}
+
+/** Glow (halo) boost of bloom embers that goes with the core brightness: 1.8x at the default 7x. */
+export function computeBloomEmberGlowBoost(brightness: number | undefined): number {
+  const b = sanitizeBloomEmberBrightness(brightness);
+  return 1 + (0.8 * (b - 1)) / (BLOOM_EMBER_BRIGHTNESS_DEFAULT - 1);
+}
+
 export function sanitizeFlashStrength(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return FLASH_DEFAULT_STRENGTH;
   return clamp(value, 0, FLASH_STRENGTH_MAX);
@@ -56,9 +100,16 @@ export function computeSparkBurstCount(amount: number | undefined): number {
  * Share of the tiniest embers that burn hot enough for a touch of bloom: 20 % at the default
  * amount and above, rising to 40 % as the amount goes down to 0 (few embers stay visible).
  */
-export function computeHotEmberShare(amount: number | undefined): number {
-  const a = clamp(sanitizeSparkAmount(amount), 0, 1);
-  return 0.4 - 0.2 * a;
+export function computeHotEmberShare(amount: number | undefined, shareScale?: number): number {
+  const k = sanitizeBloomEmberShareScale(shareScale);
+  return clamp(computeAutoHotEmberShare(amount) * k, 0, 1);
+}
+
+function computeAutoHotEmberShare(amount: number | undefined): number {
+  const raw = sanitizeSparkAmount(amount);
+  if (raw <= 1) return 0.4 - 0.2 * clamp(raw, 0, 1);
+  // Above the default amount the share rises a little again (20% → 28% at the maximum).
+  return 0.2 + (0.08 * (clamp(raw, 1, SPARK_AMOUNT_MAX) - 1)) / (SPARK_AMOUNT_MAX - 1);
 }
 
 // ---------------------------------------------------------------- flash
@@ -208,6 +259,8 @@ export function emitSparkBurst(
   origin: { x: number; y: number; z: number },
   random: () => number = Math.random,
   spreadRadius = 0.015,
+  /** Births spread over this many seconds (each ember waits a random part of it). */
+  stagger = 0,
 ): void {
   const n = Math.min(pool.capacity, Math.max(0, Math.floor(count)));
   for (const i of pickSlots(pool, n)) {
@@ -221,7 +274,7 @@ export function emitSparkBurst(
     pool.vel[i * 3] = Math.cos(dir) * speed;
     pool.vel[i * 3 + 1] = 0.03 + random() * 0.1;
     pool.vel[i * 3 + 2] = Math.sin(dir) * speed;
-    pool.age[i] = 0;
+    pool.age[i] = stagger > 0 ? -random() * stagger : 0;
     pool.life[i] = EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC);
     pool.seed[i] = random();
     // Size: mostly small, ~1 in 10 large.
@@ -307,6 +360,8 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
   for (let i = 0; i < pool.capacity; i++) {
     if (!isSparkAlive(pool, i)) continue;
     pool.age[i] += dt;
+    // Not born yet (staggered burst): waits where it is, unseen.
+    if (pool.age[i] < 0) continue;
     if (pool.age[i] >= pool.life[i]) {
       pool.life[i] = 0;
       continue;
@@ -364,15 +419,35 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
  * Brightness at normalised age 0..1: soft rise, long smooth fade, and a per-ember twinkle
  * (two slow-ish sines, so it shimmers rather than strobes).
  */
+/** Seconds an ember takes to fade in after its birth. */
+export const EMBER_FADE_IN_SEC = 0.3;
+/** Embers of one burst are born over this many seconds, not all at once. */
+export const EMBER_BIRTH_STAGGER_SEC = 0.35;
+/** Embers are born across this share of the circle radius (not in one clump at the centre). */
+export const EMBER_BIRTH_SPREAD_RADII = 0.45;
+
 export function computeEmberBrightness(ageNorm: number, seed: number, ageSec: number): number {
   const t = clamp(ageNorm, 0, 1);
-  const rise = Math.min(1, t / 0.06);
+  // Fades in gently over ~0.3 s (no bright start).
+  const r = clamp(ageSec / EMBER_FADE_IN_SEC, 0, 1);
+  const rise = r * r * (3 - 2 * r);
   const fade = Math.pow(1 - t, 1.3);
   const twinkle =
     0.7 +
     0.18 * Math.sin(ageSec * (5 + seed * 6) + seed * 40) +
     0.12 * Math.sin(ageSec * (11 + seed * 7) + seed * 17);
   return rise * fade * twinkle;
+}
+
+/**
+ * Brief pop of light right after an ember is born (added to its brightness, on screen only;
+ * the lingering room light does not use it): up within 0.025 s, mostly gone by ~0.3 s.
+ */
+export const EMBER_POP_PEAK = 1.8;
+export const EMBER_POP_DECAY_SEC = 0.12;
+export function computeEmberPop(ageSec: number): number {
+  if (!(ageSec >= 0)) return 0;
+  return EMBER_POP_PEAK * Math.min(1, ageSec / 0.025) * Math.exp(-ageSec / EMBER_POP_DECAY_SEC);
 }
 
 /** Size factor 1 -> 0.6 as the ember cools. */

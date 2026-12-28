@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { emberCandleGlowUniforms } from './emberCandleGlow';
 import {
   computeCandleCornerPlacements,
   computePaperDimensions,
@@ -57,6 +58,15 @@ import {
   computeEmberBrightness,
   computeEmberSizeFactor,
   computeHotEmberShare,
+  computeBloomEmberGlowBoost,
+  sanitizeBloomEmberBrightness,
+  sanitizeEmberTrail,
+  EMBER_BIRTH_SPREAD_RADII,
+  EMBER_BIRTH_STAGGER_SEC,
+  sanitizeEmberCandleGlow,
+  computeEmberCandleGlowLevel,
+  BLOOM_EMBER_BRIGHTNESS_DEFAULT,
+  computeEmberPop,
   sanitizeFlashSize,
   computeSparkBurstCount,
   countLiveSparks,
@@ -846,6 +856,11 @@ export class RitualPaperRig {
         uViewportH: { value: 1080 },
         uIntensity: { value: EMBER_INTENSITY },
         uHotShare: { value: computeHotEmberShare(undefined) },
+        uHotCore: { value: BLOOM_EMBER_BRIGHTNESS_DEFAULT },
+        uHotGlow: { value: computeBloomEmberGlowBoost(undefined) },
+        uTrail: { value: 1 },
+        uDepth: { value: 1 },
+        uCentre: { value: new THREE.Vector3() },
       },
       vertexShader: EMBER_VERTEX_SHADER,
       fragmentShader: EMBER_FRAGMENT_SHADER,
@@ -938,7 +953,14 @@ export class RitualPaperRig {
     if (!settings.visible) return;
     this.flash = triggerFlash(this.flash, settings.flashStrength);
     const centre = this.computeCircleCentre(settings, 0.004);
-    emitSparkBurst(this.sparkPool, computeSparkBurstCount(settings.sparkAmount), centre, this.random);
+    emitSparkBurst(
+      this.sparkPool,
+      computeSparkBurstCount(settings.sparkAmount),
+      centre,
+      this.random,
+      Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII),
+      EMBER_BIRTH_STAGGER_SEC,
+    );
   }
 
   /** Random source of the embers (seeded while a camera animation plays). */
@@ -1053,9 +1075,19 @@ export class RitualPaperRig {
     this.emberField.radius = circleRadius;
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
-    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount);
+    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
+    this.emberMaterial.uniforms.uTrail.value = sanitizeEmberTrail(settings.emberTrail);
+    this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false ? 0 : 1;
+    (this.emberMaterial.uniforms.uCentre.value as THREE.Vector3).set(pivot.x, this.emberField.floorY + 0.02, pivot.z);
+    this.emberMaterial.uniforms.uHotCore.value = sanitizeBloomEmberBrightness(settings.bloomEmberBrightness);
+    this.emberMaterial.uniforms.uHotGlow.value = computeBloomEmberGlowBoost(settings.bloomEmberBrightness);
     const pool = this.sparkPool;
     const shape = this.emberShape;
+    const popOn = settings.emberPopEnabled === true;
+    let glowSum = 0;
+    let gx = 0;
+    let gy = 0;
+    let gz = 0;
     let count = 0;
     for (let i = 0; i < pool.capacity; i++) {
       if (!isSparkAlive(pool, i)) {
@@ -1063,7 +1095,12 @@ export class RitualPaperRig {
         continue;
       }
       const t = sparkAgeNorm(pool, i);
-      const b = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
+      const base = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
+      const b = base + (popOn ? computeEmberPop(pool.age[i]) * pool.shape[i * 4 + 2] : 0);
+      glowSum += base;
+      gx += pool.pos[i * 3] * base;
+      gy += pool.pos[i * 3 + 1] * base;
+      gz += pool.pos[i * 3 + 2] * base;
       shape[i * 4] = pool.shape[i * 4] * computeEmberSizeFactor(t);
       // Flame-like waver of the glow around the core (slow, per ember).
       const s = pool.seed[i] * 40;
@@ -1077,6 +1114,16 @@ export class RitualPaperRig {
       count = i + 1;
     }
     this.emberGeometry.instanceCount = count;
+    // Ember light on the candle wax only (the swarm's brightness-weighted centre).
+    const candleGlow =
+      settings.visible && glowSum > 0
+        ? computeEmberCandleGlowLevel(glowSum) * sanitizeEmberCandleGlow(settings.emberCandleGlow)
+        : 0;
+    if (candleGlow > 0) {
+      const lp = emberCandleGlowUniforms.uEmberGlowPos.value.set(gx / glowSum, gy / glowSum, gz / glowSum);
+      this.emberMesh.parent?.localToWorld(lp);
+    }
+    emberCandleGlowUniforms.uEmberGlowColor.value.setRGB(1.0, 0.42, 0.12).multiplyScalar(candleGlow * 3.5);
     this.emberMesh.visible = count > 0 && settings.visible;
     if (count > 0) {
       this.emberGeometry.getAttribute('iPos').needsUpdate = true;
@@ -1656,6 +1703,9 @@ export class RitualPaperRig {
 const EMBER_VERTEX_SHADER = /* glsl */ `
 uniform float uViewportH;
 uniform float uHotShare;
+uniform float uTrail;
+uniform float uDepth;
+uniform vec3 uCentre;
 attribute vec3 iPos;
 attribute vec3 iVel;
 attribute vec4 iShape;
@@ -1670,6 +1720,8 @@ varying vec3 vForm;
 varying float vGrow;
 varying float vTop;
 varying float vHot;
+varying float vLen;
+varying float vBokeh;
 void main() {
   vBright = iShape.z;
   // How much the camera looks straight down (1 = top view): embers get a little brighter
@@ -1694,6 +1746,15 @@ void main() {
   vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
   float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
   float size = iShape.x;
+  // Depth: embers well in front of the circle (close to the camera) open up into large, soft
+  // bokeh discs; ones behind it stay small and crisp. Relative to the circle's own distance,
+  // so it works from any angle. Brightness per area drops as a disc grows.
+  float focus = max(-(modelViewMatrix * vec4(uCentre, 1.0)).z, 0.02);
+  float rel = -mv.z / focus;
+  vBokeh = uDepth * (1.0 - smoothstep(0.35, 0.8, rel));
+  float far = uDepth * smoothstep(1.15, 1.8, rel);
+  size *= 1.0 + 1.6 * vBokeh - 0.2 * far;
+  vBright *= mix(1.0, 0.55, vBokeh);
   float minS = px * 2.5;
   if (size < minS) {
     vBright *= (size * size) / (minS * minS);
@@ -1707,8 +1768,12 @@ void main() {
   // The quad holds the glow (1.7 x the ember size, down to 1.05 x for big ones); the core
   // is its inner part.
   float qHalf = size * 1.7 / vGrow;
-  float stretch = 1.0 + 2.2 * min(sp, 0.25);
-  mv.xy += dir * (position.x * qHalf * stretch) + vec2(-dir.y, dir.x) * (position.y * qHalf);
+  // Motion trail: fast embers draw a short tail behind them (the head stays on the ember and
+  // keeps its shape); slow, drifting ones have none. Screen speed in view-space m/s.
+  float trail = uTrail * (1.0 - vBokeh) * smoothstep(0.03, 0.2, sp);
+  vLen = 1.0 + 3.5 * trail;
+  vec2 c = -dir * (vLen - 1.0) * qHalf;
+  mv.xy += c + dir * (position.x * qHalf * vLen) + vec2(-dir.y, dir.x) * (position.y * qHalf);
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -1728,10 +1793,25 @@ varying float vWaver;
 varying vec3 vForm;
 varying float vGrow;
 varying float vTop;
+uniform float uHotCore;
+uniform float uHotGlow;
 varying float vHot;
+varying float vLen;
+varying float vBokeh;
 void main() {
-  float d2 = dot(vUv, vUv);
-  if (d2 >= 1.0) discard;
+  // Quad coords -> ember coords: x along the motion (head at 0, tail towards -), y across.
+  vec2 uv = vec2(vUv.x * vLen - (vLen - 1.0), vUv.y);
+  float d2 = dot(uv, uv);
+  float tailLen = 2.0 * vLen - 2.0;
+  // Tail: a thin streak behind the head, fading out towards its end.
+  float tail = 0.0;
+  if (tailLen > 0.01 && uv.x < 0.0) {
+    float a = clamp(-uv.x / tailLen, 0.0, 1.0);
+    float w = mix(0.42, 0.12, a);
+    tail = exp(-(uv.y * uv.y) / (w * w)) * (1.0 - a) * (1.0 - a);
+  }
+  if (d2 >= 1.0 && tail <= 0.002) discard;
+  d2 = min(d2, 1.0);
   // Soft glow fading smoothly to nothing at the quad's edge.
   float soft = (vGrow - 1.0) / 0.62;
   float gk = mix(3.0, 2.6, soft) / max(vWaver, 0.5);
@@ -1739,17 +1819,23 @@ void main() {
   float glow = exp(-d2 * gk) * e * e;
   // Core: a small disc or ellipse (same area) with a short, crisp edge.
   float cr = mix(0.18, 0.15, vSoft) * vGrow;
-  vec2 q = vec2(vForm.y * vUv.x + vForm.z * vUv.y, -vForm.z * vUv.x + vForm.y * vUv.y);
+  vec2 q = vec2(vForm.y * uv.x + vForm.z * uv.y, -vForm.z * uv.x + vForm.y * uv.y);
   float ra = sqrt(max(vForm.x, 1.0));
   float d = length(vec2(q.x / ra, q.y * ra));
   float core = 1.0 - smoothstep(cr * 0.75, cr, d);
-  // Hot ones: the core alone goes over the bloom threshold (a small red-orange halo).
-  vec3 coreCol = vColor * vec3(1.0, 1.08, 1.0) * mix(1.0, 4.0, vHot);
-  vec3 col = vColor * 0.42 * glow + coreCol * core;
+  // Bokeh: the core melts into a flat, soft-edged disc with a faint brighter rim.
+  float disc = (1.0 - smoothstep(0.62, 0.95, sqrt(d2))) * (0.75 + 0.25 * smoothstep(0.3, 0.85, sqrt(d2)));
+  core = mix(core, 0.0, vBokeh);
+  glow = mix(glow, disc * 1.25, vBokeh);
+  // Hot ones: much brighter core (well over the bloom threshold, a bright red-orange halo)
+  // and a stronger glow; green kept a little lower so tone mapping does not turn them white.
+  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, uHotCore, vHot);
+  vec3 col = vColor * 0.42 * glow * mix(1.0, uHotGlow, vHot) + coreCol * core + vColor * 0.55 * tail;
   // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
   // off from bright paper (a little stronger in the top view).
   float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
-  float cover = core + glow * 0.18 + rim * (0.22 + 0.16 * vTop);
+  rim *= 1.0 - vBokeh;
+  float cover = core + glow * 0.18 + rim * (0.22 + 0.16 * vTop) + tail * 0.12;
   gl_FragColor = vec4(col * (vBright * uIntensity), min(cover, 1.0) * min(1.0, vBright * 1.4));
 }
 `;
