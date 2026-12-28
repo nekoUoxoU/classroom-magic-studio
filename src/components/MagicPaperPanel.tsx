@@ -32,6 +32,7 @@ import {
   computeHotEmberShare,
   computeSparkBurstCount,
 } from '../studio/magicSparks';
+import { computeFineSparkCount } from '../studio/fineSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
@@ -1200,7 +1201,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             <NumericSlider
               id="slider-spark-amount"
               label="火の粉の量"
-              note={`${computeSparkBurstCount(magic.sparkAmount)}個`}
+              note={`${magic.emberFineEnabled === true ? computeFineSparkCount(magic.sparkAmount) : computeSparkBurstCount(magic.sparkAmount)}個`}
               size="md"
               decimals={2}
               unit="倍"
@@ -1254,6 +1255,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-fine"
+              label="繊細な火花にする"
+              description="細い火花が勢いよく散り、途中ではじけて枝分かれし、金色から赤へ冷めて消えます（「線の火花」より優先）"
+              checked={magic.emberFineEnabled === true}
+              onChange={(v) => onUpdateMagic({ emberFineEnabled: v })}
             />
             <MiniToggle
               id="toggle-ember-streak"
