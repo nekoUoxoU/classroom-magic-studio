@@ -207,10 +207,12 @@ test('mashing: live embers never exceed the capacity; the most faded are reused 
   assert.equal(small.life[1], youngLife);
 });
 
-test('hot (bloom) share of the tiniest embers: more when there are few embers', async () => {
+test('hot (bloom) share of the tiniest embers: more when there are few embers, a little more when there are many', async () => {
   const { computeHotEmberShare } = await import('./magicSparks');
   assert.ok(Math.abs(computeHotEmberShare(1) - 0.2) < 1e-12);
-  assert.ok(Math.abs(computeHotEmberShare(2) - 0.2) < 1e-12);
+  assert.ok(Math.abs(computeHotEmberShare(2) - 0.22) < 1e-12);
+  assert.ok(Math.abs(computeHotEmberShare(5) - 0.28) < 1e-12);
+  assert.ok(Math.abs(computeHotEmberShare(9) - 0.28) < 1e-12);
   assert.ok(Math.abs(computeHotEmberShare(0.5) - 0.3) < 1e-12);
   assert.equal(computeHotEmberShare(0), 0.4);
   assert.ok(Math.abs(computeHotEmberShare(undefined) - 0.2) < 1e-12);

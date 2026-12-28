@@ -57,8 +57,10 @@ export function computeSparkBurstCount(amount: number | undefined): number {
  * amount and above, rising to 40 % as the amount goes down to 0 (few embers stay visible).
  */
 export function computeHotEmberShare(amount: number | undefined): number {
-  const a = clamp(sanitizeSparkAmount(amount), 0, 1);
-  return 0.4 - 0.2 * a;
+  const raw = sanitizeSparkAmount(amount);
+  if (raw <= 1) return 0.4 - 0.2 * clamp(raw, 0, 1);
+  // Above the default amount the share rises a little again (20% → 28% at the maximum).
+  return 0.2 + (0.08 * (clamp(raw, 1, SPARK_AMOUNT_MAX) - 1)) / (SPARK_AMOUNT_MAX - 1);
 }
 
 // ---------------------------------------------------------------- flash

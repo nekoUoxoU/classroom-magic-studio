@@ -1743,9 +1743,10 @@ void main() {
   float ra = sqrt(max(vForm.x, 1.0));
   float d = length(vec2(q.x / ra, q.y * ra));
   float core = 1.0 - smoothstep(cr * 0.75, cr, d);
-  // Hot ones: the core alone goes over the bloom threshold (a small red-orange halo).
-  vec3 coreCol = vColor * vec3(1.0, 1.08, 1.0) * mix(1.0, 4.0, vHot);
-  vec3 col = vColor * 0.42 * glow + coreCol * core;
+  // Hot ones: much brighter core (well over the bloom threshold, a bright red-orange halo)
+  // and a stronger glow; green kept a little lower so tone mapping does not turn them white.
+  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, 7.0, vHot);
+  vec3 col = vColor * 0.42 * glow * mix(1.0, 1.8, vHot) + coreCol * core;
   // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
   // off from bright paper (a little stronger in the top view).
   float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
