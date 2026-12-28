@@ -1,9 +1,4 @@
-import {
-  DEFAULT_CINEMA,
-  MORNING_CURTAINS,
-  resolveMorningStyle,
-  type MorningEnvironment,
-} from './cinematic';
+import { DEFAULT_CINEMA, MORNING_CURTAINS, resolveMorningStyle, type MorningEnvironment } from './cinematic';
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
 import { DEFAULT_WEATHER_SETTINGS } from './weather';
@@ -504,6 +499,14 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     flashStrength: 1,
     sparkAmount: 1,
     flashSize: 1,
+    bloomEmberBrightness: 7,
+    bloomEmberShare: 1,
+    emberPopEnabled: false,
+    emberStaggerEnabled: true,
+    emberTrail: 1,
+    emberSize: 1,
+    emberDepthEnabled: true,
+    emberCandleGlow: 1,
   },
   environment: {
     timeOfDay: START.id,
