@@ -61,6 +61,7 @@ export function getCurtainPanelSeed(slotIndex: number): number {
 export const CURTAIN_MAX_PANELS = CURTAIN_COUNT_MAX;
 
 const CURTAIN_WIND_VERTEX_COMMON = `
+invariant gl_Position; // the passes that draw the cloth must agree on its depth
 attribute float aCurtainPin;
 attribute vec3 aCurtainPanelMeta;
 uniform float uWindActive;
@@ -184,7 +185,7 @@ function bindCurtainWindUniforms(
 function createCurtainAoNormalMaterial(windUniforms: CurtainWindUniforms): THREE.MeshNormalMaterial {
   const aoNormalMaterial = new THREE.MeshNormalMaterial();
   aoNormalMaterial.blending = THREE.NoBlending;
-  aoNormalMaterial.customProgramCacheKey = () => 'classroom-curtain-ao-normal-v1-wind';
+  aoNormalMaterial.customProgramCacheKey = () => 'classroom-curtain-ao-normal-v2-wind';
   aoNormalMaterial.onBeforeCompile = (shader) => {
     bindCurtainWindUniforms(shader.uniforms, windUniforms);
     shader.vertexShader = shader.vertexShader
@@ -203,6 +204,19 @@ ${CURTAIN_WIND_TRANSFORM_VERTEX}`,
       );
   };
   return aoNormalMaterial;
+}
+
+/**
+ * Invisible first pass of the cloth: writes only its depth. The sheer cloth is one mesh whose
+ * triangles are drawn row by row, so seen from the side a fold blended with the folds behind it
+ * in some rows and hid them in others (a saw-tooth pattern that looked like wrong shadows).
+ * With the nearest surface known first, every fold blends once, with what is behind the cloth.
+ */
+function createCurtainDepthFirstMaterial(windUniforms: CurtainWindUniforms): THREE.MeshNormalMaterial {
+  const depthFirstMaterial = createCurtainAoNormalMaterial(windUniforms); // same shape, cheap to draw
+  depthFirstMaterial.colorWrite = false;
+  depthFirstMaterial.transparent = true; // sorted together with the cloth
+  return depthFirstMaterial;
 }
 
 function createBufferGeometryFromCurtainData(
@@ -245,6 +259,7 @@ export function createCurtainMaterials(
   material: THREE.MeshPhysicalMaterial;
   depthMaterial: THREE.MeshDepthMaterial;
   aoNormalMaterial: THREE.MeshNormalMaterial;
+  depthFirstMaterial: THREE.MeshNormalMaterial;
   sunUniforms: CurtainSunUniforms;
   windUniforms: CurtainWindUniforms;
   clothUniforms: CurtainClothUniforms;
@@ -293,7 +308,7 @@ export function createCurtainMaterials(
     side: THREE.FrontSide,
   });
 
-  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v4-blackout';
+  material.customProgramCacheKey = () => 'classroom-curtain-sheer-v5-depth-first';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = sunUniforms.uSunDir;
     shader.uniforms.uSunColor = sunUniforms.uSunColor;
@@ -397,7 +412,7 @@ void main() {`,
     side: THREE.FrontSide,
   });
 
-  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v5-even';
+  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v6-even';
   depthMaterial.onBeforeCompile = (shader) => {
     bindCurtainWindUniforms(shader.uniforms, windUniforms);
     shader.uniforms.uCurtainBlackout = clothUniforms.uCurtainBlackout;
@@ -448,7 +463,9 @@ void main() {`,
 
   const aoNormalMaterial = createCurtainAoNormalMaterial(windUniforms);
 
-  return { material, depthMaterial, aoNormalMaterial, sunUniforms, windUniforms, clothUniforms };
+  const depthFirstMaterial = createCurtainDepthFirstMaterial(windUniforms);
+
+  return { material, depthMaterial, aoNormalMaterial, depthFirstMaterial, sunUniforms, windUniforms, clothUniforms };
 }
 
 export function buildCurtainPanelMesh(
@@ -459,6 +476,7 @@ export function buildCurtainPanelMesh(
     material: THREE.MeshPhysicalMaterial;
     depthMaterial: THREE.MeshDepthMaterial;
     aoNormalMaterial?: THREE.MeshNormalMaterial;
+    depthFirstMaterial?: THREE.MeshNormalMaterial;
   },
   /** Panel width in metres (height stays 1.85m). Folds and columns scale with it. */
   width: number = DEFAULT_CURTAIN_SPEC.width,
@@ -484,6 +502,8 @@ export function buildCurtainPanelMesh(
   const geometry = createBufferGeometryFromCurtainData(data, slotIndex, seed, width);
 
   const mats = shared ?? createCurtainMaterials(textures);
+  // Created before the panel: at the same distance three.js draws the older object first
+  const depthFirst = mats.depthFirstMaterial ? new THREE.Mesh(geometry, mats.depthFirstMaterial) : null;
   const panelMesh = new THREE.Mesh(geometry, mats.material);
   panelMesh.customDepthMaterial = mats.depthMaterial;
   if (mats.aoNormalMaterial) {
@@ -500,6 +520,14 @@ export function buildCurtainPanelMesh(
   // with a high blackout the curtain hid them completely.
   panelMesh.renderOrder = 2;
   panelMesh.name = `ClassroomCurtainPanel_${slotIndex}`;
+  if (depthFirst) {
+    depthFirst.name = `ClassroomCurtainDepth_${slotIndex}`;
+    depthFirst.renderOrder = panelMesh.renderOrder;
+    depthFirst.frustumCulled = false;
+    depthFirst.userData.excludeFromAO = true;
+    depthFirst.raycast = () => {};
+    panelMesh.add(depthFirst);
+  }
 
   return {
     panelMesh,
