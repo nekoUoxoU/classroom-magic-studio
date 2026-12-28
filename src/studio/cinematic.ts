@@ -152,10 +152,19 @@ export type MorningEnvironment = Pick<EnvironmentSettings, 'timeOfDay'> & Mornin
 export interface MorningStyle {
   dawn: boolean;
   leaves: boolean;
-  /** くっきりした光の筋 (on unless switched off). */
-  rays: boolean;
-  /** 夜明けの青と金 also moves the sun. */
-  dawnSun: boolean;
+  /** くっきりした光の筋: 0 = off, 1 = standard, up to 2 (on unless switched off). */
+  rays: number;
+  /** 夜明けの青と金 also moves the sun: 0 = not, 1 = all the way to its dawn position. */
+  dawnSun: number;
+}
+
+export const MORNING_RAYS_RANGE = { min: 0.1, max: 2, initial: 1 } as const;
+export const MORNING_DAWN_SUN_RANGE = { min: 0.1, max: 1, initial: 1 } as const;
+
+/** Amount of a switch from (possibly older or broken) settings. */
+export function resolveAmount(value: number | undefined, range: { min: number; max: number; initial: number }): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return range.initial;
+  return Math.min(range.max, Math.max(range.min, value));
 }
 
 export function resolveMorningStyle(environment: MorningEnvironment): MorningStyle {
@@ -164,8 +173,14 @@ export function resolveMorningStyle(environment: MorningEnvironment): MorningSty
   return {
     dawn,
     leaves: morning && environment.morningLeaves === true,
-    rays: morning && environment.morningRays !== false,
-    dawnSun: dawn && environment.morningDawnSun === true,
+    rays:
+      morning && environment.morningRays !== false
+        ? resolveAmount(environment.morningRaysAmount, MORNING_RAYS_RANGE)
+        : 0,
+    dawnSun:
+      dawn && environment.morningDawnSun === true
+        ? resolveAmount(environment.morningDawnSunAmount, MORNING_DAWN_SUN_RANGE)
+        : 0,
   };
 }
 
@@ -174,7 +189,28 @@ export function getCinematicLook(environment: MorningEnvironment): CinematicLook
   if (environment.timeOfDay !== 'morning') return NEUTRAL_LOOK;
   const style = resolveMorningStyle(environment);
   const look = MORNING_LOOKS[style.dawn ? 'dawn' : style.leaves ? 'leafy' : 'sunbeam'];
-  return style.rays ? look.rays : look.soft;
+  if (style.rays === 0) return look.soft;
+  return style.rays === 1 ? look.rays : mixRays(look.soft, look.rays, style.rays);
+}
+
+/**
+ * Between the two looks of a morning light, and stronger than the second one for amounts
+ * above 1. Splitting and contrast multiply, so they are eased to look half as strong at 0.5.
+ */
+function mixRays(soft: CinematicLook, rays: CinematicLook, amount: number): CinematicLook {
+  const share = Math.min(1, amount) ** 0.6;
+  const extra = Math.max(0, amount - 1);
+  const mix = (key: 'sunGain' | 'exposureGain' | 'shaftGain' | 'shaftContrast' | 'shaftFalloff' | 'shaftRays') =>
+    soft[key] + (rays[key] - soft[key]) * share;
+  return {
+    ...rays,
+    sunGain: mix('sunGain') * (1 + extra * 0.15),
+    exposureGain: mix('exposureGain') * (1 - extra * 0.12),
+    shaftGain: mix('shaftGain') * (1 + extra * 1.6),
+    shaftContrast: mix('shaftContrast') + extra * 0.3,
+    shaftFalloff: mix('shaftFalloff') * (1 - extra * 0.5),
+    shaftRays: mix('shaftRays'),
+  };
 }
 
 type CurtainPair = Pick<SceneSettings, 'curtainOpenness' | 'curtainBlackout'>;

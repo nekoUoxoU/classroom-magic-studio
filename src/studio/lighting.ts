@@ -131,6 +131,7 @@ export function getMorningStyleLightingPatch(
   const movesSun =
     has('morningLeaves') ||
     has('morningDawnSun') ||
+    (has('morningDawnSunAmount') && environment.morningDawnSun === true) ||
     (has('morningDawn') && environment.morningDawnSun === true);
   return {
     ...(has('morningDawn') || has('morningLeaves') ? light : {}),
