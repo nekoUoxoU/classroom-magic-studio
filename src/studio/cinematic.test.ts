@@ -60,3 +60,16 @@ test('the morning switches combine, and do nothing at other times of day', () =>
   assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false });
   assert.equal(getTimeOfDayLightingPatch(both).sunColor, dawn.sunColor);
 });
+
+test('every morning style splits the light into rays, and contrast only runs with smoothing', () => {
+  assert.equal(NEUTRAL_LOOK.shaftRays, 0);
+  assert.equal(NEUTRAL_LOOK.shaftContrast, 1);
+  assert.equal(NEUTRAL_LOOK.shaftFalloff, 1);
+  for (const morningDawn of [false, true]) {
+    for (const morningLeaves of [false, true]) {
+      const look = getCinematicLook({ timeOfDay: 'morning', morningDawn, morningLeaves });
+      assert.ok(look.shaftRays > 0 && look.shaftContrast > 1);
+      assert.ok(look.shaftSmooth);
+    }
+  }
+});
