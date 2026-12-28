@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, RotateCcw } from 'lucide-react';
 
 export const SMALL_BUTTON =
   'flex items-center justify-center gap-1 rounded-md border border-white/10 bg-[#171b24] px-2 py-1.5 text-[11px] text-zinc-200 hover:border-white/25 hover:text-white cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
@@ -11,9 +11,11 @@ export const NumberField: React.FC<{
   value: number;
   min: number;
   max: number;
+  /** Offers a button back to this value while the number differs from it. */
+  defaultValue?: number;
   autoFocus?: boolean;
   onCommit: (value: number) => void;
-}> = ({ label, unit, value, min, max, autoFocus, onCommit }) => {
+}> = ({ label, unit, value, min, max, defaultValue, autoFocus, onCommit }) => {
   const [text, setText] = useState<string | null>(null);
   const commit = () => {
     const n = parseFloat(text ?? '');
@@ -41,6 +43,17 @@ export const NumberField: React.FC<{
         className="number-plain w-14 rounded-md border border-white/12 bg-[#0d1016] px-1.5 py-1 text-right font-mono-tabular text-xs text-zinc-100 focus:border-[#e5a93c] focus:outline-none"
       />
       {unit}
+      {defaultValue !== undefined && value !== defaultValue && (
+        <button
+          type="button"
+          aria-label={`${label}を初期値（${defaultValue}${unit}）に戻す`}
+          title={`初期値（${defaultValue}${unit}）に戻す`}
+          onClick={() => onCommit(defaultValue)}
+          className="rounded p-1 text-[#f5ca73] hover:bg-white/8 cursor-pointer"
+        >
+          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+        </button>
+      )}
     </span>
   );
 };

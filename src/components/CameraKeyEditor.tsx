@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
 import { Check, Crosshair, MousePointer2, Undo2 } from 'lucide-react';
 import { keyDistance, moveKeyToDistance, type CameraKey, type KeyFraming, type Vec3 } from '../studio/cameraAnimation';
-import { NumberField, SMALL_BUTTON } from './panelControls';
+import { NumericSlider } from './NumericSlider';
+import { SMALL_BUTTON } from './panelControls';
 
 interface KeyEditorProps {
   cameraKey: CameraKey;
@@ -22,6 +23,8 @@ export const CameraKeyEditor: React.FC<KeyEditorProps> = ({
 }) => {
   const before = useRef<KeyFraming>({ position: key.position, target: key.target, fov: key.fov });
   const [x, y, z] = key.position;
+  const initial = before.current;
+  const id = (name: string) => `slider-key-${name}-${key.id}`;
   return (
     <div className="mt-2 space-y-2.5 border-t border-white/8 pt-2">
       <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-zinc-300">
@@ -37,11 +40,71 @@ export const CameraKeyEditor: React.FC<KeyEditorProps> = ({
         見えている位置に決定
       </button>
       <p className="text-[11px] text-zinc-400">細かく調整（見ている場所はそのまま）</p>
-      <Slider label="横の位置" ends={['窓側', '廊下側']} unit="m" value={x} min={-4.6} max={4.6} onChange={(v) => onChange({ position: [v, y, z] })} />
-      <Slider label="前後の位置" ends={['黒板側', '後ろ側']} unit="m" value={z} min={-6} max={6} onChange={(v) => onChange({ position: [x, y, v] })} />
-      <Slider label="高さ" ends={['低い', '高い']} unit="m" value={y} min={0.26} max={3} onChange={(v) => onChange({ position: [x, v, z] })} />
-      <Slider label="見ている場所までの距離" ends={['近い', '遠い']} unit="m" value={keyDistance(key)} min={0.2} max={9} onChange={(v) => onChange({ position: moveKeyToDistance(key, v) })} />
-      <Slider label="画角" ends={['望遠', '広角']} unit="°" value={key.fov} min={15} max={90} step={1} onChange={(fov) => onChange({ fov })} />
+      <NumericSlider
+        id={id('x')}
+        label="横の位置"
+        ends={['窓側', '廊下側']}
+        unit="m"
+        decimals={2}
+        defaultValue={initial.position[0]}
+        value={x}
+        min={-4.6}
+        max={4.6}
+        step={0.01}
+        onChange={(v) => onChange({ position: [v, y, z] })}
+      />
+      <NumericSlider
+        id={id('z')}
+        label="前後の位置"
+        ends={['黒板側', '後ろ側']}
+        unit="m"
+        decimals={2}
+        defaultValue={initial.position[2]}
+        value={z}
+        min={-6}
+        max={6}
+        step={0.01}
+        onChange={(v) => onChange({ position: [x, y, v] })}
+      />
+      <NumericSlider
+        id={id('y')}
+        label="高さ"
+        ends={['低い', '高い']}
+        unit="m"
+        decimals={2}
+        defaultValue={initial.position[1]}
+        value={y}
+        min={0.26}
+        max={3}
+        step={0.01}
+        onChange={(v) => onChange({ position: [x, v, z] })}
+      />
+      <NumericSlider
+        id={id('distance')}
+        label="見ている場所までの距離"
+        ends={['近い', '遠い']}
+        unit="m"
+        decimals={2}
+        defaultValue={keyDistance(initial)}
+        value={keyDistance(key)}
+        min={0.2}
+        max={9}
+        step={0.01}
+        onChange={(v) => onChange({ position: moveKeyToDistance(key, v) })}
+      />
+      <NumericSlider
+        id={id('fov')}
+        label="画角"
+        ends={['望遠', '広角']}
+        unit="°"
+        decimals={1}
+        defaultValue={initial.fov}
+        value={key.fov}
+        min={15}
+        max={90}
+        step={1}
+        onChange={(fov) => onChange({ fov })}
+      />
       <div className="grid grid-cols-3 gap-1.5">
         <button type="button" className={SMALL_BUTTON} onClick={() => onChange({ target: circle })}>
           <Crosshair className="h-3.5 w-3.5 text-[#e5a93c]" aria-hidden="true" />
@@ -54,41 +117,6 @@ export const CameraKeyEditor: React.FC<KeyEditorProps> = ({
         <button type="button" className={SMALL_BUTTON} onClick={onDone}>
           閉じる
         </button>
-      </div>
-    </div>
-  );
-};
-
-const Slider: React.FC<{
-  label: string;
-  ends: [string, string];
-  unit: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (value: number) => void;
-}> = ({ label, ends, unit, value, min, max, step = 0.01, onChange }) => {
-  const shown = Math.round(value * 100) / 100;
-  return (
-    <div>
-      <div className="flex items-center justify-between text-[11px] text-zinc-300">
-        <span>{label}</span>
-        <NumberField label={`${label}の数値`} unit={unit} value={shown} min={min} max={max} onCommit={onChange} />
-      </div>
-      <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-400">
-        <span className="shrink-0">{ends[0]}</span>
-        <input
-          type="range"
-          aria-label={label}
-          className="studio-slider min-w-0"
-          min={min}
-          max={max}
-          step={step}
-          value={shown}
-          onChange={(e) => onChange(parseFloat(e.target.value))}
-        />
-        <span className="shrink-0">{ends[1]}</span>
       </div>
     </div>
   );

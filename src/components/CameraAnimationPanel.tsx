@@ -20,6 +20,7 @@ import {
   CUE_KINDS,
   CUE_LABELS,
   EASE_AMOUNT_MAX,
+  NEW_ANIMATION_SEC,
   EASING_LABELS,
   ORBIT_LABELS,
   PATH_LABELS,
@@ -49,6 +50,7 @@ import {
 import { CLASSROOM_DESK_COLUMNS, CLASSROOM_DESK_ROWS, RITUAL_DESK_POS } from '../studio/presets';
 import type { AnimationStatus } from './CameraAnimationDock';
 import { CameraKeyEditor } from './CameraKeyEditor';
+import { NumericSlider } from './NumericSlider';
 import { NumberField, SMALL_BUTTON } from './panelControls';
 import { RouteTransfer } from './RouteTransfer';
 import { RecordSection, type RecordSectionProps } from './RecordSection';
@@ -68,6 +70,11 @@ interface PanelProps {
   scene: React.ReactNode;
   record: RecordSectionProps;
 }
+
+/** Magnification of a newly added zoom. */
+const NEW_ZOOM = 1.5;
+/** How long a newly added zoom takes (s). */
+const NEW_ZOOM_SEC = 1.5;
 
 const SELECT =
   'w-full min-w-0 rounded-md border border-white/12 bg-[#0d1016] px-2 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-[#e5a93c]';
@@ -143,7 +150,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   const addZoom = () => {
     const id = newAnimationId('zoom');
     const time = roundTime(getStatus().time);
-    update((a) => ({ ...a, zooms: [...a.zooms, { id, time, duration: 1.5, zoom: 1.5, easing: 'auto' }] }));
+    update((a) => ({ ...a, zooms: [...a.zooms, { id, time, duration: NEW_ZOOM_SEC, zoom: NEW_ZOOM, easing: 'auto' }] }));
     setSelected({ track: 'zoom', id });
   };
   const addCue = (kind: CueKind) => {
@@ -238,6 +245,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
           <NumberField
             label="全体の長さ"
             unit="秒"
+            defaultValue={NEW_ANIMATION_SEC}
             value={animation.duration}
             min={ANIMATION_MIN_SEC}
             max={ANIMATION_MAX_SEC}
@@ -367,6 +375,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                   )}
                   {easeAmountMatters(animation.keys, i) && (
                     <EaseAmount
+                      id={k.id}
                       value={k.easeAmount}
                       onChange={(easeAmount) => editKey(k.id, { easeAmount })}
                     />
@@ -446,6 +455,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
               <NumberField
                 label="ズームにかける時間"
                 unit="秒"
+                defaultValue={NEW_ZOOM_SEC}
                 value={z.duration}
                 min={0}
                 max={60}
@@ -463,23 +473,23 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </RowButton>
             </div>
-            <div className="mt-2.5 flex items-center gap-2">
-              <span className="shrink-0 text-[10px] text-zinc-400">ルーズ</span>
-              <input
-                type="range"
-                aria-label="ズームの倍率"
-                className="studio-slider min-w-0"
-                min={Math.log2(ZOOM_MIN)}
-                max={Math.log2(ZOOM_MAX)}
-                step={0.01}
-                value={Math.log2(z.zoom)}
-                onChange={(e) => {
-                  const zoom = Math.round(Math.pow(2, parseFloat(e.target.value)) * 20) / 20;
-                  update((a) => ({ ...a, zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, zoom } : x)) }));
-                }}
+            <div className="mt-1.5">
+              <NumericSlider
+                id={`slider-zoom-${z.id}`}
+                label="ズームの倍率"
+                ends={['ルーズ', 'アップ']}
+                logScale
+                decimals={2}
+                unit="倍"
+                defaultValue={NEW_ZOOM}
+                value={z.zoom}
+                min={ZOOM_MIN}
+                max={ZOOM_MAX}
+                step={0.05}
+                onChange={(zoom) =>
+                  update((a) => ({ ...a, zooms: a.zooms.map((x) => (x.id === z.id ? { ...x, zoom } : x)) }))
+                }
               />
-              <span className="shrink-0 text-[10px] text-zinc-400">アップ</span>
-              <span className="w-11 shrink-0 text-right font-mono-tabular text-xs text-zinc-100">×{z.zoom.toFixed(2)}</span>
             </div>
             <div className="mt-2">
               <Choice<CameraEasing>
@@ -493,6 +503,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
               {z.easing !== 'linear' && (
                 <div className="mt-2">
                   <EaseAmount
+                    id={z.id}
                     value={z.easeAmount}
                     onChange={(easeAmount) =>
                       update((a) => ({
@@ -646,35 +657,28 @@ function Choice<T extends string>({
 }
 
 /** How pronounced the easing is: 0% = steady speed, 100% = as usual. */
-const EaseAmount: React.FC<{ value: number | undefined; onChange: (value: number | undefined) => void }> = ({
-  value = 1,
-  onChange,
-}) => {
-  const percent = Math.round(value * 100);
-  const set = (p: number) => onChange(easeAmountFrom(p / 100).easeAmount);
-  return (
-    <div className="col-span-2">
-      <div className="flex items-center justify-between text-[10px] text-zinc-400">
-        <span>イージングの度合い（標準 100）</span>
-        <NumberField label="イージングの度合いの数値" unit="%" value={percent} min={0} max={EASE_AMOUNT_MAX * 100} onCommit={set} />
-      </div>
-      <div className="mt-1 flex items-center gap-2 text-[10px] text-zinc-400">
-        <span className="shrink-0">一定</span>
-        <input
-          type="range"
-          aria-label="イージングの度合い"
-          className="studio-slider min-w-0"
-          min={0}
-          max={EASE_AMOUNT_MAX * 100}
-          step={5}
-          value={percent}
-          onChange={(e) => set(parseFloat(e.target.value))}
-        />
-        <span className="shrink-0">強い</span>
-      </div>
-    </div>
-  );
-};
+const EaseAmount: React.FC<{
+  id: string;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+}> = ({ id, value = 1, onChange }) => (
+  <div className="col-span-2">
+    <NumericSlider
+      id={`slider-ease-${id}`}
+      label="イージングの度合い"
+      ends={['一定', '強い']}
+      decimals={0}
+      factor={100}
+      unit="%"
+      defaultValue={1}
+      value={value}
+      min={0}
+      max={EASE_AMOUNT_MAX}
+      step={0.05}
+      onChange={(v) => onChange(easeAmountFrom(v).easeAmount)}
+    />
+  </div>
+);
 
 // Room outline seen from above (m): windows on the left, chalkboard at the top.
 const ROOM_HALF_X = 4.8;

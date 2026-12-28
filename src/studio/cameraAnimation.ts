@@ -108,6 +108,8 @@ export interface CameraSample {
 export const ANIMATION_MIN_SEC = 1;
 export const ANIMATION_MAX_SEC = 300;
 /** 0 = no easing (steady speed), 1 = the usual one, 2 = far more pronounced. */
+/** Length of a new route (s). */
+export const NEW_ANIMATION_SEC = 10;
 export const EASE_AMOUNT_MAX = 2;
 export const ZOOM_MIN = 0.4;
 export const ZOOM_MAX = 6;
@@ -749,7 +751,7 @@ export function createAnimation(name: string): CameraAnimation {
   return {
     id: newAnimationId('anim'),
     name,
-    duration: 10,
+    duration: NEW_ANIMATION_SEC,
     keys: [],
     zooms: [],
     cues: [],

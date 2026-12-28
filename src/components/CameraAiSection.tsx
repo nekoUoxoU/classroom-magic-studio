@@ -13,6 +13,8 @@ interface AiSectionProps {
   onPlayFromStart: () => void;
 }
 
+/** Total length offered for 長さを指定 (s). */
+const INITIAL_TOTAL_SEC = 15;
 const FIELD =
   'w-full min-w-0 rounded-md border border-white/12 bg-[#0d1016] px-2 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#e5a93c]';
 
@@ -26,7 +28,7 @@ const EXAMPLES = [
 export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFromStart }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pace, setPace] = useState<CameraPace | 'total'>('normal');
-  const [totalSec, setTotalSec] = useState(15);
+  const [totalSec, setTotalSec] = useState(INITIAL_TOTAL_SEC);
   const canTime = store.current.keys.length > 1;
   return (
     <div className="space-y-4 border-t border-white/10 pt-3">
@@ -50,6 +52,7 @@ export const CameraAiSection: React.FC<AiSectionProps> = ({ store, ai, onPlayFro
             <NumberField
               label="動画全体の長さ"
               unit="秒"
+              defaultValue={INITIAL_TOTAL_SEC}
               value={totalSec}
               min={ANIMATION_MIN_SEC}
               max={ANIMATION_MAX_SEC}
