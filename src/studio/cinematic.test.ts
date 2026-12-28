@@ -172,3 +172,20 @@ test('the amounts grade the rays and the turn of the sun', () => {
   assert.deepEqual(getMorningStyleLightingPatch({ ...dawn, morningDawnSun: false }, { morningDawnSunAmount: 0.5 }), {});
   assert.deepEqual(getMorningStyleLightingPatch({ ...morning, morningRaysAmount: 0.5 }, { morningRaysAmount: 0.5 }), {});
 });
+
+test('only the morning changes how the floor answers the sun, with every switch', () => {
+  assert.equal(NEUTRAL_LOOK.floorKnee, NEUTRAL_LOOK.highlightKnee);
+  assert.equal(NEUTRAL_LOOK.floorSunLit, 1);
+  assert.deepEqual(NEUTRAL_LOOK.floorSunGlare, [1, 1, 1]);
+  for (const morningDawn of [true, false]) {
+    for (const morningLeaves of [true, false]) {
+      for (const morningRays of [true, false]) {
+        const look = getCinematicLook({ timeOfDay: 'morning', morningDawn, morningLeaves, morningRays });
+        // The glare glows past the limit that keeps desks from washing out ...
+        assert.ok(look.floorKnee > look.highlightKnee);
+        // ... and the wood around it stays darker, so the glare stands out
+        assert.ok(look.floorSunLit < 1);
+      }
+    }
+  }
+});
