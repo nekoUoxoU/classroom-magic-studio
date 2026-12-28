@@ -389,7 +389,7 @@ export interface MagicSettings {
   emberSpreadEnabled: boolean; // default true: born across ~45% of the circle radius (off = one spot at the centre)
   emberStaggerEnabled: boolean; // default true: a burst's embers appear over ~0.35 s, not all at once
   emberPopEnabled: boolean; // default true: embers flash brightly for a moment just after birth
-  bloomEmberShare: number; // 0 - 3 (default 1): multiplier on the automatic bloom-ember share
+  bloomEmberShare: number; // 0 - 5 (default 1, share capped at 100%): multiplier on the automatic bloom-ember share
 }
 
 export interface EnvironmentSettings {
