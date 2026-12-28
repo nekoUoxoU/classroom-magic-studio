@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applyEmberCandleGlow } from './emberCandleGlow';
+import { applyFloorSunSheen } from './floorSunSheen';
 import {
   CLASSROOM_DIMENSIONS,
   DESK_DIMENSIONS,
@@ -223,6 +224,7 @@ export function buildClassroomScene(
       envMapIntensity: 0.85,
     }),
   );
+  applyFloorSunSheen(floorMat);
 
   const wallPlasterMat = track(
     new THREE.MeshStandardMaterial({

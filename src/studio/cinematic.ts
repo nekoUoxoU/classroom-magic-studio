@@ -40,6 +40,11 @@ export interface CinematicLook {
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
   highlightKnee: number;
+  /** The same for the floor, higher so that the sun's glare on the varnish still glows. */
+  floorKnee: number;
+  /** Sunlight on the floor: multipliers of its lit wood colour and (r, g, b) of the glare on its varnish. */
+  floorSunLit: number;
+  floorSunGlare: [number, number, number];
   /** Colour multipliers of dark / bright parts of the graded frame. */
   shadowTint: [number, number, number];
   highlightTint: [number, number, number];
@@ -63,6 +68,9 @@ export const NEUTRAL_LOOK: CinematicLook = {
   shaftBlend: 0,
   shaftSmooth: false,
   highlightKnee: 0,
+  floorKnee: 0,
+  floorSunLit: 1,
+  floorSunGlare: [1, 1, 1],
   shadowTint: [1, 1, 1],
   highlightTint: [1, 1, 1],
   vignette: 0,
@@ -85,6 +93,9 @@ const SOFT_SUNBEAM_LOOK: CinematicLook = {
   shaftBlend: 0,
   shaftSmooth: true,
   highlightKnee: 0.75,
+  floorKnee: 4,
+  floorSunLit: 0.3,
+  floorSunGlare: [1, 0.76, 0.5],
   shadowTint: [0.95, 0.98, 1.06],
   highlightTint: [1.03, 1, 0.96],
   vignette: 0.2,

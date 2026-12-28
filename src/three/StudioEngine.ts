@@ -37,6 +37,7 @@ import {
   normalizeFov,
   resolveCameraVignette,
 } from '../studio/presets';
+import { floorSunUniforms } from './floorSunSheen';
 import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
@@ -1057,6 +1058,8 @@ export class StudioEngine {
     this.sunLight.color.set(nextState.lighting.sunColor);
     const look = getCinematicLook(nextState.environment);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
+    floorSunUniforms.uFloorSunLit.value = look.floorSunLit;
+    floorSunUniforms.uFloorSunGlare.value.set(...look.floorSunGlare);
     this.sunLight.position.set(...sunPos);
     this.sunLight.target.position.set(...SUN_TARGET_CENTER);
     this.sunLight.castShadow = nextState.lighting.shadowsEnabled;
