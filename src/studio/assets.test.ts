@@ -117,6 +117,7 @@ test('createRearShelfInstance enlarges a vase and uses the next free spot', () =
   assert.equal(placed[0].transform.scale, REAR_SHELF_ENLARGE);
   assert.deepEqual(placed[0].transform.rotationDeg, [0, 90, 0]);
   assert.deepEqual(clampTransform(placed[0].transform), placed[0].transform);
+  assert.equal(createRearShelfInstance(vase, [], true).transform.scale, 4.5);
   placed.push(createRearShelfInstance(vase, placed));
   assert.equal(placed[1].transform.position[0], REAR_SHELF.spotsX[1]);
   // A desk-sized model is made small enough for the shelf.

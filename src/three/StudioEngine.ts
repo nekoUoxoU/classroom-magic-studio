@@ -2,7 +2,7 @@ import { PosterRig } from './posterRig';
 import { resolvePosterSettings } from '../studio/posters/settings';
 import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
-import { SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
+import { SMALL_PROP_MAX_PLACED_SIZE, SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
 import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
@@ -1538,7 +1538,10 @@ export class StudioEngine {
         entry.droopDeg = droopDeg;
         this.sunShadowDirty = true;
       }
-      const smallAo = zone === 'interior' && entry.size * inst.transform.scale <= SMALL_PROP_MAX_SIZE;
+      const smallAo =
+        zone === 'interior' &&
+        entry.size <= SMALL_PROP_MAX_SIZE &&
+        entry.size * inst.transform.scale <= SMALL_PROP_MAX_PLACED_SIZE;
       if (smallAo !== entry.smallAo) {
         entry.smallAo = smallAo;
         setSmallPropAo(entry.root, smallAo);

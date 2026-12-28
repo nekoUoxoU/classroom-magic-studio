@@ -183,8 +183,9 @@ export const TIME_OF_DAY_PRESETS: Record<TimeOfDay, TimeOfDayPreset> = {
     sunColor: '#ff8a47',
     sunIntensity: 4.2,
     sunElevationDeg: 16,
-    sunAzimuthDeg: 10,
-    sunPosition: [-17.8, 5.2, 2.4],
+    // Reaches the flower on the back shelf and throws its shadow on the wall behind it.
+    sunAzimuthDeg: -36,
+    sunPosition: [-14.5, 5.2, -10.5],
     volumetricColor: '#ff9c54',
     volumetricIntensity: 0.85,
     hemiSkyColor: '#7a6899',
