@@ -387,6 +387,7 @@ export interface MagicSettings {
   emberCandleGlow: number; // 0 - 3 (default 1): how strongly the embers light the candle wax
   emberStreakEnabled: boolean; // default false: draw sparks as short bright streaks (2D-style) instead of round embers
   emberFineEnabled: boolean; // default false: fine, bursting sparks (fineSparks.ts) instead of embers or streaks
+  emberFineFloat: number; // 0 - 1 (default 0): share of the fine sparks that float round the circle
   emberRimEnabled: boolean; // default true: faint dark rim round each ember core (sets it off from bright paper)
   emberSpreadEnabled: boolean; // default true: born across ~45% of the circle radius (off = one spot at the centre)
   emberStaggerEnabled: boolean; // default true: a burst's embers appear over ~0.35 s, not all at once

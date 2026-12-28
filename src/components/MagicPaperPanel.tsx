@@ -1263,6 +1263,23 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               checked={magic.emberFineEnabled === true}
               onChange={(v) => onUpdateMagic({ emberFineEnabled: v })}
             />
+            {magic.emberFineEnabled === true && (
+              <NumericSlider
+                id="slider-ember-fine-float"
+                label="宙を舞う割合"
+                note="0%：はじけ散る　100%：全部が舞う"
+                size="md"
+                decimals={0}
+                unit="%"
+                defaultValue={(MAGIC_DEFAULTS.emberFineFloat ?? 0) * 100}
+                value={Math.round((magic.emberFineFloat ?? 0) * 100)}
+                min={0}
+                max={100}
+                step={5}
+                disabled={!magic.visible}
+                onChange={(v) => onUpdateMagic({ emberFineFloat: v / 100 })}
+              />
+            )}
             <MiniToggle
               id="toggle-ember-streak"
               label="線の火花にする"
