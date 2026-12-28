@@ -862,6 +862,7 @@ export class RitualPaperRig {
         uTrail: { value: 1 },
         uSizeScale: { value: 1 },
         uSeparation: { value: EMBER_SEPARATION },
+        uRim: { value: 1 },
         uOverWaxBoost: { value: EMBER_OVER_WAX_BOOST },
         uEmCandleA: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
         uEmCandleB: { value: Array.from({ length: 4 }, () => new THREE.Vector2()) },
@@ -1083,6 +1084,7 @@ export class RitualPaperRig {
     stepSparks(this.sparkPool, dt, this.emberField);
     this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
     this.updateEmberCandles();
+    this.emberMaterial.uniforms.uRim.value = settings.emberRimEnabled === false ? 0 : 1;
     this.emberMaterial.uniforms.uSizeScale.value = sanitizeEmberSize(settings.emberSize);
     this.emberMaterial.uniforms.uTrail.value = sanitizeEmberTrail(settings.emberTrail);
     this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false ? 0 : 1;
@@ -1859,6 +1861,7 @@ varying float vTop;
 uniform float uHotCore;
 uniform float uHotGlow;
 uniform float uSeparation;
+uniform float uRim;
 uniform float uOverWaxBoost;
 varying float vOverWax;
 varying float vHot;
@@ -1900,7 +1903,7 @@ void main() {
   // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
   // off from bright paper (a little stronger in the top view).
   float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
-  rim *= 1.0 - vBokeh;
+  rim *= (1.0 - vBokeh) * uRim;
   // In front of a lit candle (vOverWax): a soft, slightly darker ring round the core sets the
   // ember off from the bright wax, and the glow only adds light on top. Elsewhere unchanged.
   float halo = smoothstep(cr * 0.7, cr, d) * (1.0 - smoothstep(cr, cr * 3.2, d)) * (1.0 - vBokeh);
