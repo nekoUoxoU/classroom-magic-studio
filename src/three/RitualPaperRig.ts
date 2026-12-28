@@ -61,6 +61,7 @@ import {
   computeBloomEmberGlowBoost,
   sanitizeBloomEmberBrightness,
   sanitizeEmberTrail,
+  sanitizeEmberSize,
   EMBER_BIRTH_SPREAD_RADII,
   EMBER_BIRTH_STAGGER_SEC,
   sanitizeEmberCandleGlow,
@@ -859,6 +860,7 @@ export class RitualPaperRig {
         uHotCore: { value: BLOOM_EMBER_BRIGHTNESS_DEFAULT },
         uHotGlow: { value: computeBloomEmberGlowBoost(undefined) },
         uTrail: { value: 1 },
+        uSizeScale: { value: 1 },
         uDepth: { value: 1 },
         uCentre: { value: new THREE.Vector3() },
       },
@@ -1076,6 +1078,7 @@ export class RitualPaperRig {
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
     this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
+    this.emberMaterial.uniforms.uSizeScale.value = sanitizeEmberSize(settings.emberSize);
     this.emberMaterial.uniforms.uTrail.value = sanitizeEmberTrail(settings.emberTrail);
     this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false ? 0 : 1;
     (this.emberMaterial.uniforms.uCentre.value as THREE.Vector3).set(pivot.x, this.emberField.floorY + 0.02, pivot.z);
@@ -1704,6 +1707,7 @@ const EMBER_VERTEX_SHADER = /* glsl */ `
 uniform float uViewportH;
 uniform float uHotShare;
 uniform float uTrail;
+uniform float uSizeScale;
 uniform float uDepth;
 uniform vec3 uCentre;
 attribute vec3 iPos;
@@ -1745,7 +1749,7 @@ void main() {
   float sp = length(vv.xy);
   vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
   float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
-  float size = iShape.x;
+  float size = iShape.x * uSizeScale;
   // Depth: embers well in front of the circle (close to the camera) open up into large, soft
   // bokeh discs; ones behind it stay small and crisp. Relative to the circle's own distance,
   // so it works from any angle. Brightness per area drops as a disc grows.
