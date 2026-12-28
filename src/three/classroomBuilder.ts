@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyEmberCandleGlow } from './emberCandleGlow';
 import {
   CLASSROOM_DIMENSIONS,
   DESK_DIMENSIONS,
@@ -1337,6 +1338,7 @@ export function buildClassroomScene(
       }),
     );
     const pillarGeo = track(createCandlePillarGeometry(0.0135, waxHeight));
+    applyEmberCandleGlow(waxMat);
     const pillar = new THREE.Mesh(pillarGeo, waxMat);
     pillar.position.y = 0.003;
     pillar.castShadow = true;

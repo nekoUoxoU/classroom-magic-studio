@@ -380,6 +380,14 @@ export interface MagicSettings {
   flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
   sparkAmount: number; // 0 - 5 (default 1 = 72 sparks per press)
   flashSize: number; // 0.3 - 2.5 (default 1): size of the flash glow on the paper
+  bloomEmberBrightness: number; // 1 - 15 (default 7): core brightness of bloom embers (x normal)
+  emberSize: number; // 0.3 - 3 (default 1): overall size of the embers on screen
+  emberTrail: number; // 0 - 2 (default 1): motion-trail length of fast embers
+  emberDepthEnabled: boolean; // default true: near embers become soft bokeh, far ones crisp
+  emberCandleGlow: number; // 0 - 3 (default 1): how strongly the embers light the candle wax
+  emberStaggerEnabled: boolean; // default true: a burst's embers appear over ~0.35 s, not all at once
+  emberPopEnabled: boolean; // default true: embers flash brightly for a moment just after birth
+  bloomEmberShare: number; // 0 - 3 (default 1): multiplier on the automatic bloom-ember share
 }
 
 export interface EnvironmentSettings {

@@ -18,7 +18,18 @@ import {
   computePaperDimensions,
   isSupportedImageFile,
 } from '../studio/magic';
-import { SPARK_AMOUNT_MAX, computeSparkBurstCount } from '../studio/magicSparks';
+import {
+  BLOOM_EMBER_BRIGHTNESS_MAX,
+  BLOOM_EMBER_BRIGHTNESS_MIN,
+  BLOOM_EMBER_SHARE_SCALE_MAX,
+  EMBER_CANDLE_GLOW_MAX,
+  EMBER_SIZE_MAX,
+  EMBER_SIZE_MIN,
+  EMBER_TRAIL_MAX,
+  SPARK_AMOUNT_MAX,
+  computeHotEmberShare,
+  computeSparkBurstCount,
+} from '../studio/magicSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
@@ -1150,6 +1161,84 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
+            />
+            <MiniSlider
+              id="slider-ember-size"
+              label="火の粉の大きさ"
+              valueText={`${(magic.emberSize ?? 1).toFixed(2)}倍`}
+              value={magic.emberSize ?? 1}
+              min={EMBER_SIZE_MIN}
+              max={EMBER_SIZE_MAX}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ emberSize: v })}
+            />
+            <MiniSlider
+              id="slider-bloom-ember-brightness"
+              label="ブルームの明るさ"
+              valueText={`${(magic.bloomEmberBrightness ?? 7).toFixed(1)}倍`}
+              value={magic.bloomEmberBrightness ?? 7}
+              min={BLOOM_EMBER_BRIGHTNESS_MIN}
+              max={BLOOM_EMBER_BRIGHTNESS_MAX}
+              step={0.5}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ bloomEmberBrightness: v })}
+            />
+            <MiniSlider
+              id="slider-bloom-ember-share"
+              label="ブルームの割合"
+              valueText={`${(magic.bloomEmberShare ?? 1).toFixed(2)}倍（${Math.round(
+                computeHotEmberShare(magic.sparkAmount, magic.bloomEmberShare) * 100,
+              )}%）`}
+              value={magic.bloomEmberShare ?? 1}
+              min={0}
+              max={BLOOM_EMBER_SHARE_SCALE_MAX}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-stagger"
+              label="時間差で現れる"
+              description="1回分の火の粉が約0.35秒かけて少しずつ現れます"
+              checked={magic.emberStaggerEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberStaggerEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-pop"
+              label="生まれた直後に一瞬強く光る"
+              description="出た直後の約0.3秒だけ明るくなります"
+              checked={magic.emberPopEnabled === true}
+              onChange={(v) => onUpdateMagic({ emberPopEnabled: v })}
+            />
+            <MiniSlider
+              id="slider-ember-trail"
+              label="火の粉の尾の長さ"
+              valueText={`${(magic.emberTrail ?? 1).toFixed(2)}倍`}
+              value={magic.emberTrail ?? 1}
+              min={0}
+              max={EMBER_TRAIL_MAX}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ emberTrail: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-depth"
+              label="手前の火の粉をボケさせる"
+              description="カメラに近い粒は大きく柔らかく、奥の粒は小さくくっきり"
+              checked={magic.emberDepthEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberDepthEnabled: v })}
+            />
+            <MiniSlider
+              id="slider-ember-candle-glow"
+              label="蝋燭への映り込み"
+              valueText={`${(magic.emberCandleGlow ?? 1).toFixed(2)}倍`}
+              value={magic.emberCandleGlow ?? 1}
+              min={0}
+              max={EMBER_CANDLE_GLOW_MAX}
+              step={0.05}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ emberCandleGlow: v })}
             />
           </div>
 
