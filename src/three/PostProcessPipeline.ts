@@ -12,6 +12,7 @@ import { QUALITY_CONFIGS } from '../studio/lighting';
 import { NEUTRAL_LOOK, type CinemaCamera, type CinematicLook } from '../studio/cinematic';
 import type { LightingSettings } from '../studio/types';
 import { DepthOfFieldPass } from './DepthOfFieldPass';
+import { FlameMask } from './FlameMask';
 import type { VolumetricRig } from './VolumetricRig';
 
 /**
@@ -27,6 +28,7 @@ class SceneBeautyPass extends Pass {
   private readonly copyQuad: FullScreenQuad;
   /** Left out of the scene image, because it is drawn later. */
   public skipped: THREE.Object3D | null = null;
+  public readonly flameMask = new FlameMask();
 
   constructor(
     scene: THREE.Scene,
@@ -63,6 +65,7 @@ class SceneBeautyPass extends Pass {
 
   public override setSize(width: number, height: number): void {
     this.beautyRT.setSize(width, height);
+    this.flameMask.setSize(width, height);
   }
 
   /**
@@ -89,6 +92,7 @@ class SceneBeautyPass extends Pass {
     if (skipped) skipped.visible = false;
     renderer.render(this.scene, this.camera);
     if (skipped) skipped.visible = true;
+    this.flameMask.render(renderer, this.camera);
     renderer.autoClear = oldAutoClear;
 
     this.copyMaterial.uniforms.tDiffuse.value = this.beautyRT.texture;
@@ -102,6 +106,7 @@ class SceneBeautyPass extends Pass {
   }
 
   public override dispose(): void {
+    this.flameMask.dispose();
     this.beautyRT.depthTexture?.dispose();
     this.beautyRT.dispose();
     this.copyMaterial.dispose();
@@ -118,6 +123,38 @@ class SafeGTAOPass extends GTAOPass {
   private resolutionScale = 1;
   private fullWidth = 1;
   private fullHeight = 1;
+
+  /**
+   * AO is multiplied onto the finished image, where a flame already stands in front of the
+   * corner that is shaded: without this the flame turned dim and greenish there.
+   */
+  public keepOffFlames(flames: THREE.Texture, depth: THREE.DepthTexture, camera: THREE.PerspectiveCamera): void {
+    Object.assign(this.blendMaterial.uniforms, {
+      tFlames: { value: flames },
+      tSceneDepth: { value: depth },
+      uDepthRange: { value: new THREE.Vector2(camera.near, camera.far) },
+    });
+    this.blendMaterial.fragmentShader = /* glsl */ `
+      uniform float intensity;
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tFlames;
+      uniform highp sampler2D tSceneDepth;
+      uniform vec2 uDepthRange;
+      varying vec2 vUv;
+      void main() {
+        vec4 texel = texture2D(tDiffuse, vUv);
+        float shade = intensity;
+        vec2 flame = texture2D(tFlames, vUv).rg; // coverage, coverage x distance
+        if (flame.r > 0.0) {
+          float z = texture2D(tSceneDepth, vUv).x * 2.0 - 1.0;
+          float behind = 2.0 * uDepthRange.x * uDepthRange.y
+            / (uDepthRange.y + uDepthRange.x - z * (uDepthRange.y - uDepthRange.x));
+          if (flame.g < behind * flame.r) shade *= 1.0 - smoothstep(0.0, 0.5, flame.r);
+        }
+        gl_FragColor = vec4(mix(vec3(1.0), texel.rgb, shade), texel.a);
+      }
+    `;
+  }
 
   public override setSize(width: number, height: number): void {
     this.fullWidth = width;
@@ -805,6 +842,7 @@ export class PostProcessPipeline {
     this.gtaoPass.gtaoMaterial.fragmentShader = withSmallPropReach(this.gtaoPass.gtaoMaterial.fragmentShader);
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.blendIntensity = 0.95;
+    this.gtaoPass.keepOffFlames(this.beautyPass.flameMask.texture, this.beautyPass.depthTexture, camera);
     this.composer.addPass(this.gtaoPass);
 
     this.volumetricPass = new VolumetricScatteringPass(
@@ -814,7 +852,7 @@ export class PostProcessPipeline {
     );
     this.composer.addPass(this.volumetricPass);
 
-    this.dofPass = new DepthOfFieldPass(camera, () => this.beautyPass.depthTexture);
+    this.dofPass = new DepthOfFieldPass(camera, () => this.beautyPass.depthTexture, this.beautyPass.flameMask);
     this.dofPass.enabled = false;
     this.composer.addPass(this.dofPass);
 
@@ -865,9 +903,9 @@ export class PostProcessPipeline {
       dust.drawAfterScene(renderer, camera, target, this.beautyPass.depthTexture);
   }
 
-  /** The candle flames, which write no depth (see DepthOfFieldPass.setFlames). */
-  public setFlames(flames: Parameters<DepthOfFieldPass['setFlames']>[0]): void {
-    this.dofPass.setFlames(flames);
+  /** The candle flames, which write no depth (see FlameMask). */
+  public setFlames(flames: Parameters<FlameMask['setFlames']>[0]): void {
+    this.beautyPass.flameMask.setFlames(flames);
   }
 
   public setCameraFilter(filter: {
