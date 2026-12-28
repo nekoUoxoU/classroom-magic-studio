@@ -356,8 +356,36 @@ export const CAMERA_MODE_LABELS: Record<
   free: { labelJa: '自由操作', shortDesc: '回転・ズーム・平行移動' },
 };
 
+const DAWN_MORNING_PRESET: Partial<TimeOfDayPreset> = {
+  fogColor: '#8fa6cc',
+  sunColor: '#ffb78a',
+  sunIntensity: 5,
+  volumetricColor: '#ffc6a4',
+  hemiSkyColor: '#4f86d8',
+  hemiGroundColor: '#1f2a40',
+  hemiIntensity: 0.6,
+  windowFillIntensity: 0.1,
+  ambientColor: '#3f6cb8',
+  ambientIntensity: 0.14,
+  environmentLight: 0.085,
+  shadowDarknessNote: '深い青の陰と、淡い金色の夜明けの光',
+};
+
+/** 光の向きも変える: a sun just above the horizon. */
+const DAWN_SUN = { sunElevationDeg: 9, sunAzimuthDeg: -22 };
+
+const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
+  sunColor: '#ffe4be',
+  sunElevationDeg: 24,
+  sunAzimuthDeg: -14,
+  volumetricColor: '#ffecd0',
+  hemiSkyColor: '#b4cbd0',
+  ambientIntensity: 0.07,
+  shadowDarknessNote: '葉の間から差す細い光の筋と、明るい木漏れ日',
+};
+
 /** The studio opens in the morning, set up just as when 朝 is picked. */
-const START = TIME_OF_DAY_PRESETS.morning;
+const START = getEnvironmentPreset({ timeOfDay: 'morning', morningDawn: true, morningLeaves: true });
 
 export const DEFAULT_STUDIO_STATE: StudioState = {
   scene: {
@@ -510,6 +538,9 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   },
   environment: {
     timeOfDay: START.id,
+    // The standard morning: 夜明けの青と金 with 木漏れ日. Settings saved without them stay as they were.
+    morningDawn: true,
+    morningLeaves: true,
     sunIntensityMultiplier: 1.0,
     fogDensity: START.fogDensity,
     windowReflection: 0.65,
@@ -560,34 +591,6 @@ export function normalizeFov(fov: number): number {
 }
 
 /** Colours and strength only: the direction of the light has its own switch (DAWN_SUN). */
-const DAWN_MORNING_PRESET: Partial<TimeOfDayPreset> = {
-  fogColor: '#8fa6cc',
-  sunColor: '#ffb78a',
-  sunIntensity: 5,
-  volumetricColor: '#ffc6a4',
-  hemiSkyColor: '#4f86d8',
-  hemiGroundColor: '#1f2a40',
-  hemiIntensity: 0.6,
-  windowFillIntensity: 0.1,
-  ambientColor: '#3f6cb8',
-  ambientIntensity: 0.14,
-  environmentLight: 0.085,
-  shadowDarknessNote: '深い青の陰と、淡い金色の夜明けの光',
-};
-
-/** 光の向きも変える: a sun just above the horizon. */
-const DAWN_SUN = { sunElevationDeg: 9, sunAzimuthDeg: -22 };
-
-const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
-  sunColor: '#ffe4be',
-  sunElevationDeg: 24,
-  sunAzimuthDeg: -14,
-  volumetricColor: '#ffecd0',
-  hemiSkyColor: '#b4cbd0',
-  ambientIntensity: 0.07,
-  shadowDarknessNote: '葉の間から差す細い光の筋と、明るい木漏れ日',
-};
-
 /** The light of an environment, including the switches of 朝 (see getCinematicLook). */
 export function getEnvironmentPreset(
   environment: MorningEnvironment,
