@@ -536,6 +536,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     emberStreakEnabled: false,
     emberFineEnabled: false,
     emberFineFloat: 0,
+    emberRangeCm: 0,
     emberTrail: 1,
     emberSize: 1,
     emberDepthEnabled: true,
