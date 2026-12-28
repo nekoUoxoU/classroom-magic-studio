@@ -3,8 +3,9 @@
  * rotation / size / flame position, so switching back and forth never applies one model's tweaks
  * to another. Saved in localStorage; the model files are in modelLibraryStorage.
  */
-import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
+import { DEFAULT_SLOT_REPLACEMENTS, REAR_SHELF, REAR_SHELF_ENLARGE, REAR_SHELF_FLOWER_SCALE, isOnRearShelf, clampTransform, resolveCandleFlameOffset, resolveSlotAdjustment } from './assets';
 import type {
+  AssetTransform,
   CandleFlameOffset,
   ExteriorBuildingSettings,
   PlacedAssetInstance,
@@ -34,34 +35,38 @@ export interface ModelChoice {
   /** Models standing in the classroom (floor, desk, shelf) or outside. */
   placed: PlacedAssetInstance[];
   /**
-   * What saved shelf decorations already have. 2 = enlarged size and quarter turn (missing =
-   * without), 3 = first spot at the window side instead of FORMER_FIRST_SPOT_X.
+   * What saved shelf decorations already have (missing = nothing below). 2 = enlarged size and
+   * quarter turn, 4 = flowers three times as large, 5 = first spot in the evening sun instead of
+   * one of FORMER_FIRST_SPOTS_X.
    */
-  placedVersion: 3;
+  placedVersion: 5;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 3 };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 5 };
 }
 
-const FORMER_FIRST_SPOT_X = -0.75;
+const FORMER_FIRST_SPOTS_X = [-0.75, -2.55];
 
 function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
   if (!Array.isArray(raw)) return [];
   const isVec3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+  const isTransform = (t: AssetTransform | undefined): t is AssetTransform =>
+    !!t && isVec3(t.position) && isVec3(t.rotationDeg) && Number.isFinite(t.scale);
   const out = new Map<string, PlacedAssetInstance>();
   for (const item of raw as Array<Partial<PlacedAssetInstance> | null>) {
     const t = item?.transform;
     if (!item || typeof item.id !== 'string' || !item.assetId || !known(item.assetId)) continue;
-    if (!t || !isVec3(t.position) || !isVec3(t.rotationDeg) || !Number.isFinite(t.scale)) continue;
+    if (!isTransform(t)) continue;
     const zone = item.zone === 'exterior' ? item.zone : undefined;
     out.set(item.id, {
       id: item.id,
       assetId: item.assetId,
       label: typeof item.label === 'string' ? item.label : '',
       transform: clampTransform(t, zone),
+      ...(isTransform(item.initialTransform) && { initialTransform: clampTransform(item.initialTransform, zone) }),
       visible: item.visible !== false,
       ...(zone && { zone }),
     });
@@ -135,14 +140,28 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
         : i,
     );
   }
-  if (savedVersion < 3) {
+  if (savedVersion < 5) {
     const onShelf = out.placed.filter(isOnRearShelf);
     const [firstX] = REAR_SHELF.spotsX;
-    const former = onShelf.find((i) => i.transform.position[0] === FORMER_FIRST_SPOT_X);
+    const former = onShelf.find((i) => FORMER_FIRST_SPOTS_X.includes(i.transform.position[0]));
     if (former && onShelf.every((i) => Math.abs(i.transform.position[0] - firstX) >= 0.25)) {
-      const [, y, z] = former.transform.position;
-      former.transform = { ...former.transform, position: [firstX, y, z] };
+      const toFirst = (t: AssetTransform): AssetTransform => ({ ...t, position: [firstX, t.position[1], t.position[2]] });
+      former.transform = toFirst(former.transform);
+      if (former.initialTransform) former.initialTransform = toFirst(former.initialTransform);
     }
+  }
+  if (savedVersion < 4) {
+    const enlarge = (t: AssetTransform): AssetTransform =>
+      t.scale === REAR_SHELF_ENLARGE ? { ...t, scale: REAR_SHELF_FLOWER_SCALE } : t;
+    out.placed = out.placed.map((i) =>
+      isOnRearShelf(i) && i.transform.droopDeg !== undefined
+        ? {
+            ...i,
+            transform: enlarge(i.transform),
+            ...(i.initialTransform && { initialTransform: enlarge(i.initialTransform) }),
+          }
+        : i,
+    );
   }
   if (data.exteriorBuilding && typeof data.exteriorBuilding === 'object') out.exteriorBuilding = data.exteriorBuilding;
   return out;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHADOW_PATTERN_GLSL } from './smoothShadowFilter';
 import {
   DEFAULT_CURTAIN_SPEC,
   buildVolumetricCurtainGeometryData,
@@ -396,7 +397,7 @@ void main() {`,
     side: THREE.FrontSide,
   });
 
-  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v4-blackout';
+  depthMaterial.customProgramCacheKey = () => 'classroom-curtain-depth-v5-even';
   depthMaterial.onBeforeCompile = (shader) => {
     bindCurtainWindUniforms(shader.uniforms, windUniforms);
     shader.uniforms.uCurtainBlackout = clothUniforms.uCurtainBlackout;
@@ -425,13 +426,13 @@ void main() {`,
         'void main() {',
         `varying float vCurtainThinness;
 uniform float uCurtainBlackout;
+${SHADOW_PATTERN_GLSL}
 
 void main() {`,
       )
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
-  float curtainIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   // Share of the cloth that blocks the sun (studio/curtainLight computeCurtainShadowBlock):
   // the former mix(0.64, 0.30, thinness) at 45 %, sheerer below, solid at 100 %.
   float curtainFormer = mix(0.64, 0.30, vCurtainThinness);
@@ -440,7 +441,8 @@ void main() {`,
   float shadowDensity = curtainB <= 0.45
     ? mix(curtainSheer, curtainFormer, curtainB / 0.45)
     : mix(curtainFormer, 1.0, (curtainB - 0.45) / 0.55);
-  if (curtainIgn > shadowDensity) discard;`,
+  // Even once the shadow filter has averaged it (three/smoothShadowFilter)
+  if ((shadowPatternRank(gl_FragCoord.xy) + 0.5) / 16.0 > shadowDensity) discard;`,
       );
   };
 
