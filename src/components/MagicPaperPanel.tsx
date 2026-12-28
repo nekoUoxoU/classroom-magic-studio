@@ -26,6 +26,9 @@ import {
   BLOOM_EMBER_SHARE_SCALE_MAX,
   EMBER_CANDLE_GLOW_MAX,
   EMBER_SIZE_MAX,
+  EMBER_RANGE_CM_MAX,
+  EMBER_RANGE_CM_MIN,
+  EMBER_RANGE_RADII,
   EMBER_SIZE_MIN,
   EMBER_TRAIL_MAX,
   SPARK_AMOUNT_MAX,
@@ -36,6 +39,7 @@ import { computeFineSparkCount } from '../studio/fineSparks';
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
+  computeCenterOutBurnRadius,
 } from '../studio/magicBurn';
 import type {
   MagicExportConfig,
@@ -175,6 +179,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           : '待機中';
 
   const dims = computePaperDimensions(magic.paperSize);
+  const autoEmberRangeCm = Math.round(computeCenterOutBurnRadius(magic) * dims.depth * EMBER_RANGE_RADII * 100);
   const activeEdgeMeta = PAPER_EDGE_STYLES.find(
     (s) => s.id === magic.paperEdgeStyle,
   );
@@ -1212,6 +1217,21 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
+            />
+            <NumericSlider
+              id="slider-ember-range"
+              label="火花の範囲（半径）"
+              size="md"
+              decimals={1}
+              unit="cm"
+              note={(magic.emberRangeCm ?? 0) > 0 ? undefined : `自動 約${autoEmberRangeCm}cm`}
+              defaultValue={MAGIC_DEFAULTS.emberRangeCm}
+              value={magic.emberRangeCm ?? 0}
+              min={0}
+              max={EMBER_RANGE_CM_MAX}
+              step={0.5}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ emberRangeCm: v > 0 && v < EMBER_RANGE_CM_MIN ? EMBER_RANGE_CM_MIN : v })}
             />
             <NumericSlider
               id="slider-ember-size"

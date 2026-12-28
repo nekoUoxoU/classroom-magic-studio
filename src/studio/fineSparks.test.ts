@@ -8,12 +8,14 @@ import {
   FINE_SPARKS_PER_BURST,
   fineSparkArrays,
   fineSparkBrightness,
+  fineSparkReach,
   fineSparkTemperature,
   fineSparkTrailSec,
   isFineSparkAlive,
   sanitizeFineSparkFloat,
   stepFineSparks,
 } from './fineSparks';
+import { computeEmberRangeM, EMBER_RANGE_RADII } from './magicSparks';
 import { clampMagicSettings } from './magic';
 import { DEFAULT_STUDIO_STATE } from './presets';
 import type { MagicSettings } from './types';
@@ -139,4 +141,23 @@ test('the share sets how many float; 0 leaves the thrown sparks as they were', (
   assert.equal(sanitizeFineSparkFloat(undefined), 0);
   assert.equal(sanitizeFineSparkFloat(3), 1);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberFineFloat: 0.4 }).emberFineFloat, 0.4);
+});
+
+test('the range setting widens and narrows both thrown and floating sparks', () => {
+  const typicalReach = (rangeCm: number, share: number) => {
+    const f = { ...field, radius: computeEmberRangeM(rangeCm, 0.1296) / EMBER_RANGE_RADII };
+    const p = createFineSparkPool();
+    emitFineSparks(p, 150, origin, seeded(), f.radius * 0.45, 0, share, fineSparkReach(f));
+    for (let k = 0; k < 30; k++) stepFineSparks(p, 1 / 60, f, desk);
+    const r: number[] = [];
+    for (let i = 0; i < p.capacity; i++) {
+      if (isFineSparkAlive(p, i)) r.push(Math.hypot(p.pos[i * 3], p.pos[i * 3 + 2]));
+    }
+    return r.sort((a, b) => a - b)[Math.floor(r.length * 0.8)];
+  };
+  assert.ok(Math.abs(fineSparkReach({ radius: computeEmberRangeM(0, 0.1296) / EMBER_RANGE_RADII }) - 1) < 1e-6);
+  for (const share of [0, 1]) {
+    const [small, auto, wide] = [5, 0, 35].map((cm) => typicalReach(cm, share));
+    assert.ok(small < 0.09 && small < auto * 0.7 && wide > auto * 1.3, `${share}: ${small} ${auto} ${wide}`);
+  }
 });

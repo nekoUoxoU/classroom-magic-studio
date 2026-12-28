@@ -64,6 +64,23 @@ export function sanitizeEmberSize(value: number | undefined): number {
   return clamp(value, EMBER_SIZE_MIN, EMBER_SIZE_MAX);
 }
 
+/** Swarm range (radius, cm): 0 = auto (follows the magic circle), else 3 - 40 cm. */
+export const EMBER_RANGE_CM_MIN = 3;
+export const EMBER_RANGE_CM_MAX = 40;
+export function sanitizeEmberRangeCm(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return clamp(value, EMBER_RANGE_CM_MIN, EMBER_RANGE_CM_MAX);
+}
+
+/**
+ * Radius (m) the embers roam within: the set range, or (auto) the circle radius x
+ * EMBER_RANGE_RADII. Shared by every spark style so one setting moves them all.
+ */
+export function computeEmberRangeM(rangeCm: number | undefined, circleRadiusM: number): number {
+  const cm = sanitizeEmberRangeCm(rangeCm);
+  return cm > 0 ? cm / 100 : circleRadiusM * EMBER_RANGE_RADII;
+}
+
 /** Motion-trail length multiplier (0 = none, default 1, up to 2). */
 export const EMBER_TRAIL_MAX = 2;
 export function sanitizeEmberTrail(value: number | undefined): number {
