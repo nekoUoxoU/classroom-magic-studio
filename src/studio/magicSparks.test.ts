@@ -297,3 +297,15 @@ test('bloom ember share can reach 100% at any spark amount', async () => {
   }
   assert.equal(m.sanitizeBloomEmberShareScale(9), 5);
 });
+
+test('streak sparks fly faster and burn out sooner', async () => {
+  const m = await import('./magicSparks');
+  const a = createSparkPool();
+  const b = createSparkPool();
+  m.emitSparkBurst(a, 50, { x: 0, y: 0, z: 0 }, lcg(3));
+  m.emitSparkBurst(b, 50, { x: 0, y: 0, z: 0 }, lcg(3), 0.015, 0, m.STREAK_SPARK_MOTION);
+  for (let i = 0; i < 50; i++) {
+    assert.ok(Math.abs(b.life[i] - a.life[i] * 0.45) < 1e-6);
+    assert.ok(Math.abs(b.vel[i * 3] - a.vel[i * 3] * 1.7) < 1e-6);
+  }
+});

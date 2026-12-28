@@ -269,6 +269,8 @@ export function emitSparkBurst(
   spreadRadius = 0.015,
   /** Births spread over this many seconds (each ember waits a random part of it). */
   stagger = 0,
+  /** Faster, shorter-lived embers (streak sparks); default = normal embers. */
+  motion: { speedScale: number; lifeScale: number } = { speedScale: 1, lifeScale: 1 },
 ): void {
   const n = Math.min(pool.capacity, Math.max(0, Math.floor(count)));
   for (const i of pickSlots(pool, n)) {
@@ -278,12 +280,12 @@ export function emitSparkBurst(
     pool.pos[i * 3 + 1] = origin.y + random() * 0.004;
     pool.pos[i * 3 + 2] = origin.z + Math.sin(a) * r;
     const dir = a + (random() - 0.5) * 0.9;
-    const speed = 0.04 + Math.pow(random(), 1.4) * 0.16;
+    const speed = (0.04 + Math.pow(random(), 1.4) * 0.16) * motion.speedScale;
     pool.vel[i * 3] = Math.cos(dir) * speed;
     pool.vel[i * 3 + 1] = 0.03 + random() * 0.1;
     pool.vel[i * 3 + 2] = Math.sin(dir) * speed;
     pool.age[i] = stagger > 0 ? -random() * stagger : 0;
-    pool.life[i] = EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC);
+    pool.life[i] = (EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC)) * motion.lifeScale;
     pool.seed[i] = random();
     // Size: mostly small, ~1 in 10 large.
     const big = random() < 0.1;
@@ -427,6 +429,9 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
  * Brightness at normalised age 0..1: soft rise, long smooth fade, and a per-ember twinkle
  * (two slow-ish sines, so it shimmers rather than strobes).
  */
+/** Streak sparks fly out faster and burn out sooner (like a short, bright burst). */
+export const STREAK_SPARK_MOTION = { speedScale: 1.7, lifeScale: 0.45 } as const;
+
 /** Seconds an ember takes to fade in after its birth. */
 export const EMBER_FADE_IN_SEC = 0.3;
 /** Embers of one burst are born over this many seconds, not all at once. */

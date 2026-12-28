@@ -64,6 +64,7 @@ import {
   sanitizeEmberSize,
   EMBER_BIRTH_SPREAD_RADII,
   EMBER_BIRTH_STAGGER_SEC,
+  STREAK_SPARK_MOTION,
   sanitizeEmberCandleGlow,
   computeEmberCandleGlowLevel,
   BLOOM_EMBER_BRIGHTNESS_DEFAULT,
@@ -860,6 +861,7 @@ export class RitualPaperRig {
         uHotCore: { value: BLOOM_EMBER_BRIGHTNESS_DEFAULT },
         uHotGlow: { value: computeBloomEmberGlowBoost(undefined) },
         uTrail: { value: 1 },
+        uStreak: { value: 0 },
         uSizeScale: { value: 1 },
         uSeparation: { value: EMBER_SEPARATION },
         uRim: { value: 1 },
@@ -967,6 +969,7 @@ export class RitualPaperRig {
       this.random,
       settings.emberSpreadEnabled === false ? 0.015 : Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII),
       settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC,
+      settings.emberStreakEnabled === true ? STREAK_SPARK_MOTION : undefined,
     );
   }
 
@@ -1087,7 +1090,10 @@ export class RitualPaperRig {
     this.emberMaterial.uniforms.uRim.value = settings.emberRimEnabled === false ? 0 : 1;
     this.emberMaterial.uniforms.uSizeScale.value = sanitizeEmberSize(settings.emberSize);
     this.emberMaterial.uniforms.uTrail.value = sanitizeEmberTrail(settings.emberTrail);
-    this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false ? 0 : 1;
+    const streak = settings.emberStreakEnabled === true;
+    this.emberMaterial.uniforms.uStreak.value = streak ? 1 : 0;
+    // Streak sparks are drawn crisp: no bokeh discs.
+    this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false || streak ? 0 : 1;
     (this.emberMaterial.uniforms.uCentre.value as THREE.Vector3).set(pivot.x, this.emberField.floorY + 0.02, pivot.z);
     this.emberMaterial.uniforms.uHotCore.value = sanitizeBloomEmberBrightness(settings.bloomEmberBrightness);
     this.emberMaterial.uniforms.uHotGlow.value = computeBloomEmberGlowBoost(settings.bloomEmberBrightness);
@@ -1736,6 +1742,7 @@ const EMBER_VERTEX_SHADER = /* glsl */ `
 uniform float uViewportH;
 uniform float uHotShare;
 uniform float uTrail;
+uniform float uStreak;
 uniform float uSizeScale;
 uniform float uDepth;
 uniform vec3 uCentre;
@@ -1837,6 +1844,8 @@ void main() {
   // keeps its shape); slow, drifting ones have none. Screen speed in view-space m/s.
   float trail = uTrail * (1.0 - vBokeh) * smoothstep(0.03, 0.2, sp);
   vLen = 1.0 + 3.5 * trail;
+  // Streak sparks: always a short line along the motion, longer the faster it moves.
+  if (uStreak > 0.5) vLen = 1.0 + (0.35 + 0.8 * smoothstep(0.02, 0.3, sp)) * max(uTrail, 0.15);
   vec2 c = -dir * (vLen - 1.0) * qHalf;
   mv.xy += c + dir * (position.x * qHalf * vLen) + vec2(-dir.y, dir.x) * (position.y * qHalf);
   gl_Position = projectionMatrix * mv;
@@ -1861,6 +1870,7 @@ varying float vTop;
 uniform float uHotCore;
 uniform float uHotGlow;
 uniform float uSeparation;
+uniform float uStreak;
 uniform float uRim;
 uniform float uOverWaxBoost;
 varying float vOverWax;
@@ -1870,6 +1880,28 @@ varying float vBokeh;
 void main() {
   // Quad coords -> ember coords: x along the motion (head at 0, tail towards -), y across.
   vec2 uv = vec2(vUv.x * vLen - (vLen - 1.0), vUv.y);
+  if (uStreak > 0.5) {
+    // Streak spark: a thin, hot yellow-orange line (a motion-blurred spark) inside a red glow,
+    // mostly adding light; rounded ends, a little thinner and dimmer towards the tail.
+    float segL = 2.0 * vLen - 2.0;
+    float sx = clamp(uv.x, -segL, 0.0);
+    float ds = length(vec2(uv.x - sx, uv.y));
+    if (ds >= 1.0) discard;
+    float along = segL > 0.0 ? -sx / segL : 0.0;
+    float taper = mix(1.0, 0.6, along);
+    float w = 0.17 * taper;
+    float sCore = 1.0 - smoothstep(w * 0.55, w, ds);
+    float se = 1.0 - ds * ds;
+    float sGlow = exp(-ds * ds * 6.0) * se * se * taper;
+    float boost = 1.0 + uOverWaxBoost * vOverWax;
+    vec3 line = mix(vColor, vec3(1.0, 0.62, 0.26), 0.25) * 0.9 * mix(1.0, 0.6 * uHotCore, vHot) * boost;
+    vec3 halo = vColor * vec3(1.0, 0.3, 0.22) * 0.85 * mix(1.0, uHotGlow, vHot) * (1.0 + 0.8 * uOverWaxBoost * vOverWax);
+    vec3 sCol = halo * sGlow + line * sCore;
+    float ring = smoothstep(w, w * 1.6, ds) * (1.0 - smoothstep(w * 1.6, w * 4.0, ds));
+    float sCover = sCore * 0.35 + ring * uSeparation * vOverWax;
+    gl_FragColor = vec4(sCol * (vBright * uIntensity), min(sCover, 1.0) * min(1.0, vBright * 1.4));
+    return;
+  }
   float d2 = dot(uv, uv);
   float tailLen = 2.0 * vLen - 2.0;
   // Tail: a thin streak behind the head, fading out towards its end.

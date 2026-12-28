@@ -246,3 +246,11 @@ test('ember rim toggle: on by default, old saves read as on', () => {
   assert.equal(clampMagicSettings(old as MagicSettings, {}).emberRimEnabled, true);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRimEnabled: false }).emberRimEnabled, false);
 });
+
+test('streak sparks toggle: off by default, old saves read as off', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberStreakEnabled, false);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberStreakEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberStreakEnabled, false);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberStreakEnabled: true }).emberStreakEnabled, true);
+});
