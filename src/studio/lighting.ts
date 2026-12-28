@@ -1,4 +1,5 @@
-import type { EnvironmentSettings, LightingSettings, QualityPreset } from './types';
+import type { MorningEnvironment } from './cinematic';
+import type { LightingSettings, MorningSwitches, QualityPreset } from './types';
 import { clamp, getEnvironmentPreset } from './presets';
 
 export interface QualityTierConfig {
@@ -96,7 +97,7 @@ export function computeSunPosition(
 }
 
 export function getTimeOfDayLightingPatch(
-  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
+  environment: MorningEnvironment,
 ): Pick<
   LightingSettings,
   | 'sunIntensity'
@@ -114,6 +115,26 @@ export function getTimeOfDayLightingPatch(
     sunAzimuthDeg: preset.sunAzimuthDeg,
     volumetricColor: preset.volumetricColor,
     volumetricIntensity: preset.volumetricIntensity,
+  };
+}
+
+/**
+ * Lighting after a switch of 朝の雰囲気 was changed. Only 木漏れ日 and 光の向きも変える move the
+ * sun; otherwise it stays where it is, also when it was moved with the sliders.
+ */
+export function getMorningStyleLightingPatch(
+  environment: MorningEnvironment,
+  switched: MorningSwitches,
+): Partial<LightingSettings> {
+  const { sunElevationDeg, sunAzimuthDeg, ...light } = getTimeOfDayLightingPatch(environment);
+  const has = (key: keyof MorningSwitches) => switched[key] !== undefined;
+  const movesSun =
+    has('morningLeaves') ||
+    has('morningDawnSun') ||
+    (has('morningDawn') && environment.morningDawnSun === true);
+  return {
+    ...(has('morningDawn') || has('morningLeaves') ? light : {}),
+    ...(movesSun ? { sunElevationDeg, sunAzimuthDeg } : {}),
   };
 }
 

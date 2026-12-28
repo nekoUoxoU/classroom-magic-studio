@@ -9,8 +9,9 @@ import {
   resolveMorningStyle,
 } from './cinematic';
 import { getTimeOfDayExteriorPatch } from './exterior';
-import { clampLightingPatch, getTimeOfDayLightingPatch } from './lighting';
+import { clampLightingPatch, getMorningStyleLightingPatch, getTimeOfDayLightingPatch } from './lighting';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from './presets';
+import type { MorningSwitches } from './types';
 
 test('only the morning has a cinematic look', () => {
   for (const tod of TIME_OF_DAY_ORDER) {
@@ -52,13 +53,14 @@ test('the morning switches combine, and do nothing at other times of day', () =>
   const both = { ...morning, morningDawn: true, morningLeaves: true };
   assert.notEqual(dawn.sunColor, off.sunColor);
   assert.notEqual(leaves.sunColor, off.sunColor);
-  // Both on: dawn colours, leaf beams
-  assert.deepEqual(getEnvironmentPreset(both), dawn);
+  // Both on: dawn colours, leaf beams from the leaves' direction
+  const { sunElevationDeg, sunAzimuthDeg } = leaves;
+  assert.deepEqual(getEnvironmentPreset(both), { ...dawn, sunElevationDeg, sunAzimuthDeg });
   assert.equal(getCinematicLook(both), getCinematicLook({ ...morning, morningDawn: true }));
-  assert.deepEqual(resolveMorningStyle(both), { dawn: true, leaves: true });
+  assert.deepEqual(resolveMorningStyle(both), { dawn: true, leaves: true, rays: true, dawnSun: false });
   const day = { ...both, timeOfDay: 'day' } as const;
   assert.equal(getEnvironmentPreset(day), TIME_OF_DAY_PRESETS.day);
-  assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false });
+  assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false, rays: false, dawnSun: false });
   assert.equal(getTimeOfDayLightingPatch(both).sunColor, dawn.sunColor);
 });
 
@@ -77,15 +79,58 @@ test('the studio opens in the morning, just as if 朝 had been picked', () => {
   assert.equal(start.environment.fogDensity, TIME_OF_DAY_PRESETS.morning.fogDensity);
 });
 
-test('every morning style splits the light into rays, and contrast only runs with smoothing', () => {
+const morning = { timeOfDay: 'morning' } as const;
+
+test('the dawn only moves the sun with its own switch', () => {
+  for (const morningLeaves of [false, true]) {
+    const off = getEnvironmentPreset({ ...morning, morningLeaves });
+    const on = getEnvironmentPreset({ ...morning, morningLeaves, morningDawn: true });
+    assert.equal(on.sunElevationDeg, off.sunElevationDeg);
+    assert.equal(on.sunAzimuthDeg, off.sunAzimuthDeg);
+    const low = getEnvironmentPreset({ ...morning, morningLeaves, morningDawn: true, morningDawnSun: true });
+    assert.ok(low.sunElevationDeg < off.sunElevationDeg);
+    // Without the dawn its sun switch does nothing
+    assert.equal(getEnvironmentPreset({ ...morning, morningLeaves, morningDawnSun: true }).sunElevationDeg, off.sunElevationDeg);
+  }
+});
+
+test('morning switches only touch the sun sliders they are about', () => {
+  // A sun moved with the sliders
+  const moved = { ...DEFAULT_STUDIO_STATE.lighting, sunElevationDeg: 33, sunAzimuthDeg: 12, sunIntensity: 3 };
+  const change = (before: MorningSwitches, patch: MorningSwitches) =>
+    clampLightingPatch(moved, getMorningStyleLightingPatch({ ...morning, ...before, ...patch }, patch));
+  const base = getEnvironmentPreset(morning);
+
+  const dawn = change({}, { morningDawn: true });
+  assert.deepEqual([dawn.sunElevationDeg, dawn.sunAzimuthDeg], [33, 12]);
+  assert.notEqual(dawn.sunColor, moved.sunColor);
+
+  const low = change({ morningDawn: true }, { morningDawnSun: true });
+  assert.deepEqual([low.sunElevationDeg, low.sunAzimuthDeg, low.sunIntensity], [9, -22, 3]);
+  const back = change({ morningDawn: true, morningDawnSun: true }, { morningDawnSun: false });
+  assert.equal(back.sunElevationDeg, base.sunElevationDeg);
+  // Leaving the dawn takes its low sun along
+  assert.equal(change({ morningDawn: true, morningDawnSun: true }, { morningDawn: false }).sunElevationDeg, base.sunElevationDeg);
+
+  assert.deepEqual(change({}, { morningRays: false }), clampLightingPatch(moved, {}));
+});
+
+test('every morning style has distinct rays, which can be switched off', () => {
   assert.equal(NEUTRAL_LOOK.shaftRays, 0);
   assert.equal(NEUTRAL_LOOK.shaftContrast, 1);
   assert.equal(NEUTRAL_LOOK.shaftFalloff, 1);
+  assert.equal(NEUTRAL_LOOK.shaftAway, 1);
   for (const morningDawn of [false, true]) {
     for (const morningLeaves of [false, true]) {
-      const look = getCinematicLook({ timeOfDay: 'morning', morningDawn, morningLeaves });
-      assert.ok(look.shaftRays > 0 && look.shaftContrast > 1);
-      assert.ok(look.shaftSmooth);
+      const rays = getCinematicLook({ ...morning, morningDawn, morningLeaves });
+      const soft = getCinematicLook({ ...morning, morningDawn, morningLeaves, morningRays: false });
+      assert.ok(rays.shaftRays > 0 && rays.shaftContrast > 1);
+      assert.ok(soft.shaftRays === 0 && soft.shaftContrast === 1);
+      for (const look of [rays, soft]) {
+        // Contrast needs smoothing; only a trace is left with the sun behind the camera
+        assert.ok(look.shaftSmooth);
+        assert.ok(look.shaftAway < 0.2);
+      }
     }
   }
 });

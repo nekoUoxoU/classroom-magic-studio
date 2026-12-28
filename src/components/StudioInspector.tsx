@@ -97,6 +97,7 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  MorningSwitches,
   TimeOfDay,
   WindStrengthPreset,
   WindowSettings,
@@ -155,7 +156,7 @@ interface StudioInspectorProps {
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
   onUpdateMorningStyle: (
-    patch: Pick<StudioState['environment'], 'morningDawn' | 'morningLeaves'>,
+    patch: MorningSwitches,
   ) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
   onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
@@ -2212,12 +2213,30 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <div className="pt-2 border-t border-white/10 space-y-1">
                 <h3 className="text-xs font-semibold text-zinc-200">朝の雰囲気</h3>
                 <ToggleRow
+                  id="toggle-morning-rays"
+                  label="くっきりした光の筋"
+                  description="窓から部屋の奥まで、光の筋を何本もはっきり差し込ませます"
+                  checked={state.environment.morningRays !== false}
+                  onChange={(v) => onUpdateMorningStyle({ morningRays: v })}
+                />
+                <ToggleRow
                   id="toggle-morning-dawn"
                   label="夜明けの青と金"
                   description="陰を深い青、日差しを淡い金色にします"
                   checked={state.environment.morningDawn === true}
                   onChange={(v) => onUpdateMorningStyle({ morningDawn: v })}
                 />
+                {state.environment.morningDawn === true && (
+                  <div className="ml-3 pl-2 border-l border-white/10">
+                    <ToggleRow
+                      id="toggle-morning-dawn-sun"
+                      label="光の向きも変える"
+                      description="太陽を低くして、夜明けらしい横からの光にします"
+                      checked={state.environment.morningDawnSun === true}
+                      onChange={(v) => onUpdateMorningStyle({ morningDawnSun: v })}
+                    />
+                  </div>
+                )}
                 <ToggleRow
                   id="toggle-morning-leaves"
                   label="木漏れ日"
@@ -2226,7 +2245,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   onChange={(v) => onUpdateMorningStyle({ morningLeaves: v })}
                 />
                 <p className="text-[11px] text-zinc-400 px-1">
-                  両方オフで「朝日の光芒」、両方オンで青と金の中に細い光の筋が差します。切り替えると太陽の強さ・色・向きは標準に戻ります。
+                  「夜明けの青と金」と「木漏れ日」は、両方オフで「朝日の光芒」、両方オンで青と金の中に細い光の筋が差します。この2つを切り替えると、太陽の強さと色は標準に戻ります。「木漏れ日」は光の向きも変わります。
                 </p>
               </div>
             )}

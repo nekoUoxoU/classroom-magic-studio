@@ -397,7 +397,17 @@ export interface EnvironmentSettings {
   morningDawn?: boolean;
   /** 朝 only: 木漏れ日 (thin beams through swaying leaves; no leaf shade on surfaces). */
   morningLeaves?: boolean;
+  /** 朝 only: distinct rays reaching deep into the room. Undefined = on. */
+  morningRays?: boolean;
+  /** With morningDawn: also move the sun to a dawn position. Undefined = off. */
+  morningDawnSun?: boolean;
 }
+
+/** The switches of 朝の雰囲気. */
+export type MorningSwitches = Pick<
+  EnvironmentSettings,
+  'morningDawn' | 'morningLeaves' | 'morningRays' | 'morningDawnSun'
+>;
 
 export interface ExteriorSkySettings {
   skyColorOverride: string | null;
