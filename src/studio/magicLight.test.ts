@@ -213,3 +213,11 @@ test('ember trail, depth and candle-glow settings: defaults and clamps', () => {
   assert.equal(x.emberCandleGlow, 0);
   assert.equal(x.emberDepthEnabled, false);
 });
+
+test('ember stagger toggle: on by default, old saves read as on', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberStaggerEnabled, true);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberStaggerEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberStaggerEnabled, true);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberStaggerEnabled: false }).emberStaggerEnabled, false);
+});

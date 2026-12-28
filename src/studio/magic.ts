@@ -353,6 +353,7 @@ export function clampMagicSettings(
     emberTrail: sanitizeEmberTrail(patch.emberTrail ?? prev.emberTrail),
     emberDepthEnabled: (patch.emberDepthEnabled ?? prev.emberDepthEnabled) !== false,
     emberCandleGlow: sanitizeEmberCandleGlow(patch.emberCandleGlow ?? prev.emberCandleGlow),
+    emberStaggerEnabled: (patch.emberStaggerEnabled ?? prev.emberStaggerEnabled) !== false,
     emberPopEnabled: (patch.emberPopEnabled ?? prev.emberPopEnabled) === true,
     bloomEmberShare: sanitizeBloomEmberShareScale(patch.bloomEmberShare ?? prev.bloomEmberShare),
   };
