@@ -11,8 +11,9 @@ export const NumberField: React.FC<{
   value: number;
   min: number;
   max: number;
+  autoFocus?: boolean;
   onCommit: (value: number) => void;
-}> = ({ label, unit, value, min, max, onCommit }) => {
+}> = ({ label, unit, value, min, max, autoFocus, onCommit }) => {
   const [text, setText] = useState<string | null>(null);
   const commit = () => {
     const n = parseFloat(text ?? '');
@@ -24,6 +25,8 @@ export const NumberField: React.FC<{
       <input
         type="number"
         aria-label={label}
+        autoFocus={autoFocus}
+        onFocus={autoFocus ? (e) => e.currentTarget.select() : undefined}
         value={text ?? String(value)}
         min={min}
         max={max}
