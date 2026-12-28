@@ -35,6 +35,14 @@ export const FINE_SPARKS_PER_BURST = 150;
 /** Fall (m/s²), well below real gravity: the scene is small and should feel slowed down. */
 export const FINE_SPARK_GRAVITY = 1.5;
 export const FINE_SPARK_DRAG = 4.2;
+/** The range (circle radii, m) the throw is tuned for: the default circle's. */
+const REFERENCE_RADIUS_M = 0.1296;
+
+/** How far sparks are thrown compared with the default, from the range the swarm is given. */
+export function fineSparkReach(field: Pick<EmberField, 'radius'>): number {
+  return clamp(field.radius / REFERENCE_RADIUS_M, 0.1, 3);
+}
+
 /** Speed kept when a spark skips off the desk (up / along). */
 const BOUNCE_UP = 0.38;
 const BOUNCE_ALONG = 0.6;
@@ -159,7 +167,11 @@ export function emitFineSparks(
   spreadRadius: number,
   stagger: number,
   floatShare = 0,
+  /** From fineSparkReach: 1 = the default range. */
+  reach = 1,
 ): void {
+  // A wider range spreads them outwards more than upwards.
+  const lift = Math.min(reach, Math.sqrt(reach));
   let slot = -1;
   // Every k-th spark by share (not by chance), so even a few sparks keep the set mix.
   const share = sanitizeFineSparkFloat(floatShare);
@@ -167,7 +179,7 @@ export function emitFineSparks(
     slot = nextFree(p, slot + 1);
     if (slot < 0) return;
     if (Math.floor((k + 1) * share) > Math.floor(k * share)) {
-      emitFloating(p, slot, origin, random, spreadRadius, stagger);
+      emitFloating(p, slot, origin, random, spreadRadius, stagger, reach);
       continue;
     }
     const a = random() * Math.PI * 2;
@@ -188,9 +200,9 @@ export function emitFineSparks(
         x: origin.x + Math.cos(a) * r,
         y: origin.y + 0.001,
         z: origin.z + Math.sin(a) * r,
-        vx: Math.cos(dir) * Math.cos(rise) * speed,
-        vy: Math.sin(rise) * speed,
-        vz: Math.sin(dir) * Math.cos(rise) * speed,
+        vx: Math.cos(dir) * Math.cos(rise) * speed * reach,
+        vy: Math.sin(rise) * speed * lift,
+        vz: Math.sin(dir) * Math.cos(rise) * speed * reach,
         age: -random() * stagger,
         life: dust ? 1.3 + random() * 1.5 : 0.5 + random() * 0.75 + (lead ? 0.2 : 0),
         seed: random(),
@@ -213,11 +225,12 @@ function emitFloating(
   random: () => number,
   spreadRadius: number,
   stagger: number,
+  reach: number,
 ): void {
   const a = random() * Math.PI * 2;
   const r = Math.sqrt(random()) * spreadRadius;
   const dir = a + (random() - 0.5) * 0.9;
-  const speed = 0.08 + Math.pow(random(), 1.4) * 0.3;
+  const speed = (0.08 + Math.pow(random(), 1.4) * 0.3) * reach;
   const lead = random() < 0.085;
   writeSpark(
     p,
@@ -243,7 +256,7 @@ function emitFloating(
 }
 
 /** A spark pops: 3 - 6 thinner, shorter-lived pieces fly apart from where it is. */
-function burst(p: FineSparkPool, i: number): void {
+function burst(p: FineSparkPool, i: number, reach: number): void {
   const random = seededRandom(p.seed[i]);
   const generation = p.kind[i * 4] + 1;
   const heat = fineSparkTemperature(p, i);
@@ -258,7 +271,7 @@ function burst(p: FineSparkPool, i: number): void {
     const a = random() * Math.PI * 2;
     const y = random() * 2 - 1;
     const h = Math.sqrt(1 - y * y);
-    const speed = ((0.28 + random() * 0.42) * (floating ? 0.6 : 1)) / generation;
+    const speed = ((0.28 + random() * 0.42) * (floating ? 0.6 : 1) * Math.min(1, Math.sqrt(reach))) / generation;
     writeSpark(
       p,
       slot,
@@ -308,6 +321,7 @@ export function stepFineSparks(p: FineSparkPool, dt: number, field: EmberField, 
 const FLOAT_LIVELINESS = 1.7;
 
 function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDesk): void {
+  const reach = fineSparkReach(field);
   for (let i = 0; i < p.capacity; i++) {
     if (!isFineSparkAlive(p, i)) continue;
     p.age[i] += h;
@@ -319,7 +333,7 @@ function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDes
     }
     const popAt = p.shape[i * 4 + 3];
     if (popAt > 0 && age >= popAt) {
-      burst(p, i);
+      burst(p, i, reach);
       continue;
     }
     const o = i * 3;
@@ -330,7 +344,7 @@ function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDes
     const y = p.pos[o + 1];
     const z = p.pos[o + 2];
     // Air eddies shared by neighbours (they depend on place and time), a little per spark.
-    const eddy = dust ? 0.5 : 0.7;
+    const eddy = (dust ? 0.5 : 0.7) * Math.min(1, reach);
     let ax = eddy * (Math.sin(z * 31 + age * 3.1 + s * 0.4) + 0.5 * Math.sin(y * 57 - age * 4.3 + s));
     let ay = eddy * 0.5 * Math.sin(x * 37 + age * 2.7 + s * 0.6) - (dust ? 0.05 : FINE_SPARK_GRAVITY);
     let az = eddy * (Math.cos(x * 31 - age * 2.9 + s * 0.4) + 0.5 * Math.cos(y * 53 + age * 3.7 + s));

@@ -90,6 +90,7 @@ import {
   createFineSparkPool,
   emitFineSparks,
   fineSparkArrays,
+  fineSparkReach,
   stepFineSparks,
 } from '../studio/fineSparks';
 import type { CandleRig } from './classroomBuilder';
@@ -988,7 +989,16 @@ export class RitualPaperRig {
       settings.emberSpreadEnabled === false ? 0.015 : Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII);
     const stagger = settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC;
     if (settings.emberFineEnabled === true) {
-      emitFineSparks(this.finePool, computeFineSparkCount(settings.sparkAmount), centre, this.random, spread, stagger, settings.emberFineFloat);
+      emitFineSparks(
+        this.finePool,
+        computeFineSparkCount(settings.sparkAmount),
+        centre,
+        this.random,
+        spread,
+        stagger,
+        settings.emberFineFloat,
+        fineSparkReach(this.emberField),
+      );
       return;
     }
     emitSparkBurst(

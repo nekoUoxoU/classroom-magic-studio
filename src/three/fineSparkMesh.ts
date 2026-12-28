@@ -28,6 +28,7 @@ varying float vHalo;    // halo radius (m)
 varying float vTemp;
 varying float vBright;
 varying float vOverWax;
+varying float vTop;     // 1 = seen from straight above
 
 float overWax(vec4 mv) {
   vec4 pe = projectionMatrix * mv;
@@ -56,6 +57,7 @@ void main() {
   vTemp = iLook.y;
   vBright = iLook.z;
   vOverWax = 0.0;
+  vTop = smoothstep(0.55, 0.92, (mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)).z);
   if (vBright <= 0.002) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
@@ -104,6 +106,7 @@ varying float vHalo;
 varying float vTemp;
 varying float vBright;
 varying float vOverWax;
+varying float vTop;
 
 // Glow of cooling metal, kept off white: deep red -> red-orange -> orange -> gold.
 vec3 heatColor(float t) {
@@ -129,7 +132,10 @@ void main() {
   float temp = vTemp * (1.0 - 0.45 * s);
   float boost = 1.0 + 1.6 * vOverWax;
   vec3 col = heatColor(temp) * line * (1.0 + uHot * vTemp * vTemp) + heatColor(temp * 0.55) * glow * (1.0 + 0.25 * uHot);
-  float cover = line * 0.85 + glow * 0.35 * (1.0 - vOverWax);
+  // Over bright paper (from above) or lit wax: a soft, slightly darker ring sets the core off.
+  float sep = max(vOverWax, vTop);
+  float ring = smoothstep(core, core * 1.8, d) * (1.0 - smoothstep(core * 1.8, max(core * 5.0, vHalo * 0.6), d));
+  float cover = line * 0.85 + glow * 0.35 * (1.0 - sep) + ring * 0.45 * sep;
   gl_FragColor = vec4(col * (vBright * fade * uGain * boost), min(cover, 1.0) * min(1.0, vBright * 1.5) * fade);
 }
 `;
