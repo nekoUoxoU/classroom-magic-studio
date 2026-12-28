@@ -230,3 +230,11 @@ test('ember size: default 1, clamped 0.3 - 3', () => {
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSize: 9 }).emberSize, 3);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSize: 0 }).emberSize, 0.3);
 });
+
+test('ember spread toggle: on by default, old saves read as on', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberSpreadEnabled, true);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberSpreadEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberSpreadEnabled, true);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSpreadEnabled: false }).emberSpreadEnabled, false);
+});
