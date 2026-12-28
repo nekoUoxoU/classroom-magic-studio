@@ -8,8 +8,9 @@ import {
   resolveCinemaCamera,
   resolveMorningStyle,
 } from './cinematic';
-import { getTimeOfDayLightingPatch } from './lighting';
+import { clampLightingPatch, getMorningStyleLightingPatch, getTimeOfDayLightingPatch } from './lighting';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from './presets';
+import type { MorningSwitches } from './types';
 
 test('only the morning has a cinematic look', () => {
   for (const tod of TIME_OF_DAY_ORDER) {
@@ -51,12 +52,98 @@ test('the morning switches combine, and do nothing at other times of day', () =>
   const both = { ...morning, morningDawn: true, morningLeaves: true };
   assert.notEqual(dawn.sunColor, off.sunColor);
   assert.notEqual(leaves.sunColor, off.sunColor);
-  // Both on: dawn colours, leaf beams
-  assert.deepEqual(getEnvironmentPreset(both), dawn);
+  // Both on: dawn colours, leaf beams from the leaves' direction
+  const { sunElevationDeg, sunAzimuthDeg } = leaves;
+  assert.deepEqual(getEnvironmentPreset(both), { ...dawn, sunElevationDeg, sunAzimuthDeg });
   assert.equal(getCinematicLook(both), getCinematicLook({ ...morning, morningDawn: true }));
-  assert.deepEqual(resolveMorningStyle(both), { dawn: true, leaves: true });
+  assert.deepEqual(resolveMorningStyle(both), { dawn: true, leaves: true, rays: 1, dawnSun: 0 });
   const day = { ...both, timeOfDay: 'day' } as const;
   assert.equal(getEnvironmentPreset(day), TIME_OF_DAY_PRESETS.day);
-  assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false });
+  assert.deepEqual(resolveMorningStyle(day), { dawn: false, leaves: false, rays: 0, dawnSun: 0 });
   assert.equal(getTimeOfDayLightingPatch(both).sunColor, dawn.sunColor);
+});
+
+const morning = { timeOfDay: 'morning' } as const;
+
+test('the dawn only moves the sun with its own switch', () => {
+  for (const morningLeaves of [false, true]) {
+    const off = getEnvironmentPreset({ ...morning, morningLeaves });
+    const on = getEnvironmentPreset({ ...morning, morningLeaves, morningDawn: true });
+    assert.equal(on.sunElevationDeg, off.sunElevationDeg);
+    assert.equal(on.sunAzimuthDeg, off.sunAzimuthDeg);
+    const low = getEnvironmentPreset({ ...morning, morningLeaves, morningDawn: true, morningDawnSun: true });
+    assert.ok(low.sunElevationDeg < off.sunElevationDeg);
+    // Without the dawn its sun switch does nothing
+    assert.equal(getEnvironmentPreset({ ...morning, morningLeaves, morningDawnSun: true }).sunElevationDeg, off.sunElevationDeg);
+  }
+});
+
+test('morning switches only touch the sun sliders they are about', () => {
+  // A sun moved with the sliders
+  const moved = { ...DEFAULT_STUDIO_STATE.lighting, sunElevationDeg: 33, sunAzimuthDeg: 12, sunIntensity: 3 };
+  const change = (before: MorningSwitches, patch: MorningSwitches) =>
+    clampLightingPatch(moved, getMorningStyleLightingPatch({ ...morning, ...before, ...patch }, patch));
+  const base = getEnvironmentPreset(morning);
+
+  const dawn = change({}, { morningDawn: true });
+  assert.deepEqual([dawn.sunElevationDeg, dawn.sunAzimuthDeg], [33, 12]);
+  assert.notEqual(dawn.sunColor, moved.sunColor);
+
+  const low = change({ morningDawn: true }, { morningDawnSun: true });
+  assert.deepEqual([low.sunElevationDeg, low.sunAzimuthDeg, low.sunIntensity], [9, -22, 3]);
+  const back = change({ morningDawn: true, morningDawnSun: true }, { morningDawnSun: false });
+  assert.equal(back.sunElevationDeg, base.sunElevationDeg);
+  // Leaving the dawn takes its low sun along
+  assert.equal(change({ morningDawn: true, morningDawnSun: true }, { morningDawn: false }).sunElevationDeg, base.sunElevationDeg);
+
+  assert.deepEqual(change({}, { morningRays: false }), clampLightingPatch(moved, {}));
+});
+
+test('every morning style has distinct rays, which can be switched off', () => {
+  assert.equal(NEUTRAL_LOOK.shaftRays, 0);
+  assert.equal(NEUTRAL_LOOK.shaftContrast, 1);
+  assert.equal(NEUTRAL_LOOK.shaftFalloff, 1);
+  assert.equal(NEUTRAL_LOOK.shaftAway, 1);
+  assert.equal(NEUTRAL_LOOK.shaftBlend, 0);
+  assert.equal(NEUTRAL_LOOK.flameGain, 1);
+  for (const morningDawn of [false, true]) {
+    for (const morningLeaves of [false, true]) {
+      const rays = getCinematicLook({ ...morning, morningDawn, morningLeaves });
+      const soft = getCinematicLook({ ...morning, morningDawn, morningLeaves, morningRays: false });
+      assert.ok(rays.shaftRays > 0 && rays.shaftContrast > 1);
+      assert.ok(soft.shaftRays === 0 && soft.shaftContrast === 1);
+      // Strong rays settle on the furniture instead of washing it out
+      assert.ok(rays.shaftBlend === 1 && soft.shaftBlend === 0);
+      for (const look of [rays, soft]) {
+        // Contrast needs smoothing; only a trace is left with the sun behind the camera
+        assert.ok(look.shaftSmooth);
+        assert.ok(look.shaftAway < 0.2);
+      }
+    }
+  }
+});
+
+test('the amounts grade the rays and the turn of the sun', () => {
+  const looks = [0.1, 0.5, 1, 1.5, 2].map((morningRaysAmount) => getCinematicLook({ ...morning, morningRaysAmount }));
+  for (let i = 1; i < looks.length; i++) {
+    assert.ok(looks[i].shaftGain > looks[i - 1].shaftGain);
+    assert.ok(looks[i].shaftContrast > looks[i - 1].shaftContrast);
+    assert.ok(looks[i].shaftFalloff < looks[i - 1].shaftFalloff && looks[i].shaftFalloff >= 0);
+    assert.ok(looks[i].shaftRays >= looks[i - 1].shaftRays && looks[i].shaftRays <= 1);
+  }
+  // Older and broken settings get the standard rays; the amount does not undo the switch
+  assert.equal(getCinematicLook({ ...morning, morningRaysAmount: Number.NaN }), getCinematicLook(morning));
+  assert.equal(getCinematicLook({ ...morning, morningRays: false, morningRaysAmount: 2 }).shaftRays, 0);
+
+  const dawn = { ...morning, morningDawn: true, morningDawnSun: true };
+  const elevation = (morningDawnSunAmount: number) =>
+    getEnvironmentPreset({ ...dawn, morningDawnSunAmount }).sunElevationDeg;
+  assert.deepEqual([elevation(0.5), elevation(1), elevation(9)], [12, 9, 9]);
+  // Only the turn of the sun moves it, and only while it is switched on
+  assert.deepEqual(getMorningStyleLightingPatch({ ...dawn, morningDawnSunAmount: 0.5 }, { morningDawnSunAmount: 0.5 }), {
+    sunElevationDeg: 12,
+    sunAzimuthDeg: -21,
+  });
+  assert.deepEqual(getMorningStyleLightingPatch({ ...dawn, morningDawnSun: false }, { morningDawnSunAmount: 0.5 }), {});
+  assert.deepEqual(getMorningStyleLightingPatch({ ...morning, morningRaysAmount: 0.5 }, { morningRaysAmount: 0.5 }), {});
 });

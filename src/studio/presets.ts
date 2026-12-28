@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA, resolveMorningStyle } from './cinematic';
+import { DEFAULT_CINEMA, resolveMorningStyle, type MorningEnvironment } from './cinematic';
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
 import { DEFAULT_WEATHER_SETTINGS } from './weather';
@@ -7,7 +7,6 @@ import type {
   CameraBookmark,
   CameraMode,
   CameraPose,
-  EnvironmentSettings,
   StudioState,
   TimeOfDay,
   TimeOfDayPreset,
@@ -550,12 +549,11 @@ export function normalizeFov(fov: number): number {
   return Math.round(clamp(fov, 18, 85));
 }
 
+/** Colours and strength only: the direction of the light has its own switch (DAWN_SUN). */
 const DAWN_MORNING_PRESET: Partial<TimeOfDayPreset> = {
   fogColor: '#8fa6cc',
   sunColor: '#ffb78a',
   sunIntensity: 5,
-  sunElevationDeg: 9,
-  sunAzimuthDeg: -22,
   volumetricColor: '#ffc6a4',
   hemiSkyColor: '#4f86d8',
   hemiGroundColor: '#1f2a40',
@@ -566,6 +564,9 @@ const DAWN_MORNING_PRESET: Partial<TimeOfDayPreset> = {
   environmentLight: 0.085,
   shadowDarknessNote: '深い青の陰と、淡い金色の夜明けの光',
 };
+
+/** 光の向きも変える: a sun just above the horizon. */
+const DAWN_SUN = { sunElevationDeg: 9, sunAzimuthDeg: -22 };
 
 const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
   sunColor: '#ffe4be',
@@ -579,12 +580,20 @@ const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
 
 /** The light of an environment, including the switches of 朝 (see getCinematicLook). */
 export function getEnvironmentPreset(
-  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves'>,
+  environment: MorningEnvironment,
 ): TimeOfDayPreset {
   const base = TIME_OF_DAY_PRESETS[environment.timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
-  const { dawn, leaves } = resolveMorningStyle(environment);
-  if (dawn) return { ...base, ...DAWN_MORNING_PRESET };
-  return leaves ? { ...base, ...LEAFY_MORNING_PRESET } : base;
+  const { dawn, leaves, dawnSun } = resolveMorningStyle(environment);
+  const style = leaves ? { ...base, ...LEAFY_MORNING_PRESET } : base;
+  if (!dawn) return style;
+  const towardsDawn = (key: keyof typeof DAWN_SUN) =>
+    Math.round((style[key] + (DAWN_SUN[key] - style[key]) * dawnSun) * 10) / 10;
+  return {
+    ...style,
+    ...DAWN_MORNING_PRESET,
+    sunElevationDeg: towardsDawn('sunElevationDeg'),
+    sunAzimuthDeg: towardsDawn('sunAzimuthDeg'),
+  };
 }
 
 /**

@@ -12,6 +12,8 @@ import { QUALITY_CONFIGS } from '../studio/lighting';
 import { NEUTRAL_LOOK, type CinemaCamera, type CinematicLook } from '../studio/cinematic';
 import type { LightingSettings } from '../studio/types';
 import { DepthOfFieldPass } from './DepthOfFieldPass';
+import { FlameMask } from './FlameMask';
+import type { VolumetricRig } from './VolumetricRig';
 
 /**
  * Renders the 3D scene into a dedicated beauty target with its own DepthTexture,
@@ -24,6 +26,9 @@ class SceneBeautyPass extends Pass {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly copyMaterial: THREE.ShaderMaterial;
   private readonly copyQuad: FullScreenQuad;
+  /** Left out of the scene image, because it is drawn later. */
+  public skipped: THREE.Object3D | null = null;
+  public readonly flameMask = new FlameMask();
 
   constructor(
     scene: THREE.Scene,
@@ -60,6 +65,7 @@ class SceneBeautyPass extends Pass {
 
   public override setSize(width: number, height: number): void {
     this.beautyRT.setSize(width, height);
+    this.flameMask.setSize(width, height);
   }
 
   /**
@@ -82,7 +88,11 @@ class SceneBeautyPass extends Pass {
     renderer.autoClear = true;
     renderer.setRenderTarget(this.beautyRT);
     renderer.clear();
+    const skipped = this.skipped?.visible ? this.skipped : null;
+    if (skipped) skipped.visible = false;
     renderer.render(this.scene, this.camera);
+    if (skipped) skipped.visible = true;
+    this.flameMask.render(renderer, this.camera);
     renderer.autoClear = oldAutoClear;
 
     this.copyMaterial.uniforms.tDiffuse.value = this.beautyRT.texture;
@@ -96,6 +106,7 @@ class SceneBeautyPass extends Pass {
   }
 
   public override dispose(): void {
+    this.flameMask.dispose();
     this.beautyRT.depthTexture?.dispose();
     this.beautyRT.dispose();
     this.copyMaterial.dispose();
@@ -112,6 +123,38 @@ class SafeGTAOPass extends GTAOPass {
   private resolutionScale = 1;
   private fullWidth = 1;
   private fullHeight = 1;
+
+  /**
+   * AO is multiplied onto the finished image, where a flame already stands in front of the
+   * corner that is shaded: without this the flame turned dim and greenish there.
+   */
+  public keepOffFlames(flames: THREE.Texture, depth: THREE.DepthTexture, camera: THREE.PerspectiveCamera): void {
+    Object.assign(this.blendMaterial.uniforms, {
+      tFlames: { value: flames },
+      tSceneDepth: { value: depth },
+      uDepthRange: { value: new THREE.Vector2(camera.near, camera.far) },
+    });
+    this.blendMaterial.fragmentShader = /* glsl */ `
+      uniform float intensity;
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tFlames;
+      uniform highp sampler2D tSceneDepth;
+      uniform vec2 uDepthRange;
+      varying vec2 vUv;
+      void main() {
+        vec4 texel = texture2D(tDiffuse, vUv);
+        float shade = intensity;
+        vec2 flame = texture2D(tFlames, vUv).rg; // coverage, coverage x distance
+        if (flame.r > 0.0) {
+          float z = texture2D(tSceneDepth, vUv).x * 2.0 - 1.0;
+          float behind = 2.0 * uDepthRange.x * uDepthRange.y
+            / (uDepthRange.y + uDepthRange.x - z * (uDepthRange.y - uDepthRange.x));
+          if (flame.g < behind * flame.r) shade *= 1.0 - smoothstep(0.0, 0.5, flame.r);
+        }
+        gl_FragColor = vec4(mix(vec3(1.0), texel.rgb, shade), texel.a);
+      }
+    `;
+  }
 
   public override setSize(width: number, height: number): void {
     this.fullWidth = width;
@@ -228,6 +271,9 @@ class VolumetricScatteringPass extends Pass {
         uScatterOnly: { value: 0.0 },
         uPhase: { value: new THREE.Vector3(0.11, 1.85, 0.62) },
         uShaftGain: { value: 1.0 },
+        uShaftFalloff: { value: 1.0 },
+        uShaftRays: { value: 0.0 },
+        uShaftAway: { value: 1.0 },
         uKnee: { value: 0.0 },
         tLeafMask: { value: null },
         uLeafMask: { value: 0.0 },
@@ -271,11 +317,16 @@ class VolumetricScatteringPass extends Pass {
         uniform float uVolDensity;
         uniform float uSteps;
         uniform float uTime;
-        // 1: write only the shafts (low-resolution target); 0: base + shafts in one go.
+        // 1: write only the shafts (low-resolution target); 0: base + shafts in one go;
+        // 2: write the unfinished beam level, strength and distance, for the
+        // smoothing composite.
         uniform float uScatterOnly;
         // Phase function of the haze: floor, forward peak, anisotropy.
         uniform vec3 uPhase;
         uniform float uShaftGain;
+        uniform float uShaftFalloff;
+        uniform float uShaftRays;
+        uniform float uShaftAway;
         uniform float uKnee;
 
         ${HIGHLIGHT_KNEE_GLSL}
@@ -299,6 +350,17 @@ class VolumetricScatteringPass extends Pass {
           float g2 = g * g;
           float denom = max(0.05, 1.0 + g2 - 2.0 * g * cosTheta);
           return (1.0 - g2) / (4.0 * 3.14159265 * pow(denom, 1.5));
+        }
+
+        // Uneven light across the sun's direction, constant along it: soft parallel rays that
+        // drift very slowly. Averages about 1, so the overall strength stays the same.
+        float sunRays(vec3 p, vec3 across, vec3 up) {
+          float a = dot(p, across);
+          float b = dot(p, up);
+          float w = sin(a * 9.0 + 1.7 * sin(b * 2.3 + uTime * 0.05) + uTime * 0.04)
+            + 0.7 * sin(a * 16.7 - b * 3.1 + 2.0 - uTime * 0.03);
+          float ray = smoothstep(-0.5, 1.3, w);
+          return mix(1.0, ray * 2.4, uShaftRays);
         }
 
         void main() {
@@ -340,7 +402,12 @@ class VolumetricScatteringPass extends Pass {
 
           float cosTheta = dot(rayDir, normalize(uSunDir));
           float phase = (uPhase.x + henyeyGreenstein(cosTheta, uPhase.z) * uPhase.y) * uShaftGain;
+          // Full towards the sun and sideways, thinning out once it is behind the viewer
+          if (uShaftAway < 1.0) phase *= mix(uShaftAway, 1.0, smoothstep(-0.4, 0.15, cosTheta));
           float jitter = interleavedGradientNoise(gl_FragCoord.xy);
+
+          vec3 sunAcross = normalize(cross(uSunDir, vec3(0.0, 1.0, 0.0)) + vec3(0.0, 0.0, 1e-5));
+          vec3 sunUp = cross(sunAcross, normalize(uSunDir));
 
           float accum = 0.0;
           int maxSteps = int(uSteps);
@@ -366,13 +433,21 @@ class VolumetricScatteringPass extends Pass {
             #endif
 
             float distFromWindow = max(0.0, p.x + 4.9);
-            float atten = exp(-distFromWindow * 0.18 * (0.55 + 0.45 * uVolDensity));
+            float atten = exp(-distFromWindow * 0.18 * uShaftFalloff * (0.55 + 0.45 * uVolDensity));
             float haze = 0.88 + 0.12 * sin(p.z * 1.45 + uTime * 0.22) * cos(p.y * 1.75 - uTime * 0.16);
+            if (uShaftRays > 0.0) lit *= sunRays(p, sunAcross, sunUp);
             accum += lit * atten * haze;
           }
 
           float pathWeight = clamp((tStop - tStart) * 0.15, 0.0, 0.92);
-          float scatter = (accum / uSteps) * pathWeight * phase * uVolIntensity * (0.5 + 0.45 * uVolDensity);
+          float beam = accum / uSteps;
+          float strength = pathWeight * phase * uVolIntensity * (0.5 + 0.45 * uVolDensity);
+          if (uScatterOnly > 1.5) {
+            // Still dithered: the composite averages it before adding contrast
+            gl_FragColor = vec4(beam, strength, -viewPos.z, 1.0);
+            return;
+          }
+          float scatter = beam * strength;
           scatter = scatter / (1.0 + scatter * 0.85);
 
           gl_FragColor = vec4(base.rgb + uVolColor * scatter, uScatterOnly > 0.5 ? 1.0 : base.a);
@@ -396,7 +471,10 @@ class VolumetricScatteringPass extends Pass {
         tDepth: { value: null },
         uTexel: { value: new THREE.Vector2() },
         uSmooth: { value: 0 },
+        uShaftContrast: { value: 1 },
+        uVolColor: { value: new THREE.Color() },
         uKnee: { value: 0 },
+        uShaftBlend: { value: 0 },
         uDepthRange: { value: new THREE.Vector2() },
       },
       vertexShader: /* glsl */ `
@@ -413,8 +491,11 @@ class VolumetricScatteringPass extends Pass {
         uniform highp sampler2D tDepth;
         uniform vec2 uTexel;
         uniform float uSmooth;
+        uniform float uShaftContrast;
+        uniform vec3 uVolColor;
         uniform float uKnee;
         uniform vec2 uDepthRange;
+        uniform float uShaftBlend;
 
         ${HIGHLIGHT_KNEE_GLSL}
 
@@ -427,22 +508,43 @@ class VolumetricScatteringPass extends Pass {
         // Averages the ray-march dither away without smearing shafts across object edges.
         vec3 smoothScatter() {
           float d0 = viewDistance(vUv);
-          vec3 sum = vec3(0.0);
+          vec2 sum = vec2(0.0);
           float weight = 0.0;
-          for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
+          for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
               vec2 uv = vUv + vec2(float(x), float(y)) * uTexel;
-              float w = exp(-abs(viewDistance(uv) - d0) / (0.05 * d0)) + 0.002;
-              sum += texture2D(tScatter, uv).rgb * w;
+              vec3 s = texture2D(tScatter, uv).rgb;
+              float w = (exp(-abs(s.z - d0) / (0.05 * d0)) + 0.002) * float((3 - abs(x)) * (3 - abs(y)));
+              sum += s.xy * w;
               weight += w;
             }
           }
-          return sum / weight;
+          vec2 beam = sum / weight;
+          // Beams stand out against the haze between them; the mid level keeps its strength
+          float scatter = 0.25 * pow(max(beam.x, 0.0) / 0.25, uShaftContrast) * beam.y;
+          return uVolColor * (scatter / (1.0 + scatter * 0.85));
+        }
+
+        // Added as they are, shafts wash sunlit furniture out to white. Over what is already
+        // bright they add less and take on its colour, and what is near stays clear of haze.
+        vec3 settleOnSurface(vec3 shaft, vec3 surface, float distance) {
+          float level = dot(surface, vec3(0.2126, 0.7152, 0.0722));
+          float peak = max(max(surface.r, surface.g), max(surface.b, 1e-4));
+          float seen = level / (level + 0.06); // dark surfaces show the haze in its own colour
+          shaft *= mix(vec3(1.0), pow(surface / peak, vec3(0.8)), seen) / (1.0 + level * 2.5);
+          shaft /= 1.0 + dot(shaft, vec3(0.333)) * 0.5 * seen;
+          return shaft * mix(0.3, 1.0, smoothstep(1.0, 8.0, distance));
         }
 
         void main() {
           vec4 base = rollOffHighlights(texture2D(tDiffuse, vUv), uKnee);
           vec3 scatter = uSmooth > 0.5 ? smoothScatter() : texture2D(tScatter, vUv).rgb;
+          if (uShaftBlend > 0.0) {
+            float distance = viewDistance(vUv);
+            // The view through the windows keeps its full glare
+            float indoors = 1.0 - smoothstep(10.0, 14.0, distance);
+            scatter = mix(scatter, settleOnSurface(scatter, base.rgb, distance), uShaftBlend * indoors);
+          }
           gl_FragColor = vec4(base.rgb + scatter, base.a);
         }
       `,
@@ -517,13 +619,16 @@ class VolumetricScatteringPass extends Pass {
     u.uTime.value = this.elapsedSec;
     u.uPhase.value.set(...this.look.shaftPhase);
     u.uShaftGain.value = this.look.shaftGain;
+    u.uShaftFalloff.value = this.look.shaftFalloff;
+    u.uShaftRays.value = this.look.shaftRays;
+    u.uShaftAway.value = this.look.shaftAway;
     u.uKnee.value = this.look.highlightKnee;
     u.tLeafMask.value = this.leafMask;
     u.uLeafMask.value = this.leafMask ? 1 : 0;
 
     if (this.resolutionScale < 1 || this.look.shaftSmooth) {
       // Shafts alone at low resolution, then added to the full-resolution image.
-      u.uScatterOnly.value = 1;
+      u.uScatterOnly.value = this.look.shaftSmooth ? 2 : 1;
       renderer.setRenderTarget(this.scatterRT);
       this.fsQuad.render(renderer);
       u.uScatterOnly.value = 0;
@@ -533,6 +638,9 @@ class VolumetricScatteringPass extends Pass {
       cu.tDepth.value = this.beautyPass.depthTexture;
       cu.uTexel.value.set(1 / this.scatterRT.width, 1 / this.scatterRT.height);
       cu.uSmooth.value = this.look.shaftSmooth ? 1 : 0;
+      cu.uShaftContrast.value = this.look.shaftContrast;
+      cu.uShaftBlend.value = this.look.shaftBlend;
+      cu.uVolColor.value.copy(this.volumetricColor);
       cu.uKnee.value = this.look.highlightKnee;
       cu.uDepthRange.value.set(this.camera.near, this.camera.far);
       if (this.renderToScreen) {
@@ -690,6 +798,7 @@ export class PostProcessPipeline {
   private readonly gtaoPass: SafeGTAOPass;
   private readonly volumetricPass: VolumetricScatteringPass;
   private readonly dofPass: DepthOfFieldPass;
+  private dust: VolumetricRig | null = null;
   private readonly filterPass: ShaderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
@@ -733,6 +842,7 @@ export class PostProcessPipeline {
     this.gtaoPass.gtaoMaterial.fragmentShader = withSmallPropReach(this.gtaoPass.gtaoMaterial.fragmentShader);
     this.gtaoPass.output = GTAOPass.OUTPUT.Default;
     this.gtaoPass.blendIntensity = 0.95;
+    this.gtaoPass.keepOffFlames(this.beautyPass.flameMask.texture, this.beautyPass.depthTexture, camera);
     this.composer.addPass(this.gtaoPass);
 
     this.volumetricPass = new VolumetricScatteringPass(
@@ -742,7 +852,7 @@ export class PostProcessPipeline {
     );
     this.composer.addPass(this.volumetricPass);
 
-    this.dofPass = new DepthOfFieldPass(camera, () => this.beautyPass.depthTexture);
+    this.dofPass = new DepthOfFieldPass(camera, () => this.beautyPass.depthTexture, this.beautyPass.flameMask);
     this.dofPass.enabled = false;
     this.composer.addPass(this.dofPass);
 
@@ -782,8 +892,20 @@ export class PostProcessPipeline {
   }
 
   /** What the cinema camera keeps sharp (see DepthOfFieldPass.setFocus). */
-  public setFocus(distance: number, flames: readonly THREE.Vector4[]): void {
-    this.dofPass.setFocus(distance, flames);
+  public setFocus(distance: number): void {
+    this.dofPass.setFocus(distance);
+  }
+
+  /** The dust in the light: kept out of the lens blur, which would swell it to large discs. */
+  public setDust(dust: VolumetricRig): void {
+    this.dust = dust;
+    this.dofPass.afterBlur = (renderer, camera, target) =>
+      dust.drawAfterScene(renderer, camera, target, this.beautyPass.depthTexture);
+  }
+
+  /** The candle flames, which write no depth (see FlameMask). */
+  public setFlames(flames: Parameters<FlameMask['setFlames']>[0]): void {
+    this.beautyPass.flameMask.setFlames(flames);
   }
 
   public setCameraFilter(filter: {
@@ -841,6 +963,7 @@ export class PostProcessPipeline {
 
     // 2.5 Cinema camera: lens blur
     this.dofPass.enabled = cinema.enabled && cinema.blur > 0.005;
+    this.beautyPass.skipped = this.dofPass.enabled ? (this.dust?.points ?? null) : null;
     this.dofPass.maxRadius = cinema.blur * 0.036;
 
     // 3. Selective HDR Bloom
