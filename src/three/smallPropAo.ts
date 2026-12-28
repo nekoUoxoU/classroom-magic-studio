@@ -10,8 +10,10 @@ import { registerCurtainAoNormalMaterial, unregisterCurtainAoNormalMaterial } fr
  * keeps the soft contact shadow where they stand.
  */
 
-/** Props up to this size (metres, longest side) get the short AO reach. */
+/** Models up to this size as imported (metres, longest side) count as small props. */
 export const SMALL_PROP_MAX_SIZE = 0.6;
+/** Small props keep the short AO reach up to this size in the classroom. */
+export const SMALL_PROP_MAX_PLACED_SIZE = 1.2;
 /** Full strength up to `near`, none from `far` on (metres). */
 const REACH = { near: 0.06, far: 0.12 };
 

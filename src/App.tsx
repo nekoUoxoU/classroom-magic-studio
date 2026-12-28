@@ -569,11 +569,13 @@ export default function App() {
 
   const handleSelectTimeOfDay = useCallback((tod: TimeOfDay) => {
     const preset = TIME_OF_DAY_PRESETS[tod];
-    const lightingPatch = getTimeOfDayLightingPatch(tod);
     setState((prev) => ({
       ...prev,
       scene: curtainsForTimeOfDay(prev.scene, prev.environment.timeOfDay, tod),
-      lighting: clampLightingPatch(prev.lighting, lightingPatch),
+      lighting: clampLightingPatch(
+        prev.lighting,
+        getTimeOfDayLightingPatch({ ...prev.environment, timeOfDay: tod }),
+      ),
       environment: {
         ...prev.environment,
         timeOfDay: tod,
@@ -582,6 +584,24 @@ export default function App() {
       exterior: getTimeOfDayExteriorPatch(tod, prev.exterior),
     }));
   }, []);
+
+  /** Switches 夜明けの青と金 / 木漏れ日; like choosing a time of day, this sets the sun sliders. */
+  const handleUpdateMorningStyle = useCallback(
+    (patch: Pick<StudioState['environment'], 'morningDawn' | 'morningLeaves'>) => {
+      setState((prev) => {
+        const environment = { ...prev.environment, ...patch };
+        return {
+          ...prev,
+          environment,
+          lighting:
+            environment.timeOfDay === 'morning'
+              ? clampLightingPatch(prev.lighting, getTimeOfDayLightingPatch(environment))
+              : prev.lighting,
+        };
+      });
+    },
+    [],
+  );
 
   const handleUpdateExterior = useCallback(
     (patch: {
@@ -973,7 +993,7 @@ export default function App() {
           tweaks: modelTweaks,
           exteriorBuilding: exteriorBuildingSettings,
           placed: placedInstances,
-          placedVersion: 3,
+          placedVersion: 5,
         },
         (id) => assets.some((a) => a.id === id),
       ),
@@ -1522,6 +1542,7 @@ export default function App() {
         onExportMagicAnimation={handleExportMagicAnimation}
         onCancelMagicExport={handleCancelMagicExport}
         onErrorNotice={(msg) => setNotice(msg)}
+        onUpdateMorningStyle={handleUpdateMorningStyle}
         onUpdateEnvironment={(patch) =>
           setState((prev) => ({
             ...prev,

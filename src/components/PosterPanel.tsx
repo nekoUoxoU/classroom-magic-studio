@@ -431,7 +431,7 @@ export const PosterPanel: React.FC<PosterPanelProps> = ({ posters, onChange, onF
                       地図の画像:{' '}
                       {selected.image?.type === 'uploaded'
                         ? `${selected.image.name}（${selected.image.width}×${selected.image.height}）`
-                        : '既定の地図（2048×1448）'}
+                        : '既定の地図（4096×2896）'}
                     </p>
                     <div className="flex flex-wrap gap-1">
                       <button
