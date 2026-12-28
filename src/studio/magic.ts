@@ -356,6 +356,7 @@ export function clampMagicSettings(
     emberDepthEnabled: (patch.emberDepthEnabled ?? prev.emberDepthEnabled) !== false,
     emberCandleGlow: sanitizeEmberCandleGlow(patch.emberCandleGlow ?? prev.emberCandleGlow),
     emberStreakEnabled: (patch.emberStreakEnabled ?? prev.emberStreakEnabled) === true,
+    emberFineEnabled: (patch.emberFineEnabled ?? prev.emberFineEnabled) === true,
     emberRimEnabled: (patch.emberRimEnabled ?? prev.emberRimEnabled) !== false,
     emberSpreadEnabled: (patch.emberSpreadEnabled ?? prev.emberSpreadEnabled) !== false,
     emberStaggerEnabled: (patch.emberStaggerEnabled ?? prev.emberStaggerEnabled) !== false,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { emberCandleGlowUniforms } from './emberCandleGlow';
+import { FineSparkMesh } from './fineSparkMesh';
 import {
   computeCandleCornerPlacements,
   computePaperDimensions,
@@ -81,6 +82,14 @@ import {
   stepSparks,
   triggerFlash,
 } from '../studio/magicSparks';
+import {
+  computeFineSparkCount,
+  countLiveFineSparks,
+  createFineSparkPool,
+  emitFineSparks,
+  fineSparkArrays,
+  stepFineSparks,
+} from '../studio/fineSparks';
 import type { CandleRig } from './classroomBuilder';
 import {
   MAGIC_BURN_COLOR_DEFAULT,
@@ -705,6 +714,10 @@ export class RitualPaperRig {
   /** Per ember this frame: core ellipse aspect, core angle (rad). */
   private readonly emberForm: Float32Array;
   private readonly sparkPool = createSparkPool();
+  /** The alternative to the embers (emberFineEnabled). */
+  private readonly finePool = createFineSparkPool();
+  private readonly fineSparks: FineSparkMesh;
+  private readonly fineDesk = { halfWidth: 0, halfDepth: 0 };
   private flash: FlashState = IDLE_FLASH;
   /** Smoothed light level (cd). */
   private circleLightLevel = 0;
@@ -897,6 +910,11 @@ export class RitualPaperRig {
       this.emberMaterial.uniforms.uViewportH.value = Math.max(1, this.tmpViewport.w);
     };
 
+    this.fineSparks = new FineSparkMesh(this.finePool, {
+      a: this.emberMaterial.uniforms.uEmCandleA,
+      b: this.emberMaterial.uniforms.uEmCandleB,
+    });
+
     attachCandleShadowReceiver(this.paperMaterial, this.candleShadowUniforms, 'paper');
   }
 
@@ -951,6 +969,7 @@ export class RitualPaperRig {
     parent.add(this.flashHaloSprite);
     parent.add(this.flashCoreSprite);
     parent.add(this.emberMesh);
+    parent.add(this.fineSparks.mesh);
   }
 
   /**
@@ -962,13 +981,20 @@ export class RitualPaperRig {
     if (!settings.visible) return;
     this.flash = triggerFlash(this.flash, settings.flashStrength);
     const centre = this.computeCircleCentre(settings, 0.004);
+    const spread =
+      settings.emberSpreadEnabled === false ? 0.015 : Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII);
+    const stagger = settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC;
+    if (settings.emberFineEnabled === true) {
+      emitFineSparks(this.finePool, computeFineSparkCount(settings.sparkAmount), centre, this.random, spread, stagger);
+      return;
+    }
     emitSparkBurst(
       this.sparkPool,
       computeSparkBurstCount(settings.sparkAmount),
       centre,
       this.random,
-      settings.emberSpreadEnabled === false ? 0.015 : Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII),
-      settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC,
+      spread,
+      stagger,
       settings.emberStreakEnabled === true ? STREAK_SPARK_MOTION : undefined,
     );
   }
@@ -992,6 +1018,7 @@ export class RitualPaperRig {
       sinceAppearDoneSec: this.sinceAppearDoneSec,
       lastBurnStatus: this.lastBurnStatus,
       sparks: [p.pos, p.vel, p.age, p.life, p.seed, p.shape, p.color, p.axis].map((a) => a.slice()),
+      fineSparks: fineSparkArrays(this.finePool).map((a) => a.slice()),
     };
   }
 
@@ -1009,6 +1036,7 @@ export class RitualPaperRig {
     this.lastBurnStatus = s.lastBurnStatus;
     const p = this.sparkPool;
     [p.pos, p.vel, p.age, p.life, p.seed, p.shape, p.color, p.axis].forEach((a, i) => a.set(s.sparks[i]));
+    fineSparkArrays(this.finePool).forEach((a, i) => a.set(s.fineSparks[i]));
     this.pushBurnUniforms();
   }
 
@@ -1027,6 +1055,7 @@ export class RitualPaperRig {
     this.sinceAppearDoneSec = Number.POSITIVE_INFINITY;
     this.lastBurnStatus = this.burnRuntime.status;
     this.sparkPool.life.fill(0);
+    this.finePool.life.fill(0);
     this.pushBurnUniforms();
   }
 
@@ -1035,7 +1064,7 @@ export class RitualPaperRig {
   }
 
   public countLiveSparks(): number {
-    return countLiveSparks(this.sparkPool);
+    return countLiveSparks(this.sparkPool) + countLiveFineSparks(this.finePool);
   }
 
   /** Current circle light (cd), for checks. */
@@ -1085,6 +1114,15 @@ export class RitualPaperRig {
     this.emberField.radius = circleRadius;
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
+    this.fineDesk.halfWidth = this.candleShadowUniforms.uCsDeskHalf.value.x;
+    this.fineDesk.halfDepth = this.candleShadowUniforms.uCsDeskHalf.value.y;
+    stepFineSparks(this.finePool, dt, this.emberField, this.fineDesk);
+    this.fineSparks.update(
+      settings.visible,
+      sanitizeEmberSize(settings.emberSize),
+      sanitizeEmberTrail(settings.emberTrail),
+      sanitizeBloomEmberBrightness(settings.bloomEmberBrightness),
+    );
     this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
     this.updateEmberCandles();
     this.emberMaterial.uniforms.uRim.value = settings.emberRimEnabled === false ? 0 : 1;
@@ -1724,6 +1762,7 @@ export class RitualPaperRig {
     (this.flashCoreSprite.material as THREE.Material).dispose();
     this.emberGeometry.dispose();
     this.emberMaterial.dispose();
+    this.fineSparks.dispose();
     this.flashGlowTexture.dispose();
   }
 }
