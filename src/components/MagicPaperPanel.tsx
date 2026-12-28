@@ -1210,10 +1210,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-bloom-ember-brightness"
               label="ブルームの明るさ"
-              valueText={`${(magic.bloomEmberBrightness ?? 7).toFixed(1)}倍`}
+              size="md"
+              decimals={1}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.bloomEmberBrightness}
               value={magic.bloomEmberBrightness ?? 7}
               min={BLOOM_EMBER_BRIGHTNESS_MIN}
               max={BLOOM_EMBER_BRIGHTNESS_MAX}
@@ -1221,12 +1224,14 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ bloomEmberBrightness: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-bloom-ember-share"
               label="ブルームの割合"
-              valueText={`${(magic.bloomEmberShare ?? 1).toFixed(2)}倍（${Math.round(
-                computeHotEmberShare(magic.sparkAmount, magic.bloomEmberShare) * 100,
-              )}%）`}
+              note={`${Math.round(computeHotEmberShare(magic.sparkAmount, magic.bloomEmberShare) * 100)}%`}
+              size="md"
+              decimals={2}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.bloomEmberShare}
               value={magic.bloomEmberShare ?? 1}
               min={0}
               max={BLOOM_EMBER_SHARE_SCALE_MAX}
@@ -1248,10 +1253,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               checked={magic.emberPopEnabled === true}
               onChange={(v) => onUpdateMagic({ emberPopEnabled: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-ember-trail"
               label="火の粉の尾の長さ"
-              valueText={`${(magic.emberTrail ?? 1).toFixed(2)}倍`}
+              size="md"
+              decimals={2}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.emberTrail}
               value={magic.emberTrail ?? 1}
               min={0}
               max={EMBER_TRAIL_MAX}
@@ -1266,10 +1274,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               checked={magic.emberDepthEnabled !== false}
               onChange={(v) => onUpdateMagic({ emberDepthEnabled: v })}
             />
-            <MiniSlider
+            <NumericSlider
               id="slider-ember-candle-glow"
               label="蝋燭への映り込み"
-              valueText={`${(magic.emberCandleGlow ?? 1).toFixed(2)}倍`}
+              size="md"
+              decimals={2}
+              unit="倍"
+              defaultValue={MAGIC_DEFAULTS.emberCandleGlow}
               value={magic.emberCandleGlow ?? 1}
               min={0}
               max={EMBER_CANDLE_GLOW_MAX}
