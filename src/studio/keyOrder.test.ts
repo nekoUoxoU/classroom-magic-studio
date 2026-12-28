@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   createAnimation,
   createKey,
+  mergeWithNext,
   moveKeyInOrder,
   normalizeAnimation,
   samplePath,
@@ -82,4 +83,41 @@ test('a cut stays a cut', () => {
   const b = moveKeyInOrder(route([[0, 0], [3, -60, { path: 'cut' }], [5, -120], [8, -150]]), 'k1', 'later');
   assert.equal(b.keys[1].path, 'cut');
   assert.equal(b.keys[0].path, 'cut');
+});
+
+test('two keys become one: at either framing or halfway along the path', () => {
+  const a = route([[0, 0], [3, -60], [5, -120], [9, -170]]);
+  const first = mergeWithNext(a, 'k1', 'first');
+  const middle = mergeWithNext(a, 'k1', 'middle');
+  const second = mergeWithNext(a, 'k1', 'second');
+  for (const b of [first, middle, second]) {
+    assert.equal(ids(b), 'k0,k1,k3');
+    assert.equal(b.duration, a.duration);
+    assert.ok(b.keys.every((k) => k.path === 'orbit' && k.orbitDirection === 'right'));
+  }
+  assert.deepEqual([first, middle, second].map((b) => b.keys[1].time), [3, 4, 5]);
+  assert.deepEqual(first.keys[1].position, a.keys[1].position);
+  assert.deepEqual(second.keys[1].position, a.keys[2].position);
+  assert.ok(middle.keys[1].position.every((v, i) => Math.abs(v - samplePath(a, 4)!.position[i]) < 1e-3));
+});
+
+test('merging at the start or the stop keeps their time', () => {
+  const a = route([[0, 0], [3, -60], [5, -120]]);
+  for (const place of ['first', 'middle', 'second'] as const) {
+    assert.deepEqual(mergeWithNext(a, 'k0', place).keys.map((k) => k.time), [0, 5]);
+    assert.deepEqual(mergeWithNext(a, 'k1', place).keys.map((k) => k.time), [0, 5]);
+  }
+  assert.equal(mergeWithNext(a, 'k2', 'first'), a);
+  assert.equal(mergeWithNext(route([[0, 0], [3, -60]]), 'k0', 'middle').keys.length, 1);
+});
+
+test('a long way round stays when a merged key drops out', () => {
+  const a = route([[0, 0], [3, -100], [6, -200], [9, -260]]);
+  const { keys } = mergeWithNext(a, 'k1', 'second');
+  assert.ok(Math.abs(turnBetween(keys[0], keys[1], keys[0].orbitDirection) * (180 / Math.PI) + 200) < 0.1);
+});
+
+test('merging across a cut takes the move that leaves the second key', () => {
+  const b = mergeWithNext(route([[0, 0], [3, -60, { path: 'cut' }], [5, -120, { path: 'straight' }], [8, -150]]), 'k1', 'first');
+  assert.equal(b.keys[1].path, 'straight');
 });

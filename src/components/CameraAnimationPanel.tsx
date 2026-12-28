@@ -6,6 +6,7 @@ import {
   Crosshair,
   FilePlus2,
   GripVertical,
+  Merge,
   Move3d,
   Plus,
   Redo2,
@@ -27,6 +28,7 @@ import {
   createAnimation,
   easeAmountFrom,
   easeAmountMatters,
+  mergeWithNext,
   moveKeyInOrder,
   newAnimationId,
   reframeKey,
@@ -39,6 +41,7 @@ import {
   type CameraPathKind,
   type CueKind,
   type KeyFraming,
+  type MergePlace,
   type OrbitDirection,
   type StartChoice,
   type Vec3,
@@ -121,6 +124,15 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
     const moved = moveKeyInOrder(animation, id, place);
     if (moved === animation) return;
     update(() => moved, true);
+    setSelected({ track: 'key', id });
+  };
+  /** The key whose merging with the next one is being chosen. */
+  const [merging, setMerging] = useState<string | null>(null);
+  const merge = (id: string, place: MergePlace) => {
+    const merged = mergeWithNext(animation, id, place);
+    update(() => merged, true);
+    setMerging(null);
+    setEditingKey(null);
     setSelected({ track: 'key', id });
   };
   const endDrag = () => {
@@ -366,6 +378,37 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
                       options={ORBIT_LABELS}
                       onChange={(orbitDirection) => editKey(k.id, { orbitDirection })}
                     />
+                  )}
+                  <button
+                    type="button"
+                    aria-expanded={merging === k.id}
+                    className={`${SMALL_BUTTON} col-span-2`}
+                    onClick={() => setMerging(merging === k.id ? null : k.id)}
+                  >
+                    <Merge className="h-3.5 w-3.5 text-[#e5a93c]" aria-hidden="true" />
+                    次の通過点と結合
+                  </button>
+                  {merging === k.id && (
+                    <div className="col-span-2 space-y-1">
+                      <p className="text-[10px] text-zinc-400">1つにまとめたあとの、カメラの位置</p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button type="button" className={SMALL_BUTTON} onClick={() => merge(k.id, 'first')}>
+                          {i + 1}の位置
+                        </button>
+                        <button
+                          type="button"
+                          className={SMALL_BUTTON}
+                          disabled={k.path === 'cut'}
+                          title={k.path === 'cut' ? 'カットの間には中間がありません' : '軌道の上の、ちょうど中間の時刻の位置'}
+                          onClick={() => merge(k.id, 'middle')}
+                        >
+                          中間
+                        </button>
+                        <button type="button" className={SMALL_BUTTON} onClick={() => merge(k.id, 'second')}>
+                          {i + 2}の位置
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

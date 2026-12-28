@@ -844,6 +844,12 @@ const BACKWARDS: Partial<Record<CameraEasing, CameraEasing>> = {
 const OTHER_WAY: Record<OrbitDirection, OrbitDirection> = { short: 'short', left: 'right', right: 'left' };
 
 type Move = Pick<CameraKey, 'path' | 'easing' | 'easeAmount' | 'orbitDirection'>;
+const moveOf = ({ path, easing, easeAmount, orbitDirection }: CameraKey): Move => ({
+  path,
+  easing,
+  ...easeAmountFrom(easeAmount),
+  orbitDirection,
+});
 
 /** The move from keys[from] to keys[to] that stays closest to the way the route takes between them. */
 function moveAlongRoute(keys: CameraKey[], from: number, to: number): Move {
@@ -913,6 +919,36 @@ export function moveKeyInOrder(
     time += keys[stops[n + 1][0]].time - keys[before[before.length - 1]].time;
   });
   return normalizeAnimation({ ...animation, keys: moved });
+}
+
+export type MergePlace = 'first' | 'middle' | 'second';
+
+/**
+ * Makes one key out of key `id` and the one after it: with the framing of either, or the one the
+ * camera has halfway between them. The start and the stop keep their time, and the camera keeps
+ * to the way it took before.
+ */
+export function mergeWithNext(animation: CameraAnimation, id: string, place: MergePlace): CameraAnimation {
+  const { keys } = animation;
+  const i = keys.findIndex((k) => k.id === id);
+  if (i < 0 || i === keys.length - 1) return animation;
+  const [a, b] = [keys[i], keys[i + 1]];
+  const halfway = (a.time + b.time) / 2;
+  const { position, target, fov } =
+    place === 'first' ? a : place === 'second' ? b : samplePath(animation, halfway)!;
+  const time =
+    i === 0 ? a.time : i + 1 === keys.length - 1 || place === 'second' ? b.time : place === 'first' ? a.time : halfway;
+
+  // A move that now covers the stretch between the two follows it; a cut between them just goes.
+  const covers = a.path !== 'cut';
+  const leave: Move = covers && place === 'first' && keys[i + 2] ? moveAlongRoute(keys, i, i + 2) : moveOf(b);
+  const merged: CameraKey = { ...createKey({ position, target, fov }, time), id: a.id, ...leave };
+  const before = keys.slice(0, i);
+  if (covers && place === 'second' && i > 0) {
+    const { easeAmount: _old, ...key } = keys[i - 1];
+    before[i - 1] = { ...key, ...moveAlongRoute(keys, i - 1, i + 1) };
+  }
+  return normalizeAnimation({ ...animation, keys: [...before, merged, ...keys.slice(i + 2)] });
 }
 
 /**
