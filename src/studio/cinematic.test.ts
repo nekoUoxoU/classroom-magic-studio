@@ -63,6 +63,14 @@ test('the morning switches combine, and do nothing at other times of day', () =>
   assert.equal(getTimeOfDayLightingPatch(both).sunColor, dawn.sunColor);
 });
 
+test('picking the morning starts with the dawn and the leaves', () => {
+  const { environment } = DEFAULT_STUDIO_STATE;
+  const picked = resolveMorningStyle({ ...environment, timeOfDay: 'morning' });
+  assert.deepEqual(picked, { dawn: true, leaves: true, rays: 1, dawnSun: 0 });
+  // Settings saved before the switches were on by default keep their look
+  assert.deepEqual(resolveMorningStyle({ timeOfDay: 'morning' }), { dawn: false, leaves: false, rays: 1, dawnSun: 0 });
+});
+
 const morning = { timeOfDay: 'morning' } as const;
 
 test('the dawn only moves the sun with its own switch', () => {

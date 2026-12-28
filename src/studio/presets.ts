@@ -500,6 +500,9 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
   },
   environment: {
     timeOfDay: 'evening',
+    // The standard morning: 夜明けの青と金 with 木漏れ日. Settings saved without them stay as they were.
+    morningDawn: true,
+    morningLeaves: true,
     sunIntensityMultiplier: 1.0,
     fogDensity: 0.012,
     windowReflection: 0.65,
