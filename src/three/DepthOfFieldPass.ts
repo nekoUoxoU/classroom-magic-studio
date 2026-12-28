@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
-
-export const MAX_FOCUS_FLAMES = 4;
+import { createFlameMaskMaterial } from './candleFlameBuilder';
 
 const VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -19,22 +18,17 @@ const COC_GLSL = /* glsl */ `
   uniform float uFar;
   uniform float uFocus;
   uniform float uAspect;
-  // Candle flames write no depth: (uv.xy, radius in frame heights, distance), w = 0 unused.
-  uniform vec4 uFlames[${MAX_FOCUS_FLAMES}];
+  // Candle flames write no depth, so they come separately: (coverage, coverage x distance).
+  uniform sampler2D tFlames;
 
   float sceneDistance(vec2 uv) {
     float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
     float d = 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
-    for (int i = 0; i < ${MAX_FOCUS_FLAMES}; i++) {
-      vec4 f = uFlames[i];
-      if (f.w <= 0.0 || f.w > d) continue;
-      vec2 q = (uv - f.xy) * vec2(uAspect * 2.8, 1.0); // tall and narrow, like a flame
-      float r = length(q) / f.z;
-      if (r >= 1.0) continue;
-      // Only the bright flame itself: the background showing around it stays blurred.
-      vec3 c = texture2D(tDiffuse, uv).rgb;
-      float flame = smoothstep(0.75, 1.1, max(c.r, c.g)) * (1.0 - smoothstep(0.7, 1.0, r));
-      d = mix(d, f.w, flame);
+    vec2 flame = texture2D(tFlames, uv).rg;
+    if (flame.r > 0.05) {
+      // Its thin edge and tip belong to the flame too, or they would blur into the background
+      float flameDistance = flame.g / flame.r;
+      if (flameDistance < d) d = mix(d, flameDistance, smoothstep(0.05, 0.25, flame.r));
     }
     return d;
   }
@@ -58,6 +52,13 @@ export class DepthOfFieldPass extends Pass {
     type: THREE.HalfFloatType,
     depthBuffer: false,
   });
+  private readonly flameRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  private readonly flameScene = new THREE.Scene();
+  private flames: { source: THREE.Mesh; mask: THREE.Mesh }[] = [];
+  /** Draws on the finished image what the lens must not blur. */
+  public afterBlur:
+    | ((renderer: THREE.WebGLRenderer, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null) => void)
+    | null = null;
   private readonly shared: Record<string, THREE.IUniform>;
   private readonly blurMaterial: THREE.ShaderMaterial;
   private readonly mixMaterial: THREE.ShaderMaterial;
@@ -77,7 +78,7 @@ export class DepthOfFieldPass extends Pass {
       uFocus: { value: 2 },
       uAspect: { value: 1 },
       uRadius: { value: 0 },
-      uFlames: { value: Array.from({ length: MAX_FOCUS_FLAMES }, () => new THREE.Vector4()) },
+      tFlames: { value: this.flameRT.texture },
     };
     this.blurMaterial = new THREE.ShaderMaterial({
       uniforms: this.shared,
@@ -137,14 +138,46 @@ export class DepthOfFieldPass extends Pass {
     this.mixQuad = new FullScreenQuad(this.mixMaterial);
   }
 
-  public setFocus(distance: number, flames: readonly THREE.Vector4[]): void {
+  public setFocus(distance: number): void {
     this.shared.uFocus.value = Math.max(0.1, distance);
-    const target = this.shared.uFlames.value as THREE.Vector4[];
-    target.forEach((v, i) => (flames[i] ? v.copy(flames[i]) : v.set(0, 0, 0, 0)));
+  }
+
+  /** The candle flames (outer flame meshes), blurred by their own distance. */
+  public setFlames(flames: readonly THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[]): void {
+    this.clearFlames();
+    this.flameScene.matrixWorldAutoUpdate = false;
+    this.flames = flames.map((source) => {
+      const mask = new THREE.Mesh(source.geometry, createFlameMaskMaterial(source.material));
+      mask.frustumCulled = false; // the shader bends it
+      this.flameScene.add(mask);
+      return { source, mask };
+    });
+  }
+
+  private clearFlames(): void {
+    for (const { mask } of this.flames) (mask.material as THREE.Material).dispose();
+    this.flameScene.clear();
+    this.flames = [];
+  }
+
+  private renderFlames(renderer: THREE.WebGLRenderer): void {
+    for (const { source, mask } of this.flames) {
+      mask.matrixWorld.copy(source.matrixWorld);
+      mask.visible = true;
+      for (let o: THREE.Object3D | null = source; o; o = o.parent) mask.visible &&= o.visible;
+    }
+    const clearColor = renderer.getClearColor(new THREE.Color());
+    const clearAlpha = renderer.getClearAlpha();
+    renderer.setRenderTarget(this.flameRT);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    renderer.render(this.flameScene, this.camera);
+    renderer.setClearColor(clearColor, clearAlpha);
   }
 
   public override setSize(width: number, height: number): void {
     this.halfRT.setSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
+    this.flameRT.setSize(width, height);
   }
 
   public override render(
@@ -160,13 +193,18 @@ export class DepthOfFieldPass extends Pass {
     u.uAspect.value = this.camera.aspect;
     u.uRadius.value = this.maxRadius;
     this.mixMaterial.uniforms.uHalfPixels.value = this.maxRadius * this.halfRT.height;
+    this.renderFlames(renderer);
     renderer.setRenderTarget(this.halfRT);
     this.blurQuad.render(renderer);
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    const target = this.renderToScreen ? null : writeBuffer;
+    renderer.setRenderTarget(target);
     this.mixQuad.render(renderer);
+    this.afterBlur?.(renderer, this.camera, target);
   }
 
   public override dispose(): void {
+    this.clearFlames();
+    this.flameRT.dispose();
     this.halfRT.dispose();
     this.blurMaterial.dispose();
     this.mixMaterial.dispose();

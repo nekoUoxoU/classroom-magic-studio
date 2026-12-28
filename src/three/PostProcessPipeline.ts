@@ -12,6 +12,7 @@ import { QUALITY_CONFIGS } from '../studio/lighting';
 import { NEUTRAL_LOOK, type CinemaCamera, type CinematicLook } from '../studio/cinematic';
 import type { LightingSettings } from '../studio/types';
 import { DepthOfFieldPass } from './DepthOfFieldPass';
+import type { VolumetricRig } from './VolumetricRig';
 
 /**
  * Renders the 3D scene into a dedicated beauty target with its own DepthTexture,
@@ -24,6 +25,8 @@ class SceneBeautyPass extends Pass {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly copyMaterial: THREE.ShaderMaterial;
   private readonly copyQuad: FullScreenQuad;
+  /** Left out of the scene image, because it is drawn later. */
+  public skipped: THREE.Object3D | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -82,7 +85,10 @@ class SceneBeautyPass extends Pass {
     renderer.autoClear = true;
     renderer.setRenderTarget(this.beautyRT);
     renderer.clear();
+    const skipped = this.skipped?.visible ? this.skipped : null;
+    if (skipped) skipped.visible = false;
     renderer.render(this.scene, this.camera);
+    if (skipped) skipped.visible = true;
     renderer.autoClear = oldAutoClear;
 
     this.copyMaterial.uniforms.tDiffuse.value = this.beautyRT.texture;
@@ -735,6 +741,7 @@ export class PostProcessPipeline {
   private readonly gtaoPass: SafeGTAOPass;
   private readonly volumetricPass: VolumetricScatteringPass;
   private readonly dofPass: DepthOfFieldPass;
+  private dust: VolumetricRig | null = null;
   private readonly filterPass: ShaderPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
@@ -827,8 +834,20 @@ export class PostProcessPipeline {
   }
 
   /** What the cinema camera keeps sharp (see DepthOfFieldPass.setFocus). */
-  public setFocus(distance: number, flames: readonly THREE.Vector4[]): void {
-    this.dofPass.setFocus(distance, flames);
+  public setFocus(distance: number): void {
+    this.dofPass.setFocus(distance);
+  }
+
+  /** The dust in the light: kept out of the lens blur, which would swell it to large discs. */
+  public setDust(dust: VolumetricRig): void {
+    this.dust = dust;
+    this.dofPass.afterBlur = (renderer, camera, target) =>
+      dust.drawAfterScene(renderer, camera, target, this.beautyPass.depthTexture);
+  }
+
+  /** The candle flames, which write no depth (see DepthOfFieldPass.setFlames). */
+  public setFlames(flames: Parameters<DepthOfFieldPass['setFlames']>[0]): void {
+    this.dofPass.setFlames(flames);
   }
 
   public setCameraFilter(filter: {
@@ -886,6 +905,7 @@ export class PostProcessPipeline {
 
     // 2.5 Cinema camera: lens blur
     this.dofPass.enabled = cinema.enabled && cinema.blur > 0.005;
+    this.beautyPass.skipped = this.dofPass.enabled ? (this.dust?.points ?? null) : null;
     this.dofPass.maxRadius = cinema.blur * 0.036;
 
     // 3. Selective HDR Bloom

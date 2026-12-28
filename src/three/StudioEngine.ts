@@ -564,6 +564,10 @@ export class StudioEngine {
       width,
       height,
     );
+    this.postProcess.setDust(this.volumetricRig);
+    this.postProcess.setFlames(
+      this.classroom.candles.map((c) => c.outerFlame as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>),
+    );
 
     // Apply initial state (initializes 14:9 parchment paper, magic circle, sliding windows, wind & lights)
     this.applyState(initialState);
@@ -2023,7 +2027,6 @@ export class StudioEngine {
   private focusDistance = 0;
   private focusGoal = 0;
   private focusFrame = 0;
-  private readonly focusFlames = Array.from({ length: 4 }, () => new THREE.Vector4());
 
   /**
    * Follows what the cinema camera should keep sharp, easing like a focus puller. The middle
@@ -2048,23 +2051,7 @@ export class StudioEngine {
       dt === 0 || this.focusDistance <= 0
         ? this.focusGoal
         : this.focusGoal + (this.focusDistance - this.focusGoal) * Math.exp(-dt * 5);
-
-    this.classroom.candles.forEach((c, i) => {
-      const slot = this.focusFlames[i];
-      if (!slot) return;
-      const p = c.flameGroup.getWorldPosition(_tmpVec3A);
-      const height = 0.05 * this.state.candles.flameScale;
-      p.y += height * 0.4;
-      const distance = depthOf(p);
-      if (distance <= cam.near || !c.flameGroup.visible) {
-        slot.set(0, 0, 0, 0);
-        return;
-      }
-      p.project(cam);
-      const radius = (height * 0.9) / (2 * distance * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
-      slot.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, radius, distance);
-    });
-    this.postProcess.setFocus(this.focusDistance, this.focusFlames);
+    this.postProcess.setFocus(this.focusDistance);
   }
 
   private clampCameraInsideRoom(): void {
@@ -2442,7 +2429,8 @@ export class StudioEngine {
       maxCountForTier: qCfg.dustCount,
       color: this.state.lighting.volumetricColor,
       intensity: this.state.lighting.volumetricIntensity,
-      pixelRatio: this.currentPixelRatio,
+      // The size really drawn: with the dynamic resolution, motes must shrink along with the image
+      pixelRatio: this.recording ? this.currentPixelRatio : this.appliedPixelRatio,
       sunLight: this.sunLight,
       shadowsActive,
     });
