@@ -16,7 +16,6 @@ export interface CandleFlameMeshBundle {
   outerFlame: THREE.Mesh;
   innerFlame: THREE.Mesh;
   haloSprite: THREE.Sprite;
-  shadeMaterial: THREE.ShaderMaterial;
   outerMaterial: THREE.ShaderMaterial;
   innerMaterial: THREE.ShaderMaterial;
   wick: THREE.Mesh;
@@ -242,33 +241,6 @@ void main() {
 
 /** Share of the background hidden by the densest part of the flame. */
 const FLAME_COVER = 0.55;
-
-/** What is left of the light behind a flame, right at the flame. */
-const FLAME_SHADE_COLOR = new THREE.Color(0.5, 0.36, 0.24);
-
-/** Faces the camera, from just behind the candle, so the wax is never tinted. */
-const FLAME_SHADE_VERTEX_SHADER = /* glsl */ `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  float size = length(modelMatrix[1].xyz);
-  vec4 center = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  center.xyz += normalize(center.xyz) * 0.035;
-  center.xy += position.xy * size;
-  gl_Position = projectionMatrix * center;
-}
-`;
-
-const FLAME_SHADE_FRAGMENT_SHADER = /* glsl */ `
-uniform vec3 uColor;
-uniform float uAmount;
-varying vec2 vUv;
-void main() {
-  float r = min(1.0, length(vUv - 0.5) * 2.0);
-  float amount = pow(1.0 - r * r, 2.5) * uAmount;
-  gl_FragColor = vec4(mix(vec3(1.0), uColor, amount), 1.0);
-}
-`;
 
 const OUTER_FLAME_FRAGMENT_SHADER = /* glsl */ `
 uniform float uIntensity;
@@ -793,27 +765,6 @@ export function buildRealisticCandleFlame(
   haloSprite.userData.excludeFromAO = true;
   flameContent.add(haloSprite);
 
-  // Behind the flame: tints and dims what the eye compares it with. A sunlit background as
-  // bright as the flame made it look weak; a dark one hardly changes.
-  const shadeMaterial = track(
-    new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: FLAME_SHADE_COLOR }, uAmount: { value: 0 } },
-      vertexShader: FLAME_SHADE_VERTEX_SHADER,
-      fragmentShader: FLAME_SHADE_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.CustomBlending, // background x shader colour
-      blendSrc: THREE.ZeroFactor,
-      blendDst: THREE.SrcColorFactor,
-      depthWrite: false,
-      toneMapped: false,
-    }),
-  );
-  const flameShade = new THREE.Mesh(track(new THREE.PlaneGeometry(0.13, 0.15)), shadeMaterial);
-  flameShade.position.set(0, 0.022, 0);
-  flameShade.renderOrder = 3;
-  flameShade.userData.excludeFromAO = true;
-  flameContent.add(flameShade);
-
   // 5. Extinguish Smoke Ribbon (starts hidden, lives independently from flameScale at wick tip)
   const smokeGeo = track(createSmokeRibbonGeometry());
   const smokeMaterial = track(
@@ -855,7 +806,6 @@ export function buildRealisticCandleFlame(
     outerFlame,
     innerFlame,
     haloSprite,
-    shadeMaterial,
     outerMaterial: outerMat,
     innerMaterial: innerMat,
     wick,

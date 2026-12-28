@@ -122,7 +122,6 @@ test('every morning style has distinct rays, which can be switched off', () => {
   assert.equal(NEUTRAL_LOOK.shaftAway, 1);
   assert.equal(NEUTRAL_LOOK.shaftBlend, 0);
   assert.equal(NEUTRAL_LOOK.flameGain, 1);
-  assert.equal(NEUTRAL_LOOK.flameShade, 0);
   for (const morningDawn of [false, true]) {
     for (const morningLeaves of [false, true]) {
       const rays = getCinematicLook({ ...morning, morningDawn, morningLeaves });

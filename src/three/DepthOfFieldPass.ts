@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
-import { createFlameMaskMaterial } from './candleFlameBuilder';
+import type { FlameMask } from './FlameMask';
 
 const VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -18,7 +18,7 @@ const COC_GLSL = /* glsl */ `
   uniform float uFar;
   uniform float uFocus;
   uniform float uAspect;
-  // Candle flames write no depth, so they come separately: (coverage, coverage x distance).
+  // Candle flames write no depth, so they come separately (FlameMask).
   uniform sampler2D tFlames;
 
   float sceneDistance(vec2 uv) {
@@ -52,9 +52,6 @@ export class DepthOfFieldPass extends Pass {
     type: THREE.HalfFloatType,
     depthBuffer: false,
   });
-  private readonly flameRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-  private readonly flameScene = new THREE.Scene();
-  private flames: { source: THREE.Mesh; mask: THREE.Mesh }[] = [];
   /** Draws on the finished image what the lens must not blur. */
   public afterBlur:
     | ((renderer: THREE.WebGLRenderer, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null) => void)
@@ -68,6 +65,7 @@ export class DepthOfFieldPass extends Pass {
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
     private readonly getDepth: () => THREE.DepthTexture,
+    flameMask: FlameMask,
   ) {
     super();
     this.shared = {
@@ -78,7 +76,7 @@ export class DepthOfFieldPass extends Pass {
       uFocus: { value: 2 },
       uAspect: { value: 1 },
       uRadius: { value: 0 },
-      tFlames: { value: this.flameRT.texture },
+      tFlames: { value: flameMask.texture },
     };
     this.blurMaterial = new THREE.ShaderMaterial({
       uniforms: this.shared,
@@ -142,42 +140,8 @@ export class DepthOfFieldPass extends Pass {
     this.shared.uFocus.value = Math.max(0.1, distance);
   }
 
-  /** The candle flames (outer flame meshes), blurred by their own distance. */
-  public setFlames(flames: readonly THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[]): void {
-    this.clearFlames();
-    this.flameScene.matrixWorldAutoUpdate = false;
-    this.flames = flames.map((source) => {
-      const mask = new THREE.Mesh(source.geometry, createFlameMaskMaterial(source.material));
-      mask.frustumCulled = false; // the shader bends it
-      this.flameScene.add(mask);
-      return { source, mask };
-    });
-  }
-
-  private clearFlames(): void {
-    for (const { mask } of this.flames) (mask.material as THREE.Material).dispose();
-    this.flameScene.clear();
-    this.flames = [];
-  }
-
-  private renderFlames(renderer: THREE.WebGLRenderer): void {
-    for (const { source, mask } of this.flames) {
-      mask.matrixWorld.copy(source.matrixWorld);
-      mask.visible = true;
-      for (let o: THREE.Object3D | null = source; o; o = o.parent) mask.visible &&= o.visible;
-    }
-    const clearColor = renderer.getClearColor(new THREE.Color());
-    const clearAlpha = renderer.getClearAlpha();
-    renderer.setRenderTarget(this.flameRT);
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear();
-    renderer.render(this.flameScene, this.camera);
-    renderer.setClearColor(clearColor, clearAlpha);
-  }
-
   public override setSize(width: number, height: number): void {
     this.halfRT.setSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
-    this.flameRT.setSize(width, height);
   }
 
   public override render(
@@ -193,7 +157,6 @@ export class DepthOfFieldPass extends Pass {
     u.uAspect.value = this.camera.aspect;
     u.uRadius.value = this.maxRadius;
     this.mixMaterial.uniforms.uHalfPixels.value = this.maxRadius * this.halfRT.height;
-    this.renderFlames(renderer);
     renderer.setRenderTarget(this.halfRT);
     this.blurQuad.render(renderer);
     const target = this.renderToScreen ? null : writeBuffer;
@@ -203,8 +166,6 @@ export class DepthOfFieldPass extends Pass {
   }
 
   public override dispose(): void {
-    this.clearFlames();
-    this.flameRT.dispose();
     this.halfRT.dispose();
     this.blurMaterial.dispose();
     this.mixMaterial.dispose();

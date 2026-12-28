@@ -2083,7 +2083,7 @@ export class StudioEngine {
       );
     if (!anyWorkNeeded) return;
 
-    const { flameGain, flameShade } = getCinematicLook(this.state.environment);
+    const { flameGain } = getCinematicLook(this.state.environment);
     const speed = candlesCfg.flickerSpeed;
     const anyFlameRunning = this.classroom.candles.some(
       (c) => c.runtime.phase !== 'unlit',
@@ -2249,7 +2249,6 @@ export class StudioEngine {
         0.0,
         0.36,
       );
-      c.shadeMaterial.uniforms.uAmount.value = flameShade * Math.min(1, visuals.haloFactor);
     }
   }
 
