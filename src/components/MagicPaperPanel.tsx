@@ -1256,6 +1256,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
             />
             <MiniToggle
+              id="toggle-ember-rim"
+              label="火の粉のまわりを少し暗くする"
+              description="芯のまわりの薄い暗い縁。明るい紙の上（真上から）で見やすくなります"
+              checked={magic.emberRimEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberRimEnabled: v })}
+            />
+            <MiniToggle
               id="toggle-ember-spread"
               label="広い範囲から生まれる"
               description="オフにすると魔法陣の中心の一点から生まれます"

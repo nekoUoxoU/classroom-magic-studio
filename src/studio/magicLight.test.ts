@@ -238,3 +238,11 @@ test('ember spread toggle: on by default, old saves read as on', () => {
   assert.equal(clampMagicSettings(old as MagicSettings, {}).emberSpreadEnabled, true);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSpreadEnabled: false }).emberSpreadEnabled, false);
 });
+
+test('ember rim toggle: on by default, old saves read as on', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberRimEnabled, true);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberRimEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberRimEnabled, true);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRimEnabled: false }).emberRimEnabled, false);
+});
