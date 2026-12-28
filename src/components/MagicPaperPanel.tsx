@@ -1256,6 +1256,13 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
             />
             <MiniToggle
+              id="toggle-ember-spread"
+              label="広い範囲から生まれる"
+              description="オフにすると魔法陣の中心の一点から生まれます"
+              checked={magic.emberSpreadEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberSpreadEnabled: v })}
+            />
+            <MiniToggle
               id="toggle-ember-stagger"
               label="時間差で現れる"
               description="1回分の火の粉が約0.35秒かけて少しずつ現れます"
