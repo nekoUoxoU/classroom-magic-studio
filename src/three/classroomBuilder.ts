@@ -82,6 +82,7 @@ export interface CandleRig {
   smokeMaterial: THREE.ShaderMaterial;
   wickTipPos: THREE.Vector3;
   haloSprite: THREE.Sprite;
+  shadeMaterial: THREE.ShaderMaterial;
   light: THREE.PointLight;
   defaultLightPos: THREE.Vector3;
   laggedTiltX: number;
@@ -1377,6 +1378,7 @@ export function buildClassroomScene(
       smokeMaterial: flameBundle.smokeMaterial,
       wickTipPos: flameBundle.wickTipPos,
       haloSprite: flameBundle.haloSprite,
+      shadeMaterial: flameBundle.shadeMaterial,
       light: pointLight,
       defaultLightPos,
       laggedTiltX: 0,

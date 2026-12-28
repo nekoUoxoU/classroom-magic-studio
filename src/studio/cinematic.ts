@@ -12,6 +12,10 @@ export interface CinematicLook {
   exposureGain: number;
   bloomGain: number;
   dustGain: number;
+  /** Candle flames: brighter, so they still glow in a sunlit room. */
+  flameGain: number;
+  /** 0 - 1: dims and warms what is right behind a flame, so a sunlit background does not outshine it. */
+  flameShade: number;
   /** Light shafts: strength multiplier, phase floor / forward peak / anisotropy. */
   shaftGain: number;
   shaftPhase: [number, number, number];
@@ -51,6 +55,8 @@ export const NEUTRAL_LOOK: CinematicLook = {
   exposureGain: 1,
   bloomGain: 1,
   dustGain: 1,
+  flameGain: 1,
+  flameShade: 0,
   shaftGain: 1,
   shaftPhase: [0.11, 1.85, 0.62],
   shaftContrast: 1,
@@ -72,6 +78,8 @@ const SOFT_SUNBEAM_LOOK: CinematicLook = {
   exposureGain: 1.25,
   bloomGain: 1.35,
   dustGain: 1.6,
+  flameGain: 1.5,
+  flameShade: 1,
   shaftGain: 3.2,
   shaftPhase: [0.26, 1.5, 0.55],
   shaftContrast: 1,

@@ -2078,6 +2078,7 @@ export class StudioEngine {
       );
     if (!anyWorkNeeded) return;
 
+    const { flameGain, flameShade } = getCinematicLook(this.state.environment);
     const speed = candlesCfg.flickerSpeed;
     const anyFlameRunning = this.classroom.candles.some(
       (c) => c.runtime.phase !== 'unlit',
@@ -2146,6 +2147,7 @@ export class StudioEngine {
         u.uTime.value = t;
         u.uFlickerSpeed.value = speed;
         u.uIntensity.value = baseInt;
+        u.uGain.value = flameGain;
         u.uWarmth.value = warmth;
         u.uScaleY.value = visuals.flameScaleY;
         u.uScaleXZ.value = visuals.flameScaleXZ;
@@ -2164,6 +2166,7 @@ export class StudioEngine {
         u.uTime.value = t;
         u.uFlickerSpeed.value = speed;
         u.uIntensity.value = baseInt;
+        u.uGain.value = flameGain;
         u.uScaleY.value = visuals.flameScaleY;
         u.uScaleXZ.value = visuals.flameScaleXZ;
         u.uFlickerBlend.value = visuals.flickerBlend;
@@ -2241,6 +2244,7 @@ export class StudioEngine {
         0.0,
         0.36,
       );
+      c.shadeMaterial.uniforms.uAmount.value = flameShade * Math.min(1, visuals.haloFactor);
     }
   }
 
