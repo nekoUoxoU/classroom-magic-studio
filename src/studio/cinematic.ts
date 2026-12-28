@@ -29,6 +29,11 @@ export interface CinematicLook {
    * With the light behind the camera they are a veil over the room, not beams.
    */
   shaftAway: number;
+  /**
+   * 0 - 1: how far shafts take on the colour and brightness of what they cross, so furniture
+   * is not washed out to white (0 = simply added). Needs shaftSmooth.
+   */
+  shaftBlend: number;
   /** Shafts are blurred along the dither pattern (0 / 1): needed once they are this strong. */
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
@@ -52,6 +57,7 @@ export const NEUTRAL_LOOK: CinematicLook = {
   shaftFalloff: 1,
   shaftRays: 0,
   shaftAway: 1,
+  shaftBlend: 0,
   shaftSmooth: false,
   highlightKnee: 0,
   shadowTint: [1, 1, 1],
@@ -72,6 +78,7 @@ const SOFT_SUNBEAM_LOOK: CinematicLook = {
   shaftFalloff: 1,
   shaftRays: 0,
   shaftAway: 0.08,
+  shaftBlend: 0,
   shaftSmooth: true,
   highlightKnee: 0.75,
   shadowTint: [0.95, 0.98, 1.06],
@@ -119,6 +126,7 @@ const MORNING_LOOKS = {
       shaftContrast: 2.1,
       shaftFalloff: 0.4,
       shaftRays: 1,
+      shaftBlend: 1,
     },
   },
   dawn: {
@@ -131,6 +139,7 @@ const MORNING_LOOKS = {
       shaftContrast: 1.9,
       shaftFalloff: 0.4,
       shaftRays: 1,
+      shaftBlend: 1,
     },
   },
   leafy: {
@@ -143,6 +152,7 @@ const MORNING_LOOKS = {
       shaftContrast: 1.8,
       shaftFalloff: 0.4,
       shaftRays: 0.5,
+      shaftBlend: 1,
     },
   },
 } satisfies Record<string, { soft: CinematicLook; rays: CinematicLook }>;
@@ -200,7 +210,7 @@ export function getCinematicLook(environment: MorningEnvironment): CinematicLook
 function mixRays(soft: CinematicLook, rays: CinematicLook, amount: number): CinematicLook {
   const share = Math.min(1, amount) ** 0.6;
   const extra = Math.max(0, amount - 1);
-  const mix = (key: 'sunGain' | 'exposureGain' | 'shaftGain' | 'shaftContrast' | 'shaftFalloff' | 'shaftRays') =>
+  const mix = (key: 'sunGain' | 'exposureGain' | 'shaftGain' | 'shaftContrast' | 'shaftFalloff' | 'shaftRays' | 'shaftBlend') =>
     soft[key] + (rays[key] - soft[key]) * share;
   return {
     ...rays,
@@ -210,6 +220,7 @@ function mixRays(soft: CinematicLook, rays: CinematicLook, amount: number): Cine
     shaftContrast: mix('shaftContrast') + extra * 0.3,
     shaftFalloff: mix('shaftFalloff') * (1 - extra * 0.5),
     shaftRays: mix('shaftRays'),
+    shaftBlend: mix('shaftBlend'),
   };
 }
 
