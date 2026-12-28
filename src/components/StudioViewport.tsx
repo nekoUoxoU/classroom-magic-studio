@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { LoadModelOptions } from '../three/loaders/modelLoaders';
-import { Camera, PanelRightClose, PanelRightOpen, RectangleHorizontal } from 'lucide-react';
+import { Camera, Eye, EyeOff, PanelRightClose, PanelRightOpen, RectangleHorizontal } from 'lucide-react';
 import { CAMERA_MODE_LABELS, TIME_OF_DAY_PRESETS } from '../studio/presets';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
 import type {
@@ -99,7 +99,17 @@ interface StudioViewportProps {
   onMagicBurnChange: (burnState: MagicBurnRuntimeState) => void;
   /** Panel along the bottom edge (the animation timeline); hides the hints there. */
   dock?: React.ReactNode;
+  /** Phone layout: large icons on top, and the panel opens from the bar below. */
+  mobile?: boolean;
+  /** Phone only: everything but the picture is put away. */
+  uiHidden?: boolean;
+  onToggleUi?: () => void;
+  /** Phone only: buttons over the picture. */
+  mobileControls?: React.ReactNode;
 }
+
+const MOBILE_ICON =
+  'pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border disabled:opacity-40';
 
 const WIDESCREEN_STORAGE_KEY = 'classroom-studio-lock-16-9';
 
@@ -129,6 +139,10 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
   onMagicImageError,
   onMagicBurnChange,
   dock,
+  mobile = false,
+  uiHidden = false,
+  onToggleUi,
+  mobileControls,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StudioEngine | null>(null);
@@ -290,7 +304,55 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         </div>
       )}
 
+      {mobile && !dock && (
+        <div className="mobile-top pointer-events-none absolute z-10 flex gap-2">
+          {!uiHidden && (
+            <>
+              <button
+                type="button"
+                onClick={handleCaptureFrame}
+                aria-label="静止画撮影"
+                className={`${MOBILE_ICON} border-white/10 bg-[#10131a]/88 text-zinc-100`}
+              >
+                <Camera className="h-5 w-5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setWidescreen((v) => !v)}
+                aria-pressed={widescreen}
+                aria-label="画面を16:9に固定"
+                className={`${MOBILE_ICON} text-[13px] font-semibold ${
+                  widescreen
+                    ? 'border-[#e5a93c] bg-[#e5a93c] text-zinc-950'
+                    : 'border-white/10 bg-[#10131a]/88 text-zinc-100'
+                }`}
+              >
+                16:9
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            id="mobile-hide-ui"
+            onClick={onToggleUi}
+            aria-pressed={uiHidden}
+            aria-label={uiHidden ? 'ボタンを表示' : 'ボタンを隠す'}
+            className={`${MOBILE_ICON} ml-auto border-white/10 text-zinc-100 ${
+              uiHidden ? 'bg-[#10131a]/45 opacity-70' : 'bg-[#10131a]/88'
+            }`}
+          >
+            {uiHidden ? (
+              <Eye className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-5 w-5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      )}
+      {mobile && !uiHidden && mobileControls}
+
       {/* Top Overlay Header Bar (solid/rgba surface, zero backdrop-blur) */}
+      {!mobile && (
       <header className="pointer-events-none absolute top-0 left-0 right-0 z-10 flex items-center justify-between gap-3 px-4 py-3">
         <div className="pointer-events-auto flex items-center gap-4 bg-[#10131a]/92 border border-white/10 rounded-lg px-3.5 py-2">
           <h1 className="text-sm font-bold tracking-wider text-zinc-100 whitespace-nowrap shrink-0">
@@ -381,10 +443,11 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
           </button>
         </div>
       </header>
+      )}
 
       {/* Bottom-Left Subtle Camera Control Legend (desktop) */}
       <div
-        className={`pointer-events-none absolute bottom-3 left-4 z-10 hidden ${dock ? '' : 'sm:flex'} items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300`}
+        className={`pointer-events-none absolute bottom-3 left-4 z-10 hidden ${dock || mobile ? '' : 'sm:flex'} items-center gap-2 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300`}
       >
         {(mouseOrbit
           ? ['マウス移動: 回転', 'スクロール: ズーム', '右クリック / Esc: 終了']
@@ -407,7 +470,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       </div>
 
       {/* Keyboard shortcuts (desktop) */}
-      {!dock && (
+      {!dock && !mobile && (
         <ul className="pointer-events-none absolute bottom-12 left-4 z-10 hidden md:flex items-center gap-3 bg-[#10131a]/88 border border-white/8 rounded-md px-3 py-1.5 text-[11px] text-zinc-300">
           {SHORTCUT_HINTS.map((h) => (
             <li key={h.keys} className="flex items-center gap-1.5 whitespace-nowrap">
@@ -421,32 +484,8 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
       )}
 
       {/* Performance meter (frames per second); tap to hide / show */}
-      {!dock && <PerfMeter engineRef={engineRef} />}
+      {!dock && !mobile && <PerfMeter engineRef={engineRef} />}
       {dock}
-
-      {/* Mobile Compact Camera Mode Strip */}
-      <nav
-        aria-label="モバイル撮影モード"
-        className={`${dock ? 'hidden' : 'md:hidden'} absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 bg-[#10131a]/92 border border-white/10 rounded-lg p-1`}
-      >
-        {CAMERA_MODES.map((mode) => {
-          const active = state.camera.mode === mode;
-          return (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => onSelectCameraMode(mode)}
-              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                active
-                  ? 'bg-[#e5a93c] text-zinc-950 font-semibold'
-                  : 'text-zinc-300 hover:text-white'
-              }`}
-            >
-              {CAMERA_MODE_LABELS[mode].labelJa}
-            </button>
-          );
-        })}
-      </nav>
     </div>
   );
 };

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { splitModelSelection, type ModelUnitMode } from './studio/modelFiles';
 import type { ModelLoadProgress } from './three/loaders/modelLoaders';
 import { StudioInspector } from './components/StudioInspector';
+import { MobileEffects, MobileNav } from './components/MobileControls';
+import { TouchUiContext, readMobileLayout, useMobileLayout } from './components/useMobileLayout';
 import {
   CameraAnimationDock,
   DOCK_HEIGHT_PX,
@@ -172,6 +174,9 @@ function loadSavedBookmarks(): CameraBookmark[] {
   }
 }
 
+/** Height of the phone's effect buttons above the timeline (px). */
+const MOBILE_CAPTURE_ROOM_PX = 128;
+
 export default function App() {
   const [state, setState] = useState<StudioState>(() => ({
     ...DEFAULT_STUDIO_STATE,
@@ -179,9 +184,11 @@ export default function App() {
     posters: loadSavedPosterSettings(),
   }));
   const [activeTab, setActiveTab] = useState<InspectorTab>('CAMERA');
-  const [isPanelOpen, setIsPanelOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
-  );
+  const mobileLayout = useMobileLayout();
+  const mobile = mobileLayout !== null;
+  const [isPanelOpen, setIsPanelOpen] = useState(() => readMobileLayout() === null);
+  /** Phone: only the picture (and a button to come back). */
+  const [uiHidden, setUiHidden] = useState(false);
   const [bookmarks, setBookmarks] = useState<CameraBookmark[]>(() =>
     loadSavedBookmarks(),
   );
@@ -1172,11 +1179,17 @@ export default function App() {
     if (!engineReady || !api) return;
     api.setViewFrame(
       animationTabOpen
-        ? { aspect: aspectOf(outputShape), insetTop: 60, insetBottom: DOCK_HEIGHT_PX + 6 }
+        ? {
+            aspect: aspectOf(outputShape),
+            insetTop: mobile ? 8 : 60,
+            // On a phone held upright, the effect buttons sit between the picture and the timeline.
+            insetBottom:
+              DOCK_HEIGHT_PX + (mobileLayout === 'portrait' && !isPanelOpen ? MOBILE_CAPTURE_ROOM_PX : 6),
+          }
         : null,
     );
     if (!animationTabOpen) setKeyCapture(false);
-  }, [engineReady, animationTabOpen, outputShape]);
+  }, [engineReady, animationTabOpen, outputShape, mobile, mobileLayout, isPanelOpen]);
 
   const getAnimationStatus = useCallback(
     (): AnimationStatus =>
@@ -1369,8 +1382,12 @@ export default function App() {
     : null;
 
   return (
+    <TouchUiContext.Provider value={mobile}>
     <main
-      className="relative flex w-screen h-screen overflow-hidden bg-[#090b0f]"
+      className={`relative flex w-screen h-dvh overflow-hidden bg-[#090b0f] ${
+        mobile ? 'mobile-ui' : ''
+      } ${mobileLayout === 'portrait' ? 'flex-col' : ''}`}
+      data-mobile-layout={mobileLayout ?? undefined}
       data-time-of-day={state.environment.timeOfDay}
       data-camera-mode={state.camera.mode}
       data-candles-lit={String(state.candles.lit)}
@@ -1445,6 +1462,28 @@ export default function App() {
         onPaperImageError={handlePaperImageError}
         onMagicImageError={handleMagicImageError}
         onMagicBurnChange={setMagicBurnRuntime}
+        mobile={mobile}
+        uiHidden={uiHidden}
+        onToggleUi={() => {
+          setUiHidden((v) => !v);
+          setIsPanelOpen(false);
+        }}
+        mobileControls={
+          (!isPanelOpen || (mobileLayout === 'landscape' && !animationTabOpen)) && (
+            <MobileEffects
+              layout={mobileLayout}
+              bottom={animationTabOpen ? DOCK_HEIGHT_PX : 0}
+              onEffect={(action) => {
+                if (!isRecording) runEffectShortcut(action);
+              }}
+              capture={
+                animationTabOpen
+                  ? { on: keyCapture, onToggle: () => setKeyCapture((v) => !v) }
+                  : undefined
+              }
+            />
+          )
+        }
         dock={
           animationTabOpen && (
             <CameraAnimationDock
@@ -1467,7 +1506,8 @@ export default function App() {
         state={state}
         activeTab={activeTab}
         bookmarks={bookmarks}
-        isOpen={isPanelOpen}
+        isOpen={isPanelOpen && !(mobile && uiHidden)}
+        mobileLayout={mobileLayout}
         onCloseMobile={() => setIsPanelOpen(false)}
         onChangeTab={setActiveTab}
         onUpdateScene={(patch) =>
@@ -1629,15 +1669,35 @@ export default function App() {
         }
       />
 
+      {mobile && !uiHidden && (
+        <MobileNav
+          layout={mobileLayout}
+          activeTab={activeTab}
+          isOpen={isPanelOpen}
+          onOpenTab={(tab) => {
+            setActiveTab(tab);
+            setIsPanelOpen(true);
+          }}
+          onClose={() => setIsPanelOpen(false)}
+        />
+      )}
+
       {notice && (
         <div
           role="status"
           className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-[#1a1e28] border border-rose-500/40 text-zinc-100 text-xs px-4 py-2 rounded-lg"
-          style={animationTabOpen ? { bottom: DOCK_HEIGHT_PX + 14 } : undefined}
+          style={
+            mobile
+              ? { top: mobileLayout === 'landscape' ? 12 : 'calc(64px + env(safe-area-inset-top))', bottom: 'auto', width: 'max-content', maxWidth: '88vw' }
+              : animationTabOpen
+                ? { bottom: DOCK_HEIGHT_PX + 14 }
+                : undefined
+          }
         >
           {notice}
         </div>
       )}
     </main>
+    </TouchUiContext.Provider>
   );
 }

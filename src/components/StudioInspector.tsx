@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { MobileSheetHeader, useSheetSliders } from './MobileControls';
+import type { MobileLayout } from '../studio/mobileLayout';
 import { NumericSlider } from './NumericSlider';
 import type { ModelUnitMode } from '../studio/modelFiles';
 import { resolveCinemaCamera } from '../studio/cinematic';
@@ -13,7 +15,6 @@ import {
   Trash2,
   Video,
   Wind,
-  X,
 } from 'lucide-react';
 import { QUALITY_PRESET_ORDER } from '../studio/lighting';
 import {
@@ -229,6 +230,8 @@ interface StudioInspectorProps {
   onClearSkyboxError: () => void;
   /** Content of the ANIMATION tab. */
   animationPanel: React.ReactNode;
+  /** On a phone the panel is a sheet from below (or beside the view when held sideways). */
+  mobileLayout?: MobileLayout;
 }
 
 const TABS: Array<{ id: InspectorTab; label: string; colSpan?: number }> = [
@@ -424,12 +427,19 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onRemoveSkyboxAsset,
   onClearSkyboxError,
   animationPanel,
+  mobileLayout = null,
 }) => {
   const [bookmarkName, setBookmarkName] = useState('');
   const cinema = resolveCinemaCamera(state.camera);
   const [showIndividualWindows, setShowIndividualWindows] = useState(false);
+  const sheetRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [tallSheet, setTallSheet] = useState(false);
+  // The timeline keeps its own picture frame, so the view stays as it is there.
+  useSheetSliders(sheetRef, isOpen && mobileLayout !== null, activeTab !== 'ANIMATION');
 
   if (!isOpen) return null;
+  const mobile = mobileLayout !== null;
 
   // Missing curtain values (older settings) show as the defaults (8 panels, linen, 45%)
   const curtainCount = clampCurtainCount(state.scene.curtainCount);
@@ -459,9 +469,28 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
   return (
     <aside
+      ref={sheetRef}
       aria-label="スタジオ設定パネル"
-      className="fixed inset-y-0 right-0 z-20 w-[330px] max-w-[92vw] md:static md:w-[340px] shrink-0 h-full bg-[#12151c] border-l border-white/10 flex flex-col"
+      data-tall={tallSheet}
+      data-timeline={activeTab === 'ANIMATION'}
+      className={`shrink-0 bg-[#12151c] border-white/10 flex flex-col ${
+        mobileLayout === null
+          ? 'w-[340px] h-full border-l'
+          : `studio-sheet z-20 ${mobileLayout === 'portrait' ? 'w-full rounded-t-2xl' : 'h-full border-l'}`
+      }`}
     >
+      {mobile ? (
+        <MobileSheetHeader
+          layout={mobileLayout}
+          activeTab={activeTab}
+          onChangeTab={onChangeTab}
+          tall={tallSheet}
+          onChangeTall={setTallSheet}
+          onClose={onCloseMobile}
+          scrollRef={scrollRef}
+        />
+      ) : (
+      <>
       {/* Inspector Header */}
       <div className="px-4 pt-3.5 pb-3 border-b border-white/10 flex items-center justify-between gap-2">
         <div>
@@ -472,14 +501,6 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             {TAB_SUBTITLES[activeTab]}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          aria-label="パネルを閉じる"
-          className="md:hidden p-2 rounded-md text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
-        >
-          <X className="w-4 h-4" aria-hidden="true" />
-        </button>
       </div>
 
       {/* 8-Tab Navigation Grid */}
@@ -513,8 +534,11 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
         })}
       </div>
 
+      </>
+      )}
+
       {/* Scrollable Tab Content */}
-      <div className="flex-1 overflow-y-auto studio-scroll px-4 py-4 space-y-5">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto studio-scroll px-4 py-4 space-y-5">
         {activeTab === 'SCENE' && (
           <section className="space-y-4">
             <div>
