@@ -288,8 +288,8 @@ export const REAR_SHELF_POSITIONS = [
 
 /** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */
 export const REAR_SHELF_ENLARGE = 1.5;
-/** Flowers in a vase are the eye-catcher of the shelf: a 18 cm model stands about 80 cm tall. */
-export const REAR_SHELF_FLOWER_SCALE = 4.5;
+/** Flowers in a vase are the eye-catcher of the shelf: a 18 cm model stands about 70 cm tall. */
+export const REAR_SHELF_FLOWER_SCALE = 3.8;
 const REAR_SHELF_FLOWER_MAX_SIZE = 0.9;
 
 /** The blossom may lean out over the front of the shelf, so only the overall size is limited. */

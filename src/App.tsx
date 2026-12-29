@@ -15,6 +15,7 @@ import { CameraAiSection } from './components/CameraAiSection';
 import { useCameraAi } from './components/useCameraAi';
 import { RouteSceneSection } from './components/RouteSceneSection';
 import { useRouteScene } from './components/useRouteScene';
+import { applyShelf, captureShelf, type RouteShelfModel } from './studio/routeScene';
 import { useCameraAnimations } from './components/useCameraAnimations';
 import { useStudioShortcuts } from './components/useStudioShortcuts';
 import {
@@ -1007,7 +1008,7 @@ export default function App() {
           tweaks: modelTweaks,
           exteriorBuilding: exteriorBuildingSettings,
           placed: placedInstances,
-          placedVersion: 5,
+          placedVersion: 6,
         },
         (id) => assets.some((a) => a.id === id),
       ),
@@ -1253,12 +1254,32 @@ export default function App() {
     api?.playAnimation();
   }, []);
 
+  const shelf = useMemo(() => captureShelf(placedInstances, assets), [placedInstances, assets]);
+  /** Waits until the models of this browser are there. */
+  const [wantedShelf, setWantedShelf] = useState<RouteShelfModel[] | null>(null);
+  useEffect(() => {
+    if (!wantedShelf || !modelsRestored) return;
+    setWantedShelf(null);
+    void (async () => {
+      const named = assets.filter((a) => wantedShelf.some((s) => s.model === a.name));
+      const readable = await Promise.all(named.map(ensureModelLoaded));
+      const usable = named.filter((_, i) => readable[i]);
+      const { missing } = applyShelf(placedInstances, wantedShelf, usable);
+      setPlacedInstances((prev) => applyShelf(prev, wantedShelf, usable).placed);
+      if (missing.length > 0) {
+        setNotice(`棚に飾るモデル「${missing.join('」「')}」がこのブラウザに無いため、表示できません。ASSET MANAGER で読み込んでください。`);
+      }
+    })();
+  }, [wantedShelf, modelsRestored, assets, placedInstances, ensureModelLoaded]);
+
   const { openingStore, ...routeScene } = useRouteScene({
     store: animationStore,
     state,
     setState,
     candleSequence: candleSequenceSettings,
     setCandleSequence: setCandleSequenceSettings,
+    shelf,
+    onShelf: setWantedShelf,
     ready: engineReady && animationTabOpen,
     beforeChange: useCallback(() => {
       handleStopCandleSequence();

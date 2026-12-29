@@ -37,24 +37,25 @@ export interface ModelChoice {
   /**
    * What saved shelf decorations already have (missing = nothing below). 2 = enlarged size and
    * quarter turn, 4 = flowers three times as large, 5 = first spot in the evening sun instead of
-   * one of FORMER_FIRST_SPOTS_X.
+   * one of FORMER_FIRST_SPOTS_X, 6 = flowers a little smaller again (4.5 to 3.8).
    */
-  placedVersion: 5;
+  placedVersion: 6;
 }
 
 const SLOTS = Object.keys(DEFAULT_SLOT_REPLACEMENTS) as ReplacementSlot[];
 
 export function emptyModelChoice(): ModelChoice {
-  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 5 };
+  return { replacements: { ...DEFAULT_SLOT_REPLACEMENTS }, history: {}, tweaks: { slots: {}, flames: {}, saucers: {} }, placed: [], placedVersion: 6 };
 }
 
 const FORMER_FIRST_SPOTS_X = [-0.75, -2.55];
 
+const isVec3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
+export const isTransform = (t: AssetTransform | undefined): t is AssetTransform =>
+  !!t && isVec3(t.position) && isVec3(t.rotationDeg) && Number.isFinite(t.scale);
+
 function sanitizePlaced(raw: unknown, known: (id: unknown) => boolean): PlacedAssetInstance[] {
   if (!Array.isArray(raw)) return [];
-  const isVec3 = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n));
-  const isTransform = (t: AssetTransform | undefined): t is AssetTransform =>
-    !!t && isVec3(t.position) && isVec3(t.rotationDeg) && Number.isFinite(t.scale);
   const out = new Map<string, PlacedAssetInstance>();
   for (const item of raw as Array<Partial<PlacedAssetInstance> | null>) {
     const t = item?.transform;
@@ -150,15 +151,17 @@ export function sanitizeModelChoice(raw: unknown, exists: (assetId: string) => b
       if (former.initialTransform) former.initialTransform = toFirst(former.initialTransform);
     }
   }
-  if (savedVersion < 4) {
-    const enlarge = (t: AssetTransform): AssetTransform =>
-      t.scale === REAR_SHELF_ENLARGE ? { ...t, scale: REAR_SHELF_FLOWER_SCALE } : t;
+  if (savedVersion < 6) {
+    // The standard size flowers had before; sizes set by hand stay.
+    const former = savedVersion < 4 ? REAR_SHELF_ENLARGE : 4.5;
+    const resize = (t: AssetTransform): AssetTransform =>
+      t.scale === former ? { ...t, scale: REAR_SHELF_FLOWER_SCALE } : t;
     out.placed = out.placed.map((i) =>
       isOnRearShelf(i) && i.transform.droopDeg !== undefined
         ? {
             ...i,
-            transform: enlarge(i.transform),
-            ...(i.initialTransform && { initialTransform: enlarge(i.initialTransform) }),
+            transform: resize(i.transform),
+            ...(i.initialTransform && { initialTransform: resize(i.initialTransform) }),
           }
         : i,
     );

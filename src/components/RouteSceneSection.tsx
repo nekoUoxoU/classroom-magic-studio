@@ -67,7 +67,7 @@ export const RouteSceneSection: React.FC<RouteSceneControls> = ({
       </button>
     ) : (
       <p className="text-[11px] leading-relaxed text-zinc-400">
-        時間帯・光・カーテン・風・魔法陣・火花・蝋燭・天気・掲示物などを、まとめて保存します。次にこのルートを選ぶと、同じ設定に戻ります。
+        時間帯・光・カーテン・風・魔法陣・火花・蝋燭・天気・掲示物・後ろの棚の花などを、まとめて保存します。次にこのルートを選ぶと、同じ設定に戻ります。
       </p>
     )}
   </div>
