@@ -61,7 +61,12 @@ import {
   getNeighbourDeskCell,
   getRitualPropsDesk,
 } from '../studio/ritualProps';
-import { MORNING_DAWN_SUN_RANGE, MORNING_RAYS_RANGE, resolveAmount } from '../studio/cinematic';
+import {
+  MORNING_DAWN_SUN_RANGE,
+  MORNING_FLOOR_GLARE_RANGE,
+  MORNING_RAYS_RANGE,
+  resolveAmount,
+} from '../studio/cinematic';
 import type { RitualPropsDeskChoice } from '../studio/types';
 import type { CandleSequenceSettings } from '../studio/candleSequence';
 import type { MagicBurnRuntimeState } from '../studio/magicBurn';
@@ -2388,6 +2393,19 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   description="葉の間から差す細い光の筋を加えます。外の風に合わせて揺れます"
                   checked={state.environment.morningLeaves === true}
                   onChange={(v) => onUpdateMorningStyle({ morningLeaves: v })}
+                />
+                <NumericSlider
+                  id="slider-morning-floor-glare"
+                  label="床の照り返し"
+                  decimals={0}
+                  factor={100}
+                  unit="%"
+                  defaultValue={MORNING_FLOOR_GLARE_RANGE.initial}
+                  value={resolveAmount(state.environment.morningFloorGlare, MORNING_FLOOR_GLARE_RANGE)}
+                  min={MORNING_FLOOR_GLARE_RANGE.min}
+                  max={MORNING_FLOOR_GLARE_RANGE.max}
+                  step={0.05}
+                  onChange={(v) => onUpdateMorningStyle({ morningFloorGlare: v })}
                 />
                 <p className="text-[11px] text-zinc-400 px-1">
                   「夜明けの青と金」と「木漏れ日」は、両方オフで「朝日の光芒」、両方オンで青と金の中に細い光の筋が差します。この2つを切り替えると、太陽の強さと色は標準に戻ります。「木漏れ日」は光の向きも変わります。
