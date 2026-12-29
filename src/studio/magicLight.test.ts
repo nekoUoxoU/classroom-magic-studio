@@ -264,3 +264,12 @@ test('ember range: 0 = auto, else 0.5 - 40 cm', async () => {
   assert.ok(Math.abs(m.computeEmberRangeM(0, 0.1) - 0.1 * m.EMBER_RANGE_RADII) < 1e-12);
   assert.ok(Math.abs(m.computeEmberRangeM(20, 0.1) - 0.2) < 1e-12);
 });
+
+test('circle candle reflection: default 1, clamped 0 - 3', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.circleCandleReflect, 1);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.circleCandleReflect;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).circleCandleReflect, 1);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleReflect: 9 }).circleCandleReflect, 3);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleReflect: -1 }).circleCandleReflect, 0);
+});
