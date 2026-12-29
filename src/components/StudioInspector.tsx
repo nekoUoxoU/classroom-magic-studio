@@ -205,6 +205,7 @@ interface StudioInspectorProps {
   onRemoveAsset: (assetId: string) => void;
   onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
+  onMoveInstanceOnShelf: (instanceId: string, x: number) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
     patch: Partial<AssetTransform>,
@@ -409,6 +410,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onPlaceInstance,
   onSelectInstance,
   onUpdateInstanceTransform,
+  onMoveInstanceOnShelf,
   onToggleInstanceVisibility,
   onFocusInstance,
   onRemoveInstance,
@@ -2536,6 +2538,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             onPlaceInstance={onPlaceInstance}
             onSelectInstance={onSelectInstance}
             onUpdateInstanceTransform={onUpdateInstanceTransform}
+            onMoveInstanceOnShelf={onMoveInstanceOnShelf}
             onToggleInstanceVisibility={onToggleInstanceVisibility}
             onFocusInstance={onFocusInstance}
             onRemoveInstance={onRemoveInstance}
