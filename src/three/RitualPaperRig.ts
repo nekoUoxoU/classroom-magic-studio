@@ -44,6 +44,8 @@ import {
   CIRCLE_LIGHT_DECAY,
   CIRCLE_LIGHT_DISTANCE_M,
   CIRCLE_LIGHT_HEIGHT_M,
+  CIRCLE_LIGHT_APPEAR_CD,
+  sanitizeCircleCandleReflect,
   computeCandleShadowDarkness,
   computeCircleCentreLocal,
   CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
@@ -1233,6 +1235,15 @@ export class RitualPaperRig {
     const centre = this.computeCircleCentre(settings, CIRCLE_LIGHT_HEIGHT_M);
     light.position.set(centre.x, centre.y, centre.z);
     light.intensity = this.circleLightLevel;
+    // The same light, much stronger, on the candle wax only (a glossy reflection on the
+    // candles while the circle appears or flashes; the room keeps its own light level).
+    const waxLevel =
+      settings.visible ? (this.circleLightLevel / CIRCLE_LIGHT_APPEAR_CD) * sanitizeCircleCandleReflect(settings.circleCandleReflect) : 0;
+    if (waxLevel > 0) {
+      light.updateWorldMatrix(true, false);
+      light.getWorldPosition(emberCandleGlowUniforms.uCircleGlowPos.value);
+    }
+    emberCandleGlowUniforms.uCircleGlowColor.value.setRGB(1.0, 0.3, 0.1).multiplyScalar(waxLevel * CIRCLE_CANDLE_REFLECT_GAIN);
 
     // "発動" flash: a glow welling up from the circle centre (the circle's ink itself is not
     // lit up), like a candle flame's halo: soft red-orange glow + small gold-orange core that
@@ -1793,6 +1804,8 @@ export class RitualPaperRig {
 const EMBER_SEPARATION = 0.5;
 /** Extra core brightness of an ember in front of a lit candle (x (1 + this)). */
 const EMBER_OVER_WAX_BOOST = 1.8;
+/** Strength of the magic circle's light on the candle wax (x the reflection setting). */
+const CIRCLE_CANDLE_REFLECT_GAIN = 2.2;
 /** How strongly the soft dark ring sets embers off from the bright paper in the top view. */
 const EMBER_TOP_VIEW_BOOST = 1.0;
 
