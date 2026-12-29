@@ -273,3 +273,11 @@ test('circle candle reflection: default 1, clamped 0 - 3', () => {
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleReflect: 9 }).circleCandleReflect, 3);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleReflect: -1 }).circleCandleReflect, 0);
 });
+
+test('circle candle reflection gloss: default 0.85, clamped 0 - 1', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.circleCandleGloss, 0.85);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.circleCandleGloss;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).circleCandleGloss, 0.85);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleGloss: 5 }).circleCandleGloss, 1);
+});

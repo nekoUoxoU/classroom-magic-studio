@@ -46,6 +46,7 @@ import {
   CIRCLE_LIGHT_HEIGHT_M,
   CIRCLE_LIGHT_APPEAR_CD,
   sanitizeCircleCandleReflect,
+  sanitizeCircleCandleGloss,
   computeCandleShadowDarkness,
   computeCircleCentreLocal,
   CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
@@ -1243,6 +1244,7 @@ export class RitualPaperRig {
       light.updateWorldMatrix(true, false);
       light.getWorldPosition(emberCandleGlowUniforms.uCircleGlowPos.value);
     }
+    emberCandleGlowUniforms.uCircleGlowGloss.value = sanitizeCircleCandleGloss(settings.circleCandleGloss);
     emberCandleGlowUniforms.uCircleGlowColor.value.setRGB(1.0, 0.3, 0.1).multiplyScalar(waxLevel * CIRCLE_CANDLE_REFLECT_GAIN);
 
     // "発動" flash: a glow welling up from the circle centre (the circle's ink itself is not

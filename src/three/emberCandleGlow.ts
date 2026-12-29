@@ -15,6 +15,8 @@ export const emberCandleGlowUniforms = {
   uCircleGlowPos: { value: new THREE.Vector3() },
   uCircleGlowColor: { value: new THREE.Color(0, 0, 0) },
   uCircleGlowRange: { value: 0.22 },
+  /** 0..1: how glossy (sharp, bright highlight) the circle's reflection on the wax is. */
+  uCircleGlowGloss: { value: 0.85 },
 };
 
 export function applyEmberCandleGlow(material: THREE.MeshStandardMaterial): void {
@@ -32,16 +34,21 @@ uniform float uEmberGlowRange;
 uniform vec3 uCircleGlowPos;
 uniform vec3 uCircleGlowColor;
 uniform float uCircleGlowRange;
-vec3 emberWaxLight(vec3 pos, vec3 color, float range, vec3 N, vec3 V, vec3 albedo, float shine) {
+uniform float uCircleGlowGloss;
+vec3 emberWaxLight(vec3 pos, vec3 color, float range, vec3 N, vec3 V, vec3 albedo, float shine, float gloss) {
   vec3 lp = (viewMatrix * vec4(pos, 1.0)).xyz + vViewPosition;
   float dist = length(lp);
   vec3 L = lp / max(dist, 1e-5);
   float att = 1.0 / (1.0 + (dist / range) * (dist / range));
   float wrap = max((dot(N, L) + 0.35) / 1.35, 0.0);
-  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 48.0);
+  // gloss 0..1: like turning the wax's roughness down, the highlight gets smaller and much
+  // brighter (energy kept roughly constant), and the soft spread of the light shrinks.
+  float specPow = mix(48.0, 900.0, gloss * gloss);
+  float specGain = 1.6 * mix(1.0, (specPow + 8.0) / 56.0, gloss);
+  float spec = pow(max(dot(N, normalize(L + V)), 0.0), specPow) * specGain;
   // Grazing sheen along the candle's edge facing the light (glossy wax).
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * max(dot(N, L), 0.0);
-  return color * att * (albedo * wrap * 0.6 + vec3(spec * 1.6) + vec3(rim * shine));
+  float rim = pow(1.0 - max(dot(N, V), 0.0), mix(3.0, 7.0, gloss)) * max(dot(N, L), 0.0);
+  return color * att * (albedo * wrap * mix(0.6, 0.3, gloss) + vec3(spec) + vec3(rim * shine * mix(1.0, 1.6, gloss)));
 }`,
       )
       .replace(
@@ -49,8 +56,8 @@ vec3 emberWaxLight(vec3 pos, vec3 color, float range, vec3 N, vec3 V, vec3 albed
         `{
   vec3 V = normalize(vViewPosition);
   vec3 N = normalize(normal);
-  outgoingLight += emberWaxLight(uEmberGlowPos, uEmberGlowColor, uEmberGlowRange, N, V, diffuseColor.rgb, 0.0);
-  outgoingLight += emberWaxLight(uCircleGlowPos, uCircleGlowColor, uCircleGlowRange, N, V, diffuseColor.rgb, 2.2);
+  outgoingLight += emberWaxLight(uEmberGlowPos, uEmberGlowColor, uEmberGlowRange, N, V, diffuseColor.rgb, 0.0, 0.0);
+  outgoingLight += emberWaxLight(uCircleGlowPos, uCircleGlowColor, uCircleGlowRange, N, V, diffuseColor.rgb, 2.2, uCircleGlowGloss);
 }
 #include <opaque_fragment>`,
       );

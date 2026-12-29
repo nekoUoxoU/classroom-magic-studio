@@ -27,6 +27,12 @@ export function sanitizeCircleCandleReflect(value: number | undefined): number {
   return Math.min(CIRCLE_CANDLE_REFLECT_MAX, Math.max(0, value));
 }
 
+/** How glossy the circle's reflection on the candle wax is (0 = soft, 1 = mirror-like; default 0.85). */
+export function sanitizeCircleCandleGloss(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0.85;
+  return Math.min(1, Math.max(0, value));
+}
+
 export const CIRCLE_LIGHT_COLOR_HEX = '#ff4418';
 /** Height of the light above the paper top (m). Below the candle tops, so their shadows run long. */
 export const CIRCLE_LIGHT_HEIGHT_M = 0.06;

@@ -538,6 +538,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     emberFineFloat: 0,
     emberRangeCm: 0,
     circleCandleReflect: 1,
+    circleCandleGloss: 0.85,
     emberTrail: 1,
     emberSize: 1,
     emberDepthEnabled: true,
