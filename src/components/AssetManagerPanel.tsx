@@ -18,6 +18,9 @@ import {
   DEFAULT_MATERIAL_OVERRIDE,
   MAX_DROOP_DEG,
   REAR_SHELF,
+  REAR_SHELF_POSITIONS,
+  isAtRearShelfX,
+  isOnRearShelf,
   DEFAULT_SLOT_ADJUSTMENT,
   ADJUSTABLE_SLOTS,
   REPLACEMENT_SLOT_INFO,
@@ -87,6 +90,7 @@ interface AssetManagerPanelProps {
   onRemoveAsset: (assetId: string) => void;
   onPlaceInstance: (assetId: string, mode: 'floor' | 'ritualDesk' | 'rearShelf' | 'exterior') => void;
   onSelectInstance: (instanceId: string | null) => void;
+  onMoveInstanceOnShelf: (instanceId: string, x: number) => void;
   onUpdateInstanceTransform: (
     instanceId: string,
     patch: Partial<AssetTransform>,
@@ -143,6 +147,7 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
   onPlaceInstance,
   onSelectInstance,
   onUpdateInstanceTransform,
+  onMoveInstanceOnShelf,
   onToggleInstanceVisibility,
   onFocusInstance,
   onRemoveInstance,
@@ -1166,6 +1171,35 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                   <p className="text-[10px] text-zinc-400 leading-relaxed">
                     窓側の壁から0.3m以上外に置かれます（回転・サイズを変えても壁を突き抜けません）。地面の高さは -3.8m です。
                   </p>
+                )}
+
+                {isOnRearShelf(selectedInstance) && (
+                  <div className="grid grid-cols-2 gap-1" role="group" aria-label="棚の上の飾る場所">
+                    {REAR_SHELF_POSITIONS.map((p) => {
+                      const active = isAtRearShelfX(selectedInstance, p.x);
+                      const taken = placedInstances.some(
+                        (i) => i.id !== selectedInstance.id && isAtRearShelfX(i, p.x, 0.25),
+                      );
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          aria-pressed={active}
+                          disabled={taken && !active}
+                          title={taken && !active ? '別のモデルが飾られています' : undefined}
+                          onClick={() => onMoveInstanceOnShelf(selectedInstance.id, p.x)}
+                          className={`min-w-0 text-left px-2 py-1.5 rounded border cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            active
+                              ? 'border-[#e5a93c] text-[#f5ca73] bg-[#e5a93c]/15'
+                              : 'border-white/10 text-zinc-300 bg-[#12151c] hover:bg-[#222836]'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">{p.label}</div>
+                          <div className="text-[10px] text-zinc-400 truncate">{p.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
 
                 <NumericSlider

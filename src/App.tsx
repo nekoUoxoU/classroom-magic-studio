@@ -45,6 +45,7 @@ import {
   createRearShelfInstance,
   DEFAULT_DROOP_DEG,
   isOnRearShelf,
+  moveToRearShelfX,
 } from './studio/assets';
 import {
   activeSlotAdjustments,
@@ -893,6 +894,10 @@ export default function App() {
     [],
   );
 
+  const handleMoveInstanceOnShelf = useCallback((instanceId: string, x: number) => {
+    setPlacedInstances((prev) => prev.map((i) => (i.id === instanceId ? moveToRearShelfX(i, x) : i)));
+  }, []);
+
   const handleToggleInstanceVisibility = useCallback((instanceId: string) => {
     setPlacedInstances((prev) =>
       prev.map((inst) =>
@@ -1627,6 +1632,7 @@ export default function App() {
         onPlaceInstance={handlePlaceInstance}
         onSelectInstance={setSelectedInstanceId}
         onUpdateInstanceTransform={handleUpdateInstanceTransform}
+        onMoveInstanceOnShelf={handleMoveInstanceOnShelf}
         onToggleInstanceVisibility={handleToggleInstanceVisibility}
         onFocusInstance={handleFocusInstance}
         onRemoveInstance={handleRemoveInstance}

@@ -279,6 +279,13 @@ export const REAR_SHELF = {
   spotsX: [-3.7, -3.1, -1.85, -1.3, -0.75],
 } as const;
 
+/** The places on the shelf a decoration can be moved to with one press. */
+export const REAR_SHELF_POSITIONS = [
+  { id: 1, label: 'ポジション1', desc: '窓側の端', x: REAR_SHELF.spotsX[0] },
+  // Bare wall between the open shelf and the cork board, between the ball and the tray on the shelf.
+  { id: 2, label: 'ポジション2', desc: '棚と掲示板の間', x: 0.96 },
+] as const;
+
 /** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */
 export const REAR_SHELF_ENLARGE = 1.5;
 /** Flowers in a vase are the eye-catcher of the shelf: a 18 cm model stands about 80 cm tall. */
@@ -303,6 +310,21 @@ export function isOnRearShelf({ zone, transform: { position } }: PlacedAssetInst
     Math.abs(position[1] - REAR_SHELF.topY) < 0.1 &&
     Math.abs(position[2] - REAR_SHELF.centerZ) < 0.3
   );
+}
+
+/** Whether the model stands at this x on the shelf, or close enough to be in the way of another one. */
+export function isAtRearShelfX(inst: PlacedAssetInstance, x: number, reach = 0.02): boolean {
+  return isOnRearShelf(inst) && Math.abs(inst.transform.position[0] - x) < reach;
+}
+
+/** Moves a placed model along the shelf. Its size, turn and droop stay, and the position sliders reset to the new place. */
+export function moveToRearShelfX(inst: PlacedAssetInstance, x: number): PlacedAssetInstance {
+  const position: AssetTransform['position'] = [x, REAR_SHELF.topY, REAR_SHELF.centerZ];
+  return {
+    ...inst,
+    transform: { ...inst.transform, position },
+    initialTransform: { ...(inst.initialTransform ?? inst.transform), position },
+  };
 }
 
 /** Stands a model on the shelf at the back of the classroom, on the first spot nothing placed is using. */
