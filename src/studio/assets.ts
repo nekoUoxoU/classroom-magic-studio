@@ -265,6 +265,8 @@ export function createPlacedInstance(
 /** Nod of a flower on the back shelf: the blossom faces the middle of the classroom. */
 export const DEFAULT_DROOP_DEG = 50;
 export const MAX_DROOP_DEG = 90;
+/** Light on a flower alone: enough to show its colour where the morning sun does not reach. */
+export const DEFAULT_FLOWER_LIGHT = 0.35;
 
 /** Top of the student lockers along the back wall (metres). */
 export const REAR_SHELF = {
@@ -344,7 +346,7 @@ export function createRearShelfInstance(
       position: [Number(x.toFixed(3)), REAR_SHELF.topY, REAR_SHELF.centerZ],
       rotationDeg: [0, REAR_SHELF.yawDeg, 0],
       scale: canDroop ? computeShelfFlowerScale(asset.stats.dimensions) : computeRearShelfScale(asset.stats.dimensions),
-      ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG }),
+      ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG, flowerLight: DEFAULT_FLOWER_LIGHT }),
     },
   };
 }
@@ -378,7 +380,11 @@ export function clampTransform(t: AssetTransform, zone: AssetZone = 'interior'):
       clamp(t.rotationDeg[2], -180, 180),
     ],
     scale: clamp(t.scale, 0.02, 8.0),
-    ...(typeof t.droopDeg === 'number' && { droopDeg: clamp(t.droopDeg, 0, MAX_DROOP_DEG) }),
+    ...(typeof t.droopDeg === 'number' && {
+      droopDeg: clamp(t.droopDeg, 0, MAX_DROOP_DEG),
+      // Flowers saved before there was a light get the usual one.
+      flowerLight: clamp(typeof t.flowerLight === 'number' ? t.flowerLight : DEFAULT_FLOWER_LIGHT, 0, 1),
+    }),
   };
 }
 

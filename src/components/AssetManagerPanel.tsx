@@ -1302,6 +1302,20 @@ export const AssetManagerPanel: React.FC<AssetManagerPanelProps> = ({
                       step={1}
                       onChange={(v) => onUpdateInstanceTransform(selectedInstance.id, { droopDeg: v })}
                     />
+                    <NumericSlider
+                      key={`flower-light-${selectedInstance.id}`}
+                      id="inst-flower-light"
+                      label="花に当てる光（花瓶には当たりません）"
+                      decimals={0}
+                      unit="%"
+                      factor={100}
+                      defaultValue={initial?.flowerLight}
+                      value={selectedInstance.transform.flowerLight ?? 0}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(v) => onUpdateInstanceTransform(selectedInstance.id, { flowerLight: v })}
+                    />
                   </div>
                 )}
 
