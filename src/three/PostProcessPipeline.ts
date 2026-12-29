@@ -474,6 +474,9 @@ class VolumetricScatteringPass extends Pass {
         uShaftContrast: { value: 1 },
         uVolColor: { value: new THREE.Color() },
         uKnee: { value: 0 },
+        uFloorKnee: { value: 0 },
+        uViewToWorldY: { value: new THREE.Vector4() },
+        uProjInv: { value: new THREE.Matrix4() },
         uShaftBlend: { value: 0 },
         uDepthRange: { value: new THREE.Vector2() },
       },
@@ -494,6 +497,10 @@ class VolumetricScatteringPass extends Pass {
         uniform float uShaftContrast;
         uniform vec3 uVolColor;
         uniform float uKnee;
+        uniform float uFloorKnee;
+        uniform mat4 uProjInv;
+        // Row of the camera matrix that gives the height above the floor
+        uniform vec4 uViewToWorldY;
         uniform vec2 uDepthRange;
         uniform float uShaftBlend;
 
@@ -536,8 +543,16 @@ class VolumetricScatteringPass extends Pass {
           return shaft * mix(0.3, 1.0, smoothstep(1.0, 8.0, distance));
         }
 
+        // The floor has a knee of its own (furniture feet are too small to matter)
+        float kneeHere() {
+          if (uFloorKnee == uKnee) return uKnee;
+          vec4 view = uProjInv * vec4(vec3(vUv, texture2D(tDepth, vUv).x) * 2.0 - 1.0, 1.0);
+          float height = dot(uViewToWorldY, vec4(view.xyz / view.w, 1.0));
+          return abs(height) < 0.012 ? uFloorKnee : uKnee;
+        }
+
         void main() {
-          vec4 base = rollOffHighlights(texture2D(tDiffuse, vUv), uKnee);
+          vec4 base = rollOffHighlights(texture2D(tDiffuse, vUv), kneeHere());
           vec3 scatter = uSmooth > 0.5 ? smoothScatter() : texture2D(tScatter, vUv).rgb;
           if (uShaftBlend > 0.0) {
             float distance = viewDistance(vUv);
@@ -642,6 +657,10 @@ class VolumetricScatteringPass extends Pass {
       cu.uShaftBlend.value = this.look.shaftBlend;
       cu.uVolColor.value.copy(this.volumetricColor);
       cu.uKnee.value = this.look.highlightKnee;
+      cu.uFloorKnee.value = this.look.floorKnee;
+      cu.uProjInv.value.copy(this.camera.projectionMatrixInverse);
+      const m = this.camera.matrixWorld.elements;
+      cu.uViewToWorldY.value.set(m[1], m[5], m[9], m[13]);
       cu.uDepthRange.value.set(this.camera.near, this.camera.far);
       if (this.renderToScreen) {
         renderer.setRenderTarget(null);

@@ -165,6 +165,7 @@ export class PosterRig {
         const tape = new THREE.Mesh(this.tapeGeo, this.tapeMat);
         tape.position.set(sx * (size.width / 2 - 0.012), size.height / 2 - 0.006, 0.0008);
         tape.rotation.z = sx * -0.7;
+        tape.receiveShadow = true;
         parent.add(tape);
       }
       return;
@@ -175,6 +176,7 @@ export class PosterRig {
       for (const x of xs) {
         const pin = new THREE.Mesh(geo, mat);
         pin.rotation.x = Math.PI / 2;
+        pin.receiveShadow = true;
         pin.position.set(x, y, style === 'magnet' ? 0.0035 : 0.0045);
         parent.add(pin);
       }

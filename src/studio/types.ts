@@ -414,6 +414,8 @@ export interface EnvironmentSettings {
   morningDawnSun?: boolean;
   /** How far the sun moves towards that position, 0.1 - 1 (default 1). */
   morningDawnSunAmount?: number;
+  /** 朝 only: glare of the sun on the floor, 0 (matt) - 2 (default 1). */
+  morningFloorGlare?: number;
 }
 
 /** The switches of 朝の雰囲気. */
@@ -425,6 +427,7 @@ export type MorningSwitches = Pick<
   | 'morningRaysAmount'
   | 'morningDawnSun'
   | 'morningDawnSunAmount'
+  | 'morningFloorGlare'
 >;
 
 export interface ExteriorSkySettings {

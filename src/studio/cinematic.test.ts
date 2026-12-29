@@ -172,3 +172,34 @@ test('the amounts grade the rays and the turn of the sun', () => {
   assert.deepEqual(getMorningStyleLightingPatch({ ...dawn, morningDawnSun: false }, { morningDawnSunAmount: 0.5 }), {});
   assert.deepEqual(getMorningStyleLightingPatch({ ...morning, morningRaysAmount: 0.5 }, { morningRaysAmount: 0.5 }), {});
 });
+
+test('only the morning changes how the floor answers the sun, with every switch', () => {
+  assert.equal(NEUTRAL_LOOK.floorKnee, NEUTRAL_LOOK.highlightKnee);
+  assert.equal(NEUTRAL_LOOK.floorSunLit, 1);
+  assert.deepEqual(NEUTRAL_LOOK.floorSunGlare, [1, 1, 1]);
+  for (const morningDawn of [true, false]) {
+    for (const morningLeaves of [true, false]) {
+      for (const morningRays of [true, false]) {
+        const look = getCinematicLook({ timeOfDay: 'morning', morningDawn, morningLeaves, morningRays });
+        // The glare glows past the limit that keeps desks from washing out ...
+        assert.ok(look.floorKnee > look.highlightKnee);
+        // ... and the wood around it stays darker, so the glare stands out
+        assert.ok(look.floorSunLit < 1);
+      }
+    }
+  }
+});
+
+test('床の照り返し grades the glare on the floor and nothing else', () => {
+  const standard = getCinematicLook(morning);
+  const at = (morningFloorGlare: number) => getCinematicLook({ ...morning, morningFloorGlare });
+  assert.equal(at(1), standard);
+  assert.equal(at(Number.NaN), standard);
+  assert.deepEqual(at(0).floorSunGlare, [0, 0, 0]);
+  assert.ok(at(2).floorSunGlare[0] > standard.floorSunGlare[0] && at(2).floorKnee > standard.floorKnee);
+  for (const amount of [0, 0.5, 2]) {
+    const { floorKnee, floorSunGlare } = standard;
+    assert.deepEqual({ ...at(amount), floorKnee, floorSunGlare }, standard);
+  }
+  assert.equal(getCinematicLook({ timeOfDay: 'evening', morningFloorGlare: 2 }), NEUTRAL_LOOK);
+});

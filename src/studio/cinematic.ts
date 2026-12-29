@@ -40,6 +40,11 @@ export interface CinematicLook {
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
   highlightKnee: number;
+  /** The same for the floor, higher so that the sun's glare on the varnish still glows. */
+  floorKnee: number;
+  /** Sunlight on the floor: multipliers of its lit wood colour and (r, g, b) of the glare on its varnish. */
+  floorSunLit: number;
+  floorSunGlare: [number, number, number];
   /** Colour multipliers of dark / bright parts of the graded frame. */
   shadowTint: [number, number, number];
   highlightTint: [number, number, number];
@@ -63,6 +68,9 @@ export const NEUTRAL_LOOK: CinematicLook = {
   shaftBlend: 0,
   shaftSmooth: false,
   highlightKnee: 0,
+  floorKnee: 0,
+  floorSunLit: 1,
+  floorSunGlare: [1, 1, 1],
   shadowTint: [1, 1, 1],
   highlightTint: [1, 1, 1],
   vignette: 0,
@@ -85,6 +93,9 @@ const SOFT_SUNBEAM_LOOK: CinematicLook = {
   shaftBlend: 0,
   shaftSmooth: true,
   highlightKnee: 0.75,
+  floorKnee: 2.4,
+  floorSunLit: 0.3,
+  floorSunGlare: [0.5, 0.38, 0.25],
   shadowTint: [0.95, 0.98, 1.06],
   highlightTint: [1.03, 1, 0.96],
   vignette: 0.2,
@@ -173,6 +184,7 @@ export interface MorningStyle {
 }
 
 export const MORNING_RAYS_RANGE = { min: 0.1, max: 2, initial: 1 } as const;
+export const MORNING_FLOOR_GLARE_RANGE = { min: 0, max: 2, initial: 1 } as const;
 export const MORNING_DAWN_SUN_RANGE = { min: 0.1, max: 1, initial: 1 } as const;
 
 /** Amount of a switch from (possibly older or broken) settings. */
@@ -203,8 +215,20 @@ export function getCinematicLook(environment: MorningEnvironment): CinematicLook
   if (environment.timeOfDay !== 'morning') return NEUTRAL_LOOK;
   const style = resolveMorningStyle(environment);
   const look = MORNING_LOOKS[style.dawn ? 'dawn' : style.leaves ? 'leafy' : 'sunbeam'];
-  if (style.rays === 0) return look.soft;
-  return style.rays === 1 ? look.rays : mixRays(look.soft, look.rays, style.rays);
+  const rays =
+    style.rays === 0 ? look.soft : style.rays === 1 ? look.rays : mixRays(look.soft, look.rays, style.rays);
+  const glare = resolveAmount(environment.morningFloorGlare, MORNING_FLOOR_GLARE_RANGE);
+  return glare === 1 ? rays : withFloorGlare(rays, glare);
+}
+
+/** 床の照り返し: a stronger glare also needs a higher limit, or it would only grow wider. */
+function withFloorGlare(look: CinematicLook, amount: number): CinematicLook {
+  const [r, g, b] = look.floorSunGlare;
+  return {
+    ...look,
+    floorKnee: look.highlightKnee + (look.floorKnee - look.highlightKnee) * amount,
+    floorSunGlare: [r * amount, g * amount, b * amount],
+  };
 }
 
 /**
