@@ -189,3 +189,17 @@ test('only the morning changes how the floor answers the sun, with every switch'
     }
   }
 });
+
+test('床の照り返し grades the glare on the floor and nothing else', () => {
+  const standard = getCinematicLook(morning);
+  const at = (morningFloorGlare: number) => getCinematicLook({ ...morning, morningFloorGlare });
+  assert.equal(at(1), standard);
+  assert.equal(at(Number.NaN), standard);
+  assert.deepEqual(at(0).floorSunGlare, [0, 0, 0]);
+  assert.ok(at(2).floorSunGlare[0] > standard.floorSunGlare[0] && at(2).floorKnee > standard.floorKnee);
+  for (const amount of [0, 0.5, 2]) {
+    const { floorKnee, floorSunGlare } = standard;
+    assert.deepEqual({ ...at(amount), floorKnee, floorSunGlare }, standard);
+  }
+  assert.equal(getCinematicLook({ timeOfDay: 'evening', morningFloorGlare: 2 }), NEUTRAL_LOOK);
+});
