@@ -14,8 +14,18 @@ import {
   isFineSparkAlive,
   sanitizeFineSparkFloat,
   stepFineSparks,
+  type FineSparkPool,
 } from './fineSparks';
-import { computeEmberRangeM, EMBER_RANGE_RADII } from './magicSparks';
+import {
+  computeEmberRangeM,
+  computeEmberTightness,
+  createSparkPool,
+  EMBER_RANGE_RADII,
+  emitSparkBurst,
+  stepSparks,
+  STREAK_SPARK_MOTION,
+  type SparkPool,
+} from './magicSparks';
 import { clampMagicSettings } from './magic';
 import { DEFAULT_STUDIO_STATE } from './presets';
 import type { MagicSettings } from './types';
@@ -159,5 +169,35 @@ test('the range setting widens and narrows both thrown and floating sparks', () 
   for (const share of [0, 1]) {
     const [small, auto, wide] = [5, 0, 35].map((cm) => typicalReach(cm, share));
     assert.ok(small < 0.09 && small < auto * 0.7 && wide > auto * 1.3, `${share}: ${small} ${auto} ${wide}`);
+  }
+});
+
+test('every spark style keeps to a narrow range', () => {
+  const field90 = (rangeCm: number, style: 'round' | 'streak' | 'thrown' | 'float') => {
+    const f = { ...field, radius: computeEmberRangeM(rangeCm, 0.1296) / EMBER_RANGE_RADII };
+    const fine = style === 'thrown' || style === 'float';
+    const p = fine ? createFineSparkPool() : createSparkPool();
+    const spread = f.radius * 0.45;
+    if (fine) {
+      emitFineSparks(p as FineSparkPool, 150, origin, seeded(), spread, 0.35, style === 'float' ? 1 : 0, fineSparkReach(f));
+    } else {
+      const motion = style === 'streak' ? STREAK_SPARK_MOTION : undefined;
+      emitSparkBurst(p as SparkPool, 150, origin, seeded(), spread, 0.35, motion, computeEmberTightness(f.radius));
+    }
+    const r: number[] = [];
+    for (let k = 0; k < 150; k++) {
+      if (fine) stepFineSparks(p as FineSparkPool, 1 / 60, f, desk);
+      else stepSparks(p as SparkPool, 1 / 60, f);
+      for (let i = 0; i < p.capacity; i++) {
+        if (p.age[i] >= 0 && p.age[i] < p.life[i]) r.push(Math.hypot(p.pos[i * 3], p.pos[i * 3 + 2]) * 100);
+      }
+    }
+    return r.sort((a, b) => a - b)[Math.floor(r.length * 0.9)];
+  };
+  for (const style of ['round', 'streak', 'thrown', 'float'] as const) {
+    for (const cm of [0.5, 1, 3]) {
+      const got = field90(cm, style);
+      assert.ok(got < cm * 1.6, `${style} at ${cm} cm: 90% within ${got} cm`);
+    }
   }
 });

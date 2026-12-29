@@ -68,6 +68,7 @@ import {
   STREAK_SPARK_MOTION,
   EMBER_RANGE_RADII,
   computeEmberRangeM,
+  computeEmberTightness,
   sanitizeEmberCandleGlow,
   computeEmberCandleGlowLevel,
   BLOOM_EMBER_BRIGHTNESS_DEFAULT,
@@ -985,8 +986,9 @@ export class RitualPaperRig {
     if (!settings.visible) return;
     this.flash = triggerFlash(this.flash, settings.flashStrength);
     const centre = this.computeCircleCentre(settings, 0.004);
-    const spread =
-      settings.emberSpreadEnabled === false ? 0.015 : Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII);
+    // Born across part of the range, or (off) in one spot; never wider than a narrow range.
+    const wide = this.emberField.radius * EMBER_BIRTH_SPREAD_RADII;
+    const spread = settings.emberSpreadEnabled === false ? Math.min(0.015, wide) : wide;
     const stagger = settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC;
     if (settings.emberFineEnabled === true) {
       emitFineSparks(
@@ -1009,6 +1011,7 @@ export class RitualPaperRig {
       spread,
       stagger,
       settings.emberStreakEnabled === true ? STREAK_SPARK_MOTION : undefined,
+      computeEmberTightness(this.emberField.radius),
     );
   }
 
