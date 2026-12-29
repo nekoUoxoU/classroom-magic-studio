@@ -6,8 +6,10 @@ import {
   EMBER_FLOAT_HEIGHT_M,
   EMBER_HOVER_HEIGHT_M,
   EMBER_RANGE_RADII,
+  EMBER_REFERENCE_RADIUS_M,
   EMBER_SWIRL,
   EMBER_TURBULENCE,
+  computeEmberTightness,
   sanitizeSparkAmount,
   type EmberField,
 } from './magicSparks';
@@ -35,12 +37,9 @@ export const FINE_SPARKS_PER_BURST = 150;
 /** Fall (m/s²), well below real gravity: the scene is small and should feel slowed down. */
 export const FINE_SPARK_GRAVITY = 1.5;
 export const FINE_SPARK_DRAG = 4.2;
-/** The range (circle radii, m) the throw is tuned for: the default circle's. */
-const REFERENCE_RADIUS_M = 0.1296;
-
 /** How far sparks are thrown compared with the default, from the range the swarm is given. */
 export function fineSparkReach(field: Pick<EmberField, 'radius'>): number {
-  return clamp(field.radius / REFERENCE_RADIUS_M, 0.1, 3);
+  return clamp(field.radius / EMBER_REFERENCE_RADIUS_M, 0.02, 3);
 }
 
 /** Speed kept when a spark skips off the desk (up / along). */
@@ -170,8 +169,8 @@ export function emitFineSparks(
   /** From fineSparkReach: 1 = the default range. */
   reach = 1,
 ): void {
-  // A wider range spreads them outwards more than upwards.
-  const lift = Math.min(reach, Math.sqrt(reach));
+  // Height changes less than width: wide does not shoot up, narrow is a small fountain.
+  const lift = Math.sqrt(reach);
   let slot = -1;
   // Every k-th spark by share (not by chance), so even a few sparks keep the set mix.
   const share = sanitizeFineSparkFloat(floatShare);
@@ -240,7 +239,7 @@ function emitFloating(
       y: origin.y + 0.001,
       z: origin.z + Math.sin(a) * r,
       vx: Math.cos(dir) * speed,
-      vy: 0.02 + random() * 0.15,
+      vy: (0.02 + random() * 0.15) * Math.min(1, Math.sqrt(reach)),
       vz: Math.sin(dir) * speed,
       age: -random() * stagger,
       life: 1.8 + random() * 2,
@@ -271,7 +270,7 @@ function burst(p: FineSparkPool, i: number, reach: number): void {
     const a = random() * Math.PI * 2;
     const y = random() * 2 - 1;
     const h = Math.sqrt(1 - y * y);
-    const speed = ((0.28 + random() * 0.42) * (floating ? 0.6 : 1) * Math.min(1, Math.sqrt(reach))) / generation;
+    const speed = ((0.28 + random() * 0.42) * (floating ? 0.6 : 1) * Math.min(1, reach * 1.5)) / generation;
     writeSpark(
       p,
       slot,
@@ -351,26 +350,31 @@ function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDes
     if (p.kind[i * 4 + 1] === MOTION_FLOAT) {
       // The round embers' dance: swirl round the circle, slow turbulence, a lift that fades
       // as it cools, eased back towards the circle and below the hover height.
-      const R = Math.max(0.02, field.radius);
+      // Kept to a narrow range the same way too (see stepSparks).
+      const R = Math.max(0.003, field.radius);
+      const tight = computeEmberTightness(R);
+      const push = FLOAT_LIVELINESS * Math.pow(tight, 0.6);
+      const pullIn = EMBER_CENTRE_PULL / Math.pow(tight, 0.6);
+      const low = Math.sqrt(tight);
       const dx = x - field.x;
       const dz = z - field.z;
       const r = Math.hypot(dx, dz) || 1e-6;
       const height = y - field.floorY;
-      const sw = FLOAT_LIVELINESS * EMBER_SWIRL * p.kind[i * 4 + 3] * Math.min(1, r / (R * 0.5));
-      const turb = FLOAT_LIVELINESS * EMBER_TURBULENCE;
+      const sw = push * EMBER_SWIRL * p.kind[i * 4 + 3] * Math.min(1, r / (R * 0.5));
+      const turb = push * EMBER_TURBULENCE;
       const out = Math.max(0, r - R * EMBER_RANGE_RADII) * 30;
       // Each keeps to its own height, so they fill the air over the circle, not one layer.
-      const level = EMBER_FLOAT_HEIGHT_M * (0.35 + 1.3 * ((p.seed[i] * 13.7) % 1));
+      const level = low * EMBER_FLOAT_HEIGHT_M * (0.35 + 1.3 * ((p.seed[i] * 13.7) % 1));
       const f = 0.9 + p.seed[i] * 0.8;
-      ax = (-dz / r) * sw - dx * EMBER_CENTRE_PULL - (dx / r) * out;
-      az = (dx / r) * sw - dz * EMBER_CENTRE_PULL - (dz / r) * out;
+      ax = (-dz / r) * sw - dx * pullIn - (dx / r) * out;
+      az = (dx / r) * sw - dz * pullIn - (dz / r) * out;
       ax += turb * (Math.sin(age * f + s + z * 9) + 0.5 * Math.sin(age * 2.6 + s * 1.7));
       az += turb * (Math.cos(age * f * 0.9 + s * 1.3 + x * 9) + 0.5 * Math.sin(age * 2.2 + s * 0.6));
       ay =
         FLOAT_LIVELINESS * EMBER_BUOYANCY * (1 - (0.7 * age) / p.life[i]) * (1 - height / level) +
         turb * 0.5 * Math.sin(age * 1.7 + s * 2.1) -
-        Math.max(0, height - EMBER_HOVER_HEIGHT_M) * 6 +
-        Math.max(0, 0.01 - height) * 20;
+        Math.max(0, height - EMBER_HOVER_HEIGHT_M * low) * 6 +
+        Math.max(0, 0.01 * low - height) * 20;
     }
     p.acc[o] = ax - p.vel[o] * drag;
     p.acc[o + 1] = ay - p.vel[o + 1] * drag;
