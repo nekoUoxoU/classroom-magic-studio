@@ -1322,6 +1322,16 @@ export default function App() {
     }
   };
 
+  /** Ctrl+Z / Ctrl+Y and the buttons on the timeline: one edit of the route back or forward. */
+  const stepRouteHistory = (back: boolean) => {
+    if (isRecording) return;
+    const label = back ? animationStore.undoLabel : animationStore.redoLabel;
+    const what = back ? '元に戻しました' : 'やり直しました';
+    setNotice(label ? `${what}（${label}）` : back ? 'これ以上は戻せません' : 'やり直すものがありません');
+    if (back) animationStore.undo();
+    else animationStore.redo();
+  };
+
   useStudioShortcuts(
     (action) => {
       if (isRecording) return;
@@ -1337,14 +1347,8 @@ export default function App() {
         case 'togglePanel':
           return setIsPanelOpen((o) => !o);
         case 'undo':
-        case 'redo': {
-          if (!animationTabOpen) return;
-          const back = action === 'undo';
-          const label = back ? animationStore.undoLabel : animationStore.redoLabel;
-          const what = back ? '元に戻しました' : 'やり直しました';
-          setNotice(label ? `${what}（${label}）` : back ? 'これ以上は戻せません' : 'やり直すものがありません');
-          return back ? animationStore.undo() : animationStore.redo();
-        }
+        case 'redo':
+          return animationTabOpen ? stepRouteHistory(action === 'undo') : undefined;
         case 'playAnimation':
           return animationTabOpen ? handlePlayPauseAnimation() : undefined;
         default:
@@ -1492,6 +1496,8 @@ export default function App() {
               onSeek={handleSeekAnimation}
               onPlayPause={handlePlayPauseAnimation}
               onAddKey={handleAddCameraKey}
+              onUndo={() => stepRouteHistory(true)}
+              onRedo={() => stepRouteHistory(false)}
               loop={animationLoop}
               onToggleLoop={() => setAnimationLoop((v) => !v)}
               keyCapture={keyCapture}

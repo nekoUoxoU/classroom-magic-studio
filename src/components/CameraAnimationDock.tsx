@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTouchUi } from './useMobileLayout';
-import { Keyboard, Pause, Play, Plus, Repeat, SkipBack, X } from 'lucide-react';
+import { Keyboard, Pause, Play, Plus, Redo2, Repeat, SkipBack, Undo2, X } from 'lucide-react';
 import {
   ANIMATION_MAX_SEC,
   CUE_LABELS,
@@ -26,6 +26,8 @@ interface DockProps {
   onSeek: (time: number) => void;
   onPlayPause: () => void;
   onAddKey: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
   loop: boolean;
   onToggleLoop: () => void;
   keyCapture: boolean;
@@ -59,6 +61,8 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
   onSeek,
   onPlayPause,
   onAddKey,
+  onUndo,
+  onRedo,
   loop,
   onToggleLoop,
   keyCapture,
@@ -308,7 +312,9 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           <span ref={timeRef} id="animation-time" className="text-sm font-semibold text-zinc-100">
             0.00
           </span>{' '}
-          / {animation.duration.toFixed(1)} 秒
+          <span className={touch ? 'hidden @min-[560px]:inline' : undefined}>
+            / {animation.duration.toFixed(1)} 秒
+          </span>
         </div>
         {count > 1 && (
           <button
@@ -317,11 +323,30 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
             onClick={() => setPicked([])}
             className={`${SMALL_BUTTON} ml-2`}
           >
-            {count}個を選択中
+            {count}個<span className={touch ? 'hidden @min-[560px]:inline' : undefined}>を選択中</span>
             <X className="h-3 w-3" aria-label="選択を解除" />
           </button>
         )}
         <div className="flex-1" />
+        {/* Without a keyboard there is no Ctrl+Z, so touch screens get buttons. */}
+        {touch && (
+          <>
+            <IconButton
+              label={store.undoLabel ? `一つ戻る（${store.undoLabel}）` : '一つ戻る'}
+              disabled={store.undoLabel === null}
+              onClick={onUndo}
+            >
+              <Undo2 className="h-5 w-5" aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              label={store.redoLabel ? `やり直す（${store.redoLabel}）` : 'やり直す'}
+              disabled={store.redoLabel === null}
+              onClick={onRedo}
+            >
+              <Redo2 className="h-5 w-5" aria-hidden="true" />
+            </IconButton>
+          </>
+        )}
         <button
           type="button"
           onClick={onToggleKeyCapture}
@@ -342,10 +367,12 @@ export const CameraAnimationDock: React.FC<DockProps> = ({
           onClick={onAddKey}
           aria-label="この構図を追加"
           title="今見えている構図を、カメラの通過点としてタイムラインに追加します"
-          className="flex h-8 items-center gap-1 rounded-md border border-[#e5a93c]/60 bg-[#e5a93c]/14 px-2.5 text-xs font-semibold text-[#f3c46b] hover:bg-[#e5a93c]/25 whitespace-nowrap cursor-pointer"
+          className={`${touch && count > 1 ? 'hidden @min-[560px]:flex' : 'flex'} h-8 shrink-0 items-center gap-1 rounded-md border border-[#e5a93c]/60 bg-[#e5a93c]/14 px-2.5 text-xs font-semibold text-[#f3c46b] hover:bg-[#e5a93c]/25 whitespace-nowrap cursor-pointer`}
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>この構図を追加</span>
+          <span>
+            <span className={touch ? 'hidden @min-[560px]:inline' : undefined}>この構図を</span>追加
+          </span>
         </button>
         <IconButton label="タイムラインを閉じる" onClick={onClose}>
           <X className="h-4 w-4" aria-hidden="true" />
@@ -581,16 +608,18 @@ const CameraSegments: React.FC<{
 const IconButton: React.FC<{
   label: string;
   pressed?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: React.ReactNode;
-}> = ({ label, pressed, onClick, children }) => (
+}> = ({ label, pressed, disabled, onClick, children }) => (
   <button
     type="button"
     aria-label={label}
     aria-pressed={pressed}
     title={label}
+    disabled={disabled}
     onClick={onClick}
-    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md cursor-pointer ${
+    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md cursor-pointer disabled:cursor-not-allowed disabled:opacity-35 ${
       pressed ? 'bg-[#e5a93c]/20 text-[#f3c46b]' : 'text-zinc-300 hover:bg-white/8'
     }`}
   >
