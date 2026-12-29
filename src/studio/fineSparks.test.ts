@@ -155,7 +155,7 @@ test('the share sets how many float; 0 leaves the thrown sparks as they were', (
 
 test('the range setting widens and narrows both thrown and floating sparks', () => {
   const typicalReach = (rangeCm: number, share: number) => {
-    const f = { ...field, radius: computeEmberRangeM(rangeCm, 0.1296) / EMBER_RANGE_RADII };
+    const f = { ...field, radius: computeEmberRangeM(rangeCm, 0.1296) / EMBER_RANGE_RADII, limit: rangeCm / 100 };
     const p = createFineSparkPool();
     emitFineSparks(p, 150, origin, seeded(), f.radius * 0.45, 0, share, fineSparkReach(f));
     for (let k = 0; k < 30; k++) stepFineSparks(p, 1 / 60, f, desk);
@@ -173,8 +173,8 @@ test('the range setting widens and narrows both thrown and floating sparks', () 
 });
 
 test('every spark style keeps to a narrow range', () => {
-  const field90 = (rangeCm: number, style: 'round' | 'streak' | 'thrown' | 'float') => {
-    const f = { ...field, radius: computeEmberRangeM(rangeCm, 0.1296) / EMBER_RANGE_RADII };
+  const widths = (rangeCm: number, style: 'round' | 'streak' | 'thrown' | 'float') => {
+    const f = { ...field, radius: computeEmberRangeM(rangeCm, 0.1296) / EMBER_RANGE_RADII, limit: rangeCm / 100 };
     const fine = style === 'thrown' || style === 'float';
     const p = fine ? createFineSparkPool() : createSparkPool();
     const spread = f.radius * 0.45;
@@ -192,12 +192,13 @@ test('every spark style keeps to a narrow range', () => {
         if (p.age[i] >= 0 && p.age[i] < p.life[i]) r.push(Math.hypot(p.pos[i * 3], p.pos[i * 3 + 2]) * 100);
       }
     }
-    return r.sort((a, b) => a - b)[Math.floor(r.length * 0.9)];
+    r.sort((a, b) => a - b);
+    return [0.9, 0.995].map((q) => r[Math.floor(r.length * q)]);
   };
   for (const style of ['round', 'streak', 'thrown', 'float'] as const) {
-    for (const cm of [0.5, 1, 3]) {
-      const got = field90(cm, style);
-      assert.ok(got < cm * 1.6, `${style} at ${cm} cm: 90% within ${got} cm`);
+    for (const cm of [0.2, 0.5, 1, 3, 10]) {
+      const [most, all] = widths(cm, style);
+      assert.ok(most <= cm * 1.15 && all < cm * 1.5, `${style} at ${cm} cm: 90% within ${most}, 99.5% within ${all}`);
     }
   }
 });
