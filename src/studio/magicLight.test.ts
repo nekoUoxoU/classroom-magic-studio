@@ -255,11 +255,11 @@ test('streak sparks toggle: off by default, old saves read as off', () => {
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberStreakEnabled: true }).emberStreakEnabled, true);
 });
 
-test('ember range: 0 = auto, else 3 - 40 cm', async () => {
+test('ember range: 0 = auto, else 0.5 - 40 cm', async () => {
   const m = await import('./magicSparks');
   assert.equal(DEFAULT_STUDIO_STATE.magic.emberRangeCm, 0);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: 99 }).emberRangeCm, 40);
-  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: 1 }).emberRangeCm, 3);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: 0.1 }).emberRangeCm, 0.5);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: -5 }).emberRangeCm, 0);
   assert.ok(Math.abs(m.computeEmberRangeM(0, 0.1) - 0.1 * m.EMBER_RANGE_RADII) < 1e-12);
   assert.ok(Math.abs(m.computeEmberRangeM(20, 0.1) - 0.2) < 1e-12);

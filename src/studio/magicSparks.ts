@@ -64,8 +64,8 @@ export function sanitizeEmberSize(value: number | undefined): number {
   return clamp(value, EMBER_SIZE_MIN, EMBER_SIZE_MAX);
 }
 
-/** Swarm range (radius, cm): 0 = auto (follows the magic circle), else 3 - 40 cm. */
-export const EMBER_RANGE_CM_MIN = 3;
+/** Swarm range (radius, cm): 0 = auto (follows the magic circle), else 0.5 - 40 cm. */
+export const EMBER_RANGE_CM_MIN = 0.5;
 export const EMBER_RANGE_CM_MAX = 40;
 export function sanitizeEmberRangeCm(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
@@ -79,6 +79,18 @@ export function sanitizeEmberRangeCm(value: number | undefined): number {
 export function computeEmberRangeM(rangeCm: number | undefined, circleRadiusM: number): number {
   const cm = sanitizeEmberRangeCm(rangeCm);
   return cm > 0 ? cm / 100 : circleRadiusM * EMBER_RANGE_RADII;
+}
+
+/** Field radius (m) the motion is tuned for: the default magic circle's. */
+export const EMBER_REFERENCE_RADIUS_M = 0.1296;
+
+/**
+ * How narrow the swarm is kept, 1 (the default range or wider: motion unchanged) towards 0.
+ * A narrow range needs weaker pushes and a stronger pull to the centre, not only a limit
+ * further in: the embers would keep shooting past it.
+ */
+export function computeEmberTightness(fieldRadiusM: number): number {
+  return clamp(fieldRadiusM / EMBER_REFERENCE_RADIUS_M, 0.02, 1);
 }
 
 /** Motion-trail length multiplier (0 = none, default 1, up to 2). */
@@ -288,6 +300,8 @@ export function emitSparkBurst(
   stagger = 0,
   /** Faster, shorter-lived embers (streak sparks); default = normal embers. */
   motion: { speedScale: number; lifeScale: number } = { speedScale: 1, lifeScale: 1 },
+  /** From computeEmberTightness: 1 = the default range or wider. */
+  tightness = 1,
 ): void {
   const n = Math.min(pool.capacity, Math.max(0, Math.floor(count)));
   for (const i of pickSlots(pool, n)) {
@@ -297,9 +311,9 @@ export function emitSparkBurst(
     pool.pos[i * 3 + 1] = origin.y + random() * 0.004;
     pool.pos[i * 3 + 2] = origin.z + Math.sin(a) * r;
     const dir = a + (random() - 0.5) * 0.9;
-    const speed = (0.04 + Math.pow(random(), 1.4) * 0.16) * motion.speedScale;
+    const speed = (0.04 + Math.pow(random(), 1.4) * 0.16) * motion.speedScale * tightness;
     pool.vel[i * 3] = Math.cos(dir) * speed;
-    pool.vel[i * 3 + 1] = 0.03 + random() * 0.1;
+    pool.vel[i * 3 + 1] = (0.03 + random() * 0.1) * Math.sqrt(tightness);
     pool.vel[i * 3 + 2] = Math.sin(dir) * speed;
     pool.age[i] = stagger > 0 ? -random() * stagger : 0;
     pool.life[i] = (EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC)) * motion.lifeScale;
@@ -382,7 +396,12 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
   if (!(dt > 0)) return;
   const h = Math.min(dt, 0.1);
   const drag = Math.exp(-EMBER_DRAG * h);
-  const R = Math.max(0.02, field.radius);
+  const R = Math.max(0.003, field.radius);
+  // Narrow range: pushes down, pull up (so the swarm's size follows the range), and lower.
+  const tight = computeEmberTightness(R);
+  const push = Math.pow(tight, 0.6);
+  const pullIn = EMBER_CENTRE_PULL / Math.pow(tight, 0.6);
+  const low = Math.sqrt(tight);
   const range = R * EMBER_RANGE_RADII;
   for (let i = 0; i < pool.capacity; i++) {
     if (!isSparkAlive(pool, i)) continue;
@@ -402,22 +421,22 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
     const r = Math.hypot(dx, dz) || 1e-6;
     const height = pool.pos[o + 1] - field.floorY;
     // Swirl: tangential push around the centre, strongest near the circle radius.
-    const sw = EMBER_SWIRL * pool.shape[i * 4 + 3] * Math.min(1, r / (R * 0.5));
+    const sw = push * EMBER_SWIRL * pool.shape[i * 4 + 3] * Math.min(1, r / (R * 0.5));
     let ax = (-dz / r) * sw;
     let az = (dx / r) * sw;
     // Turbulence: slow, smooth, per-ember (sum of low-frequency sines of time and position).
     const f1 = 0.7 + pool.seed[i] * 0.6;
-    ax += EMBER_TURBULENCE * (Math.sin(t * f1 + s + pool.pos[o + 2] * 9) + 0.5 * Math.sin(t * 1.9 + s * 1.7));
-    az += EMBER_TURBULENCE * (Math.cos(t * f1 * 0.9 + s * 1.3 + pool.pos[o] * 9) + 0.5 * Math.sin(t * 1.6 + s * 0.6));
+    ax += push * EMBER_TURBULENCE * (Math.sin(t * f1 + s + pool.pos[o + 2] * 9) + 0.5 * Math.sin(t * 1.9 + s * 1.7));
+    az += push * EMBER_TURBULENCE * (Math.cos(t * f1 * 0.9 + s * 1.3 + pool.pos[o] * 9) + 0.5 * Math.sin(t * 1.6 + s * 0.6));
     // Gentle pull towards the circle centre: with the swirl, embers orbit and weave over it.
-    ax -= dx * EMBER_CENTRE_PULL;
-    az -= dz * EMBER_CENTRE_PULL;
+    ax -= dx * pullIn;
+    az -= dz * pullIn;
     let ay =
-      EMBER_BUOYANCY * (0.3 + 0.7 * cool) * (1 - height / EMBER_FLOAT_HEIGHT_M) +
-      EMBER_TURBULENCE * 0.35 * Math.sin(t * 1.3 + s * 2.1);
+      EMBER_BUOYANCY * (0.3 + 0.7 * cool) * (1 - height / (EMBER_FLOAT_HEIGHT_M * low)) +
+      low * EMBER_TURBULENCE * 0.35 * Math.sin(t * 1.3 + s * 2.1);
     // Soft limits: ease back below the hover height and inside the circle's range.
-    if (height > EMBER_HOVER_HEIGHT_M) ay -= (height - EMBER_HOVER_HEIGHT_M) * 6;
-    if (height < 0.01) ay += (0.01 - height) * 20;
+    if (height > EMBER_HOVER_HEIGHT_M * low) ay -= (height - EMBER_HOVER_HEIGHT_M * low) * 6;
+    if (height < 0.01 * low) ay += (0.01 * low - height) * 20;
     if (r > range) {
       const pull = (r - range) * 30;
       ax -= (dx / r) * pull;

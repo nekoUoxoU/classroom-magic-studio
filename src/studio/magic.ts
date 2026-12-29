@@ -12,6 +12,7 @@ import {
   sanitizeFlashStrength,
   sanitizeSparkAmount,
 } from './magicSparks';
+import { sanitizeFineSparkFloat } from './fineSparks';
 import { clampSpinSettings } from './magicSpin';
 import {
   PAPER_IMAGE_OFFSET_LIMIT,
@@ -359,6 +360,8 @@ export function clampMagicSettings(
     circleCandleReflect: sanitizeCircleCandleReflect(patch.circleCandleReflect ?? prev.circleCandleReflect),
     emberRangeCm: sanitizeEmberRangeCm(patch.emberRangeCm ?? prev.emberRangeCm),
     emberStreakEnabled: (patch.emberStreakEnabled ?? prev.emberStreakEnabled) === true,
+    emberFineEnabled: (patch.emberFineEnabled ?? prev.emberFineEnabled) === true,
+    emberFineFloat: sanitizeFineSparkFloat(patch.emberFineFloat ?? prev.emberFineFloat),
     emberRimEnabled: (patch.emberRimEnabled ?? prev.emberRimEnabled) !== false,
     emberSpreadEnabled: (patch.emberSpreadEnabled ?? prev.emberSpreadEnabled) !== false,
     emberStaggerEnabled: (patch.emberStaggerEnabled ?? prev.emberStaggerEnabled) !== false,
