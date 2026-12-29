@@ -45,6 +45,7 @@ import {
   createPlacedInstance,
   createRearShelfInstance,
   DEFAULT_DROOP_DEG,
+  DEFAULT_FLOWER_LIGHT,
   isOnRearShelf,
   moveToRearShelfX,
 } from './studio/assets';
@@ -987,7 +988,7 @@ export default function App() {
         .map((i) =>
           // Flowers put on the shelf before they could nod.
           i.transform.droopDeg === undefined && isOnRearShelf(i) && engineApiRef.current?.canDroop(i.assetId)
-            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG } }
+            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG, flowerLight: DEFAULT_FLOWER_LIGHT } }
             : i,
         )
         // Saved before the initial values were kept: count from how it stands now.

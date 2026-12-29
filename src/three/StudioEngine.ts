@@ -3,6 +3,7 @@ import { resolvePosterSettings } from '../studio/posters/settings';
 import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
 import { SMALL_PROP_MAX_PLACED_SIZE, SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
+import { receiveFlowerLight, setFlowerLight } from './flowerLight';
 import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
@@ -258,6 +259,9 @@ export class StudioEngine {
       /** Meshes drawn from the light copy, in the order of its parts (empty = the model as imported). */
       lightMeshes: THREE.Mesh[];
       droopDeg: number;
+      flowerLight: number;
+      /** The light meshes have geometries of their own instead of the shared upright ones. */
+      ownGeometry: boolean;
     }
   >();
   /** Lighter copy and vase rim of each small prop, shared by everything placed from that model. */
@@ -1459,7 +1463,7 @@ export class StudioEngine {
     const entry = this.placedEntries.get(instId);
     if (!entry) return;
     entry.root.removeFromParent();
-    if (entry.droopDeg > 0) entry.lightMeshes.forEach((m) => m.geometry.dispose());
+    if (entry.ownGeometry) entry.lightMeshes.forEach((m) => m.geometry.dispose());
     this.placedEntries.delete(instId);
   }
 
@@ -1530,7 +1534,17 @@ export class StudioEngine {
         } else {
           this.placedAssetsGroup.add(wrapper);
         }
-        entry = { root: wrapper, assetId: inst.assetId, zone, size, smallAo: false, lightMeshes, droopDeg: 0 };
+        entry = {
+          root: wrapper,
+          assetId: inst.assetId,
+          zone,
+          size,
+          smallAo: false,
+          lightMeshes,
+          droopDeg: 0,
+          flowerLight: 0,
+          ownGeometry: false,
+        };
         this.placedEntries.set(inst.id, entry);
       }
 
@@ -1545,17 +1559,30 @@ export class StudioEngine {
       entry.root.scale.setScalar(inst.transform.scale);
       entry.root.visible = inst.visible;
       const droopDeg = inst.transform.droopDeg ?? 0;
+      const flowerLight = inst.transform.flowerLight ?? 0;
       const prop = this.smallProps.get(inst.assetId);
-      if (droopDeg !== entry.droopDeg && prop?.light && prop.rim && entry.lightMeshes.length > 0) {
+      if (
+        (droopDeg !== entry.droopDeg || flowerLight !== entry.flowerLight) &&
+        prop?.light &&
+        prop.rim &&
+        entry.lightMeshes.length > 0
+      ) {
         const { light, rim } = prop;
-        const wasBent = entry.droopDeg > 0;
+        const { ownGeometry } = entry;
+        const reshape = droopDeg !== entry.droopDeg || !ownGeometry;
         entry.lightMeshes.forEach((mesh, i) => {
-          if (wasBent) mesh.geometry.dispose();
           const upright = light.parts[i].geometry;
-          mesh.geometry = droopDeg > 0 ? droopGeometry(upright, rim, droopDeg) : upright;
+          if (reshape) {
+            if (ownGeometry) mesh.geometry.dispose();
+            mesh.geometry = droopGeometry(upright, rim, droopDeg);
+          }
+          setFlowerLight(mesh.geometry, upright, rim, flowerLight);
+          receiveFlowerLight(light.parts[i].material);
         });
+        if (droopDeg !== entry.droopDeg) this.sunShadowDirty = true;
+        entry.ownGeometry = true;
         entry.droopDeg = droopDeg;
-        this.sunShadowDirty = true;
+        entry.flowerLight = flowerLight;
       }
       const smallAo =
         zone === 'interior' &&
