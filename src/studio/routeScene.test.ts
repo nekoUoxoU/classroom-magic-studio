@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAnimation, createKey, routesFromText, routesToText, sanitizeAnimation } from './cameraAnimation';
+import { createRearShelfInstance, moveToRearShelfX, REAR_SHELF_POSITIONS } from './assets';
 import { DEFAULT_CANDLE_SEQUENCE_SETTINGS } from './candleSequence';
 import { defaultPosterSettings } from './posters/settings';
 import { DEFAULT_STUDIO_STATE } from './presets';
 import {
   applyRouteScene,
+  applyShelf,
+  captureShelf,
   captureRouteScene,
   imageRef,
   picturesOf,
   sameRouteScene,
   sanitizeRouteScene,
 } from './routeScene';
-import type { StudioState } from './types';
+import type { ImportedAssetMeta, StudioState } from './types';
 
 const PAPER = 'data:image/png;base64,AAAA';
 const night: StudioState = {
@@ -95,4 +98,29 @@ test('optional settings without a default are kept', () => {
     (captureRouteScene({ ...night, environment }, sequence).environment as typeof environment).addedLater,
     true,
   );
+});
+
+test('the flower on the shelf is kept with the route by name, and comes back in size and place', () => {
+  const asset = (id: string, name: string) => ({ id, name, stats: { dimensions: [0.08, 0.18, 0.09] } }) as ImportedAssetMeta;
+  const flower = asset('a', 'flower');
+  const vase = asset('b', 'vase');
+  const first = createRearShelfInstance(flower, [], true);
+  const second = moveToRearShelfX(first, REAR_SHELF_POSITIONS[1].x);
+  const shelf = captureShelf([second], [flower]);
+  const scene = captureRouteScene(night, sequence, shelf);
+  assert.deepEqual(sanitizeRouteScene(JSON.parse(JSON.stringify(scene)))?.shelf, [
+    { model: 'flower', transform: second.transform },
+  ]);
+  assert.ok(!sameRouteScene(scene, captureRouteScene(night, sequence, captureShelf([first], [flower]))));
+  assert.ok(sameRouteScene(scene, saved), 'routes without a shelf do not say anything about it');
+
+  // Standing there: moved, and what is not saved is hidden.
+  const other = createRearShelfInstance(vase, [first]);
+  const moved = applyShelf([first, other], shelf, [flower, vase]).placed;
+  assert.deepEqual(moved.map((i) => [i.id, i.visible]), [[first.id, true], [other.id, false]]);
+  assert.deepEqual(captureShelf(moved, [flower, vase]), shelf);
+  // Not placed yet: placed. Under another name: the flower that is there. No model: said so, nothing hidden.
+  assert.deepEqual(captureShelf(applyShelf([], shelf, [flower]).placed, [flower]), shelf);
+  assert.deepEqual(applyShelf([first], shelf, [asset('a', 'renamed')]).placed[0].transform, second.transform);
+  assert.deepEqual(applyShelf([other], shelf, [vase]), { placed: [other], missing: ['flower'] });
 });
