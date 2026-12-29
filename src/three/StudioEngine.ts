@@ -38,6 +38,7 @@ import {
   normalizeFov,
   resolveCameraVignette,
 } from '../studio/presets';
+import { syncCandleSunPenumbra } from './candleSunPenumbra';
 import { floorSunUniforms } from './floorSunSheen';
 import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
@@ -534,6 +535,7 @@ export class StudioEngine {
     this.sunLight.shadow.camera.right = 7.4;
     this.sunLight.shadow.camera.top = 6.2;
     this.sunLight.shadow.camera.bottom = -6.2;
+    syncCandleSunPenumbra(this.sunLight);
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.014;
     this.sunLight.shadow.radius = initialState.lighting.shadowSoftness;
