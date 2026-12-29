@@ -179,7 +179,11 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           : '待機中';
 
   const dims = computePaperDimensions(magic.paperSize);
-  const autoEmberRangeCm = Math.round(computeCenterOutBurnRadius(magic) * dims.depth * EMBER_RANGE_RADII * 100);
+  const autoEmberRangeCm = Math.min(
+    EMBER_RANGE_CM_MAX,
+    Math.max(EMBER_RANGE_CM_MIN, Math.round(computeCenterOutBurnRadius(magic) * dims.depth * EMBER_RANGE_RADII * 100)),
+  );
+  const emberRangeAuto = !((magic.emberRangeCm ?? 0) > 0);
   const activeEdgeMeta = PAPER_EDGE_STYLES.find(
     (s) => s.id === magic.paperEdgeStyle,
   );
@@ -1232,20 +1236,30 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
             />
+            <MiniToggle
+              id="toggle-ember-range-auto"
+              label="火花の範囲を魔法陣に合わせる"
+              description="オフにすると、下のスライダーで好きな広さにできます"
+              checked={emberRangeAuto}
+              onChange={(v) => onUpdateMagic({ emberRangeCm: v ? 0 : autoEmberRangeCm })}
+            />
             <NumericSlider
               id="slider-ember-range"
               label="火花の範囲（半径）"
               size="md"
               decimals={1}
               unit="cm"
-              note={(magic.emberRangeCm ?? 0) > 0 ? undefined : `自動 約${autoEmberRangeCm}cm`}
-              defaultValue={MAGIC_DEFAULTS.emberRangeCm}
-              value={magic.emberRangeCm ?? 0}
-              min={0}
+              note={emberRangeAuto ? '自動' : undefined}
+              ends={['狭い', '広い']}
+              logScale
+              muted={emberRangeAuto}
+              defaultValue={autoEmberRangeCm}
+              value={emberRangeAuto ? autoEmberRangeCm : (magic.emberRangeCm ?? 0)}
+              min={EMBER_RANGE_CM_MIN}
               max={EMBER_RANGE_CM_MAX}
-              step={0.5}
+              step={0.1}
               disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ emberRangeCm: v > 0 && v < EMBER_RANGE_CM_MIN ? EMBER_RANGE_CM_MIN : v })}
+              onChange={(v) => onUpdateMagic({ emberRangeCm: v })}
             />
             <NumericSlider
               id="slider-ember-size"

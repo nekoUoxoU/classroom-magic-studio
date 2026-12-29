@@ -64,8 +64,8 @@ export function sanitizeEmberSize(value: number | undefined): number {
   return clamp(value, EMBER_SIZE_MIN, EMBER_SIZE_MAX);
 }
 
-/** Swarm range (radius, cm): 0 = auto (follows the magic circle), else 0.5 - 40 cm. */
-export const EMBER_RANGE_CM_MIN = 0.5;
+/** Swarm range (radius, cm): 0 = auto (follows the magic circle), else 0.2 - 40 cm. */
+export const EMBER_RANGE_CM_MIN = 0.2;
 export const EMBER_RANGE_CM_MAX = 40;
 export function sanitizeEmberRangeCm(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
@@ -90,7 +90,7 @@ export const EMBER_REFERENCE_RADIUS_M = 0.1296;
  * further in: the embers would keep shooting past it.
  */
 export function computeEmberTightness(fieldRadiusM: number): number {
-  return clamp(fieldRadiusM / EMBER_REFERENCE_RADIUS_M, 0.02, 1);
+  return clamp(fieldRadiusM / EMBER_REFERENCE_RADIUS_M, 0.01, 1);
 }
 
 /** Motion-trail length multiplier (0 = none, default 1, up to 2). */
@@ -230,6 +230,8 @@ export interface EmberField {
   z: number;
   radius: number;
   floorY: number;
+  /** Set range (m) the sparks must stay within; 0 / missing = auto, no hard limit. */
+  limit?: number;
 }
 
 export interface SparkPool {
@@ -396,7 +398,7 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
   if (!(dt > 0)) return;
   const h = Math.min(dt, 0.1);
   const drag = Math.exp(-EMBER_DRAG * h);
-  const R = Math.max(0.003, field.radius);
+  const R = Math.max(0.0015, field.radius);
   // Narrow range: pushes down, pull up (so the swarm's size follows the range), and lower.
   const tight = computeEmberTightness(R);
   const push = Math.pow(tight, 0.6);
