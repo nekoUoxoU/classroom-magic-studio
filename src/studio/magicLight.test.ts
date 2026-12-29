@@ -230,3 +230,46 @@ test('ember size: default 1, clamped 0.3 - 3', () => {
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSize: 9 }).emberSize, 3);
   assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSize: 0 }).emberSize, 0.3);
 });
+
+test('ember spread toggle: on by default, old saves read as on', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberSpreadEnabled, true);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberSpreadEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberSpreadEnabled, true);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberSpreadEnabled: false }).emberSpreadEnabled, false);
+});
+
+test('ember rim toggle: on by default, old saves read as on', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberRimEnabled, true);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberRimEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberRimEnabled, true);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRimEnabled: false }).emberRimEnabled, false);
+});
+
+test('streak sparks toggle: off by default, old saves read as off', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberStreakEnabled, false);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.emberStreakEnabled;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).emberStreakEnabled, false);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberStreakEnabled: true }).emberStreakEnabled, true);
+});
+
+test('ember range: 0 = auto, else 3 - 40 cm', async () => {
+  const m = await import('./magicSparks');
+  assert.equal(DEFAULT_STUDIO_STATE.magic.emberRangeCm, 0);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: 99 }).emberRangeCm, 40);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: 1 }).emberRangeCm, 3);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { emberRangeCm: -5 }).emberRangeCm, 0);
+  assert.ok(Math.abs(m.computeEmberRangeM(0, 0.1) - 0.1 * m.EMBER_RANGE_RADII) < 1e-12);
+  assert.ok(Math.abs(m.computeEmberRangeM(20, 0.1) - 0.2) < 1e-12);
+});
+
+test('circle candle reflection: default 1, clamped 0 - 3', () => {
+  assert.equal(DEFAULT_STUDIO_STATE.magic.circleCandleReflect, 1);
+  const old = { ...DEFAULT_STUDIO_STATE.magic } as Partial<MagicSettings>;
+  delete old.circleCandleReflect;
+  assert.equal(clampMagicSettings(old as MagicSettings, {}).circleCandleReflect, 1);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleReflect: 9 }).circleCandleReflect, 3);
+  assert.equal(clampMagicSettings(DEFAULT_STUDIO_STATE.magic, { circleCandleReflect: -1 }).circleCandleReflect, 0);
+});

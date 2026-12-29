@@ -26,6 +26,9 @@ import {
   BLOOM_EMBER_SHARE_SCALE_MAX,
   EMBER_CANDLE_GLOW_MAX,
   EMBER_SIZE_MAX,
+  EMBER_RANGE_CM_MAX,
+  EMBER_RANGE_CM_MIN,
+  EMBER_RANGE_RADII,
   EMBER_SIZE_MIN,
   EMBER_TRAIL_MAX,
   SPARK_AMOUNT_MAX,
@@ -35,6 +38,7 @@ import {
 import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
+  computeCenterOutBurnRadius,
 } from '../studio/magicBurn';
 import type {
   MagicExportConfig,
@@ -174,6 +178,7 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           : '待機中';
 
   const dims = computePaperDimensions(magic.paperSize);
+  const autoEmberRangeCm = Math.round(computeCenterOutBurnRadius(magic) * dims.depth * EMBER_RANGE_RADII * 100);
   const activeEdgeMeta = PAPER_EDGE_STYLES.find(
     (s) => s.id === magic.paperEdgeStyle,
   );
@@ -938,6 +943,20 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleLightIntensity: v })}
           />
+          <NumericSlider
+            id="slider-circle-candle-reflect"
+            label="蝋燭への光の反射"
+            size="md"
+            decimals={2}
+            unit="倍"
+            defaultValue={MAGIC_DEFAULTS.circleCandleReflect}
+            value={magic.circleCandleReflect ?? 1}
+            min={0}
+            max={3}
+            step={0.05}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleCandleReflect: v })}
+          />
         </div>
 
         {/* Burn Away Appear / Disappear Controls */}
@@ -1213,6 +1232,21 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               onChange={(v) => onUpdateMagic({ sparkAmount: v })}
             />
             <NumericSlider
+              id="slider-ember-range"
+              label="火花の範囲（半径）"
+              size="md"
+              decimals={1}
+              unit="cm"
+              note={(magic.emberRangeCm ?? 0) > 0 ? undefined : `自動 約${autoEmberRangeCm}cm`}
+              defaultValue={MAGIC_DEFAULTS.emberRangeCm}
+              value={magic.emberRangeCm ?? 0}
+              min={0}
+              max={EMBER_RANGE_CM_MAX}
+              step={0.5}
+              disabled={!magic.visible}
+              onChange={(v) => onUpdateMagic({ emberRangeCm: v > 0 && v < EMBER_RANGE_CM_MIN ? EMBER_RANGE_CM_MIN : v })}
+            />
+            <NumericSlider
               id="slider-ember-size"
               label="火の粉の大きさ"
               size="md"
@@ -1254,6 +1288,27 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
               step={0.05}
               disabled={!magic.visible}
               onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-streak"
+              label="線の火花にする"
+              description="丸い火の粉の代わりに、細く明るい筋の火花が速く散ってすぐ消えます"
+              checked={magic.emberStreakEnabled === true}
+              onChange={(v) => onUpdateMagic({ emberStreakEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-rim"
+              label="火の粉のまわりを少し暗くする"
+              description="芯のまわりの薄い暗い縁。明るい紙の上（真上から）で見やすくなります"
+              checked={magic.emberRimEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberRimEnabled: v })}
+            />
+            <MiniToggle
+              id="toggle-ember-spread"
+              label="広い範囲から生まれる"
+              description="オフにすると魔法陣の中心の一点から生まれます"
+              checked={magic.emberSpreadEnabled !== false}
+              onChange={(v) => onUpdateMagic({ emberSpreadEnabled: v })}
             />
             <MiniToggle
               id="toggle-ember-stagger"

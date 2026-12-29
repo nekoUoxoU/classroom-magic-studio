@@ -43,6 +43,8 @@ import {
   CIRCLE_LIGHT_DECAY,
   CIRCLE_LIGHT_DISTANCE_M,
   CIRCLE_LIGHT_HEIGHT_M,
+  CIRCLE_LIGHT_APPEAR_CD,
+  sanitizeCircleCandleReflect,
   computeCandleShadowDarkness,
   computeCircleCentreLocal,
   CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
@@ -64,6 +66,9 @@ import {
   sanitizeEmberSize,
   EMBER_BIRTH_SPREAD_RADII,
   EMBER_BIRTH_STAGGER_SEC,
+  STREAK_SPARK_MOTION,
+  EMBER_RANGE_RADII,
+  computeEmberRangeM,
   sanitizeEmberCandleGlow,
   computeEmberCandleGlowLevel,
   BLOOM_EMBER_BRIGHTNESS_DEFAULT,
@@ -860,7 +865,14 @@ export class RitualPaperRig {
         uHotCore: { value: BLOOM_EMBER_BRIGHTNESS_DEFAULT },
         uHotGlow: { value: computeBloomEmberGlowBoost(undefined) },
         uTrail: { value: 1 },
+        uStreak: { value: 0 },
+        uTopBoost: { value: EMBER_TOP_VIEW_BOOST },
         uSizeScale: { value: 1 },
+        uSeparation: { value: EMBER_SEPARATION },
+        uRim: { value: 1 },
+        uOverWaxBoost: { value: EMBER_OVER_WAX_BOOST },
+        uEmCandleA: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+        uEmCandleB: { value: Array.from({ length: 4 }, () => new THREE.Vector2()) },
         uDepth: { value: 1 },
         uCentre: { value: new THREE.Vector3() },
       },
@@ -960,8 +972,9 @@ export class RitualPaperRig {
       computeSparkBurstCount(settings.sparkAmount),
       centre,
       this.random,
-      Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII),
+      settings.emberSpreadEnabled === false ? 0.015 : Math.max(0.015, this.emberField.radius * EMBER_BIRTH_SPREAD_RADII),
       settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC,
+      settings.emberStreakEnabled === true ? STREAK_SPARK_MOTION : undefined,
     );
   }
 
@@ -1074,13 +1087,19 @@ export class RitualPaperRig {
       computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
     this.emberField.x = pivot.x;
     this.emberField.z = pivot.z;
-    this.emberField.radius = circleRadius;
+    // The swarm's range: follows the circle (auto) or a set radius in cm.
+    this.emberField.radius = computeEmberRangeM(settings.emberRangeCm, circleRadius) / EMBER_RANGE_RADII;
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
     this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
+    this.updateEmberCandles();
+    this.emberMaterial.uniforms.uRim.value = settings.emberRimEnabled === false ? 0 : 1;
     this.emberMaterial.uniforms.uSizeScale.value = sanitizeEmberSize(settings.emberSize);
     this.emberMaterial.uniforms.uTrail.value = sanitizeEmberTrail(settings.emberTrail);
-    this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false ? 0 : 1;
+    const streak = settings.emberStreakEnabled === true;
+    this.emberMaterial.uniforms.uStreak.value = streak ? 1 : 0;
+    // Streak sparks are drawn crisp: no bokeh discs.
+    this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false || streak ? 0 : 1;
     (this.emberMaterial.uniforms.uCentre.value as THREE.Vector3).set(pivot.x, this.emberField.floorY + 0.02, pivot.z);
     this.emberMaterial.uniforms.uHotCore.value = sanitizeBloomEmberBrightness(settings.bloomEmberBrightness);
     this.emberMaterial.uniforms.uHotGlow.value = computeBloomEmberGlowBoost(settings.bloomEmberBrightness);
@@ -1165,6 +1184,15 @@ export class RitualPaperRig {
     const centre = this.computeCircleCentre(settings, CIRCLE_LIGHT_HEIGHT_M);
     light.position.set(centre.x, centre.y, centre.z);
     light.intensity = this.circleLightLevel;
+    // The same light, much stronger, on the candle wax only (a glossy reflection on the
+    // candles while the circle appears or flashes; the room keeps its own light level).
+    const waxLevel =
+      settings.visible ? (this.circleLightLevel / CIRCLE_LIGHT_APPEAR_CD) * sanitizeCircleCandleReflect(settings.circleCandleReflect) : 0;
+    if (waxLevel > 0) {
+      light.updateWorldMatrix(true, false);
+      light.getWorldPosition(emberCandleGlowUniforms.uCircleGlowPos.value);
+    }
+    emberCandleGlowUniforms.uCircleGlowColor.value.setRGB(1.0, 0.3, 0.1).multiplyScalar(waxLevel * CIRCLE_CANDLE_REFLECT_GAIN);
 
     // "発動" flash: a glow welling up from the circle centre (the circle's ink itself is not
     // lit up), like a candle flame's halo: soft red-orange glow + small gold-orange core that
@@ -1274,6 +1302,23 @@ export class RitualPaperRig {
       a.set(c.group.position.x, c.group.position.z, radius, saucer);
       // light height over this candle's base, pillar height, saucer height, on
       b.set(lp.y - c.group.position.y, c.flameGroup.position.y, DEFAULT_SAUCER_HEIGHT_M, 1);
+    }
+  }
+
+  /** Candle silhouettes (props frame) for the embers' "in front of bright wax" test. */
+  private updateEmberCandles(): void {
+    const A = this.emberMaterial.uniforms.uEmCandleA.value as THREE.Vector4[];
+    const B = this.emberMaterial.uniforms.uEmCandleB.value as THREE.Vector2[];
+    for (let i = 0; i < 4; i++) {
+      const c = this.latestCandles[i];
+      if (!c || !c.group.visible) {
+        B[i].set(0, 0);
+        continue;
+      }
+      const p = c.group.position;
+      A[i].set(p.x, p.y, p.z, DEFAULT_CANDLE_RADIUS_M);
+      // Wax height plus the flame above it (both bright).
+      B[i].set(c.flameGroup.position.y + 0.03, 1);
     }
   }
 
@@ -1703,13 +1748,26 @@ export class RitualPaperRig {
  * its motion while it moves fast. Kept at least ~2.5 px across (smaller ones get dimmer
  * instead of flickering); large on screen (close to the camera) the glow gets softer.
  */
+/** How much the soft ring round each ember darkens a bright background behind it. */
+const EMBER_SEPARATION = 0.5;
+/** Extra core brightness of an ember in front of a lit candle (x (1 + this)). */
+const EMBER_OVER_WAX_BOOST = 1.8;
+/** Strength of the magic circle's light on the candle wax (x the reflection setting). */
+const CIRCLE_CANDLE_REFLECT_GAIN = 2.2;
+/** How strongly the soft dark ring sets embers off from the bright paper in the top view. */
+const EMBER_TOP_VIEW_BOOST = 1.0;
+
 const EMBER_VERTEX_SHADER = /* glsl */ `
 uniform float uViewportH;
 uniform float uHotShare;
 uniform float uTrail;
+uniform float uStreak;
 uniform float uSizeScale;
 uniform float uDepth;
 uniform vec3 uCentre;
+// Candles (props frame): x, base y, z, radius; and height (wax + flame), on.
+uniform vec4 uEmCandleA[4];
+uniform vec2 uEmCandleB[4];
 attribute vec3 iPos;
 attribute vec3 iVel;
 attribute vec4 iShape;
@@ -1726,8 +1784,10 @@ varying float vTop;
 varying float vHot;
 varying float vLen;
 varying float vBokeh;
+varying float vOverWax;
 void main() {
   vBright = iShape.z;
+  vOverWax = 0.0;
   // How much the camera looks straight down (1 = top view): embers get a little brighter
   // there (same size), where they sit over the bright paper.
   vec3 upView = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
@@ -1745,6 +1805,33 @@ void main() {
     return;
   }
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
+  // Is this ember in front of a candle on screen? (Bright wax behind it would swallow it.)
+  {
+    vec4 pe = projectionMatrix * mv;
+    vec2 e2 = pe.xy / pe.w;
+    float aspect = projectionMatrix[1][1] / projectionMatrix[0][0];
+    e2.x *= aspect;
+    for (int k = 0; k < 4; k++) {
+      vec4 ca = uEmCandleA[k];
+      vec2 cb = uEmCandleB[k];
+      if (cb.y < 0.5) continue;
+      vec4 b0 = modelViewMatrix * vec4(ca.x, ca.y, ca.z, 1.0);
+      vec4 b1 = modelViewMatrix * vec4(ca.x, ca.y + cb.x, ca.z, 1.0);
+      float zc = max(-b0.z, 1e-3);
+      if (-mv.z > zc - ca.w * 0.5) continue; // behind (or inside) the candle
+      vec4 p0 = projectionMatrix * b0;
+      vec4 p1 = projectionMatrix * b1;
+      vec2 s0 = p0.xy / p0.w;
+      vec2 s1 = p1.xy / p1.w;
+      s0.x *= aspect;
+      s1.x *= aspect;
+      vec2 ax = s1 - s0;
+      float h = clamp(dot(e2 - s0, ax) / max(dot(ax, ax), 1e-8), 0.0, 1.0);
+      float dist = length(e2 - (s0 + ax * h));
+      float rad = ca.w * projectionMatrix[1][1] / zc;
+      vOverWax = max(vOverWax, 1.0 - smoothstep(rad * 0.85, rad * 1.25, dist));
+    }
+  }
   vec3 vv = mat3(modelViewMatrix) * iVel;
   float sp = length(vv.xy);
   vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
@@ -1776,6 +1863,8 @@ void main() {
   // keeps its shape); slow, drifting ones have none. Screen speed in view-space m/s.
   float trail = uTrail * (1.0 - vBokeh) * smoothstep(0.03, 0.2, sp);
   vLen = 1.0 + 3.5 * trail;
+  // Streak sparks: always a short line along the motion, longer the faster it moves.
+  if (uStreak > 0.5) vLen = 1.0 + (0.15 + 0.4 * smoothstep(0.02, 0.3, sp)) * max(uTrail, 0.15);
   vec2 c = -dir * (vLen - 1.0) * qHalf;
   mv.xy += c + dir * (position.x * qHalf * vLen) + vec2(-dir.y, dir.x) * (position.y * qHalf);
   gl_Position = projectionMatrix * mv;
@@ -1799,12 +1888,40 @@ varying float vGrow;
 varying float vTop;
 uniform float uHotCore;
 uniform float uHotGlow;
+uniform float uSeparation;
+uniform float uStreak;
+uniform float uTopBoost;
+uniform float uRim;
+uniform float uOverWaxBoost;
+varying float vOverWax;
 varying float vHot;
 varying float vLen;
 varying float vBokeh;
 void main() {
   // Quad coords -> ember coords: x along the motion (head at 0, tail towards -), y across.
   vec2 uv = vec2(vUv.x * vLen - (vLen - 1.0), vUv.y);
+  if (uStreak > 0.5) {
+    // Streak spark: a thin, hot yellow-orange line (a motion-blurred spark) inside a red glow,
+    // mostly adding light; rounded ends, a little thinner and dimmer towards the tail.
+    float segL = 2.0 * vLen - 2.0;
+    float sx = clamp(uv.x, -segL, 0.0);
+    float ds = length(vec2(uv.x - sx, uv.y));
+    if (ds >= 1.0) discard;
+    float along = segL > 0.0 ? -sx / segL : 0.0;
+    float taper = mix(1.0, 0.6, along);
+    float w = 0.17 * taper;
+    float sCore = 1.0 - smoothstep(w * 0.55, w, ds);
+    float se = 1.0 - ds * ds;
+    float sGlow = exp(-ds * ds * 6.0) * se * se * taper;
+    vec3 boost = (1.0 + uOverWaxBoost * vOverWax) * mix(vec3(1.0), vec3(1.0, 0.66, 0.48), vOverWax);
+    vec3 line = mix(vColor, vec3(1.0, 0.62, 0.26), 0.25) * 0.9 * mix(1.0, 0.6 * uHotCore, vHot) * boost;
+    vec3 halo = vColor * vec3(1.0, 0.3, 0.22) * 0.85 * mix(1.0, uHotGlow, vHot) * (1.0 + 0.8 * uOverWaxBoost * vOverWax);
+    vec3 sCol = halo * sGlow + line * sCore;
+    float ring = smoothstep(w, w * 1.6, ds) * (1.0 - smoothstep(w * 1.6, w * 4.0, ds));
+    float sCover = sCore * 0.35 + ring * uSeparation * max(vOverWax, vTop * uTopBoost);
+    gl_FragColor = vec4(sCol * (vBright * uIntensity), min(sCover, 1.0) * min(1.0, vBright * 1.4));
+    return;
+  }
   float d2 = dot(uv, uv);
   float tailLen = 2.0 * vLen - 2.0;
   // Tail: a thin streak behind the head, fading out towards its end.
@@ -1833,13 +1950,21 @@ void main() {
   glow = mix(glow, disc * 1.25, vBokeh);
   // Hot ones: much brighter core (well over the bloom threshold, a bright red-orange halo)
   // and a stronger glow; green kept a little lower so tone mapping does not turn them white.
-  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, uHotCore, vHot);
-  vec3 col = vColor * 0.42 * glow * mix(1.0, uHotGlow, vHot) + coreCol * core + vColor * 0.55 * tail;
+  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, uHotCore, vHot) * (1.0 + uOverWaxBoost * vOverWax * (1.0 - vHot))
+    // Keep the boosted core red-orange (tone mapping would push it towards yellow-white).
+    * mix(vec3(1.0), vec3(1.0, 0.66, 0.48), vOverWax);
+  vec3 col = vColor * 0.42 * glow * mix(1.0, uHotGlow, vHot) * (1.0 + 0.8 * uOverWaxBoost * vOverWax) + coreCol * core + vColor * 0.55 * tail;
   // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
   // off from bright paper (a little stronger in the top view).
   float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
-  rim *= 1.0 - vBokeh;
-  float cover = core + glow * 0.18 + rim * (0.22 + 0.16 * vTop) + tail * 0.12;
+  rim *= (1.0 - vBokeh) * uRim;
+  // In front of a lit candle (vOverWax): a soft, slightly darker ring round the core sets the
+  // ember off from the bright wax, and the glow only adds light on top. Elsewhere unchanged.
+  float halo = smoothstep(cr * 0.7, cr, d) * (1.0 - smoothstep(cr, cr * 3.2, d)) * (1.0 - vBokeh);
+  // Seen from above the embers sit over bright, candle-lit paper: the same soft dark ring
+  // (but no brighter core, which would turn them pale yellow) sets them off from it.
+  float sep = max(vOverWax, vTop * uTopBoost);
+  float cover = core + glow * mix(0.18, 0.0, sep) + rim * (0.22 + 0.16 * vTop) + halo * uSeparation * sep + tail * 0.12;
   gl_FragColor = vec4(col * (vBright * uIntensity), min(cover, 1.0) * min(1.0, vBright * 1.4));
 }
 `;

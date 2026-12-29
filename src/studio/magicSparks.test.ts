@@ -289,3 +289,23 @@ test('staggered, spread-out births: embers wait unseen, then fade in', async () 
   assert.equal(m.computeEmberBrightness(0, 0.5, 0), 0);
   assert.ok(m.computeEmberBrightness(0.01, 0.5, 0.05) < 0.15);
 });
+
+test('bloom ember share can reach 100% at any spark amount', async () => {
+  const m = await import('./magicSparks');
+  for (const amount of [0, 1, 2.2, 5]) {
+    assert.equal(m.computeHotEmberShare(amount, m.BLOOM_EMBER_SHARE_SCALE_MAX), 1);
+  }
+  assert.equal(m.sanitizeBloomEmberShareScale(9), 5);
+});
+
+test('streak sparks fly faster and burn out sooner', async () => {
+  const m = await import('./magicSparks');
+  const a = createSparkPool();
+  const b = createSparkPool();
+  m.emitSparkBurst(a, 50, { x: 0, y: 0, z: 0 }, lcg(3));
+  m.emitSparkBurst(b, 50, { x: 0, y: 0, z: 0 }, lcg(3), 0.015, 0, m.STREAK_SPARK_MOTION);
+  for (let i = 0; i < 50; i++) {
+    assert.ok(Math.abs(b.life[i] - a.life[i] * 0.45) < 1e-6);
+    assert.ok(Math.abs(b.vel[i * 3] - a.vel[i * 3] * 1.7) < 1e-6);
+  }
+});

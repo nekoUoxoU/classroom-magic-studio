@@ -42,7 +42,7 @@ export function sanitizeFlashSize(value: number | undefined): number {
 export const BLOOM_EMBER_BRIGHTNESS_MIN = 1;
 export const BLOOM_EMBER_BRIGHTNESS_MAX = 15;
 export const BLOOM_EMBER_BRIGHTNESS_DEFAULT = 7;
-export const BLOOM_EMBER_SHARE_SCALE_MAX = 3;
+export const BLOOM_EMBER_SHARE_SCALE_MAX = 5;
 
 /** Core brightness of bloom embers, x times a normal ember (1 - 15, default 7). */
 export function sanitizeBloomEmberBrightness(value: number | undefined): number {
@@ -50,7 +50,7 @@ export function sanitizeBloomEmberBrightness(value: number | undefined): number 
   return clamp(value, BLOOM_EMBER_BRIGHTNESS_MIN, BLOOM_EMBER_BRIGHTNESS_MAX);
 }
 
-/** Multiplier on the automatic bloom-ember share (0 - 3, default 1). */
+/** Multiplier on the automatic bloom-ember share (0 - 5, default 1; the share itself tops out at 100%). */
 export function sanitizeBloomEmberShareScale(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
   return clamp(value, 0, BLOOM_EMBER_SHARE_SCALE_MAX);
@@ -62,6 +62,23 @@ export const EMBER_SIZE_MAX = 3;
 export function sanitizeEmberSize(value: number | undefined): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
   return clamp(value, EMBER_SIZE_MIN, EMBER_SIZE_MAX);
+}
+
+/** Swarm range (radius, cm): 0 = auto (follows the magic circle), else 3 - 40 cm. */
+export const EMBER_RANGE_CM_MIN = 3;
+export const EMBER_RANGE_CM_MAX = 40;
+export function sanitizeEmberRangeCm(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return clamp(value, EMBER_RANGE_CM_MIN, EMBER_RANGE_CM_MAX);
+}
+
+/**
+ * Radius (m) the embers roam within: the set range, or (auto) the circle radius x
+ * EMBER_RANGE_RADII. Shared by every spark style so one setting moves them all.
+ */
+export function computeEmberRangeM(rangeCm: number | undefined, circleRadiusM: number): number {
+  const cm = sanitizeEmberRangeCm(rangeCm);
+  return cm > 0 ? cm / 100 : circleRadiusM * EMBER_RANGE_RADII;
 }
 
 /** Motion-trail length multiplier (0 = none, default 1, up to 2). */
@@ -269,6 +286,8 @@ export function emitSparkBurst(
   spreadRadius = 0.015,
   /** Births spread over this many seconds (each ember waits a random part of it). */
   stagger = 0,
+  /** Faster, shorter-lived embers (streak sparks); default = normal embers. */
+  motion: { speedScale: number; lifeScale: number } = { speedScale: 1, lifeScale: 1 },
 ): void {
   const n = Math.min(pool.capacity, Math.max(0, Math.floor(count)));
   for (const i of pickSlots(pool, n)) {
@@ -278,12 +297,12 @@ export function emitSparkBurst(
     pool.pos[i * 3 + 1] = origin.y + random() * 0.004;
     pool.pos[i * 3 + 2] = origin.z + Math.sin(a) * r;
     const dir = a + (random() - 0.5) * 0.9;
-    const speed = 0.04 + Math.pow(random(), 1.4) * 0.16;
+    const speed = (0.04 + Math.pow(random(), 1.4) * 0.16) * motion.speedScale;
     pool.vel[i * 3] = Math.cos(dir) * speed;
     pool.vel[i * 3 + 1] = 0.03 + random() * 0.1;
     pool.vel[i * 3 + 2] = Math.sin(dir) * speed;
     pool.age[i] = stagger > 0 ? -random() * stagger : 0;
-    pool.life[i] = EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC);
+    pool.life[i] = (EMBER_LIFE_MIN_SEC + random() * (EMBER_LIFE_MAX_SEC - EMBER_LIFE_MIN_SEC)) * motion.lifeScale;
     pool.seed[i] = random();
     // Size: mostly small, ~1 in 10 large.
     const big = random() < 0.1;
@@ -427,6 +446,9 @@ export function stepSparks(pool: SparkPool, dt: number, field: EmberField): void
  * Brightness at normalised age 0..1: soft rise, long smooth fade, and a per-ember twinkle
  * (two slow-ish sines, so it shimmers rather than strobes).
  */
+/** Streak sparks fly out faster and burn out sooner (like a short, bright burst). */
+export const STREAK_SPARK_MOTION = { speedScale: 1.7, lifeScale: 0.45 } as const;
+
 /** Seconds an ember takes to fade in after its birth. */
 export const EMBER_FADE_IN_SEC = 0.3;
 /** Embers of one burst are born over this many seconds, not all at once. */
