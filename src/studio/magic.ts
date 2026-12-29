@@ -1,6 +1,6 @@
 import { resolveMagicBurnColorId } from './magicBurnPalette';
 import { DESK_DIMENSIONS, clamp } from './presets';
-import { sanitizeCircleLightIntensity } from './magicLight';
+import { sanitizeCircleCandleReflect, sanitizeCircleLightIntensity } from './magicLight';
 import {
   sanitizeBloomEmberBrightness,
   sanitizeBloomEmberShareScale,
@@ -356,6 +356,7 @@ export function clampMagicSettings(
     emberTrail: sanitizeEmberTrail(patch.emberTrail ?? prev.emberTrail),
     emberDepthEnabled: (patch.emberDepthEnabled ?? prev.emberDepthEnabled) !== false,
     emberCandleGlow: sanitizeEmberCandleGlow(patch.emberCandleGlow ?? prev.emberCandleGlow),
+    circleCandleReflect: sanitizeCircleCandleReflect(patch.circleCandleReflect ?? prev.circleCandleReflect),
     emberRangeCm: sanitizeEmberRangeCm(patch.emberRangeCm ?? prev.emberRangeCm),
     emberStreakEnabled: (patch.emberStreakEnabled ?? prev.emberStreakEnabled) === true,
     emberRimEnabled: (patch.emberRimEnabled ?? prev.emberRimEnabled) !== false,

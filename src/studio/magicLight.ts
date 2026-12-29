@@ -20,6 +20,13 @@ import type { MagicBurnRuntimeState } from './magicBurn';
 export const CIRCLE_LIGHT_INTENSITY_MAX = 3;
 export const CIRCLE_LIGHT_DEFAULT_INTENSITY = 1;
 /** Fixed light colour (sRGB hex): warm red-orange. */
+/** How strongly the circle's appear / flash light shows on the candle wax (0 - 3, default 1). */
+export const CIRCLE_CANDLE_REFLECT_MAX = 3;
+export function sanitizeCircleCandleReflect(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return Math.min(CIRCLE_CANDLE_REFLECT_MAX, Math.max(0, value));
+}
+
 export const CIRCLE_LIGHT_COLOR_HEX = '#ff4418';
 /** Height of the light above the paper top (m). Below the candle tops, so their shadows run long. */
 export const CIRCLE_LIGHT_HEIGHT_M = 0.06;

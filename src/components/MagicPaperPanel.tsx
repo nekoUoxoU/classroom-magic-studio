@@ -943,6 +943,20 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             disabled={!magic.visible}
             onChange={(v) => onUpdateMagic({ circleLightIntensity: v })}
           />
+          <NumericSlider
+            id="slider-circle-candle-reflect"
+            label="蝋燭への光の反射"
+            size="md"
+            decimals={2}
+            unit="倍"
+            defaultValue={MAGIC_DEFAULTS.circleCandleReflect}
+            value={magic.circleCandleReflect ?? 1}
+            min={0}
+            max={3}
+            step={0.05}
+            disabled={!magic.visible}
+            onChange={(v) => onUpdateMagic({ circleCandleReflect: v })}
+          />
         </div>
 
         {/* Burn Away Appear / Disappear Controls */}
