@@ -102,7 +102,8 @@ test('settings: speed 0-180°/s (45), ease in / out 0-3 s (0.8), older settings 
   // The static rotation stays its own setting.
   assert.equal(clampMagicSettings(m, { spinSpeedDegPerSec: 0 }).circleRotationDeg, m.circleRotationDeg);
   assert.equal(clampMagicSettings(m, { circleRotationDeg: 30 }).spinSpeedDegPerSec, 45);
-  assert.equal(clampMagicSettings(m, { spinAfterAppear: 'reverse' as never }).spinAfterAppear, 'continue');
+  assert.equal(clampMagicSettings(m, { spinAfterAppear: 'reverse' as never }).spinAfterAppear, 'stop');
+  assert.equal(DEFAULT_STUDIO_STATE.magic.spinAfterAppear, 'stop');
 });
 
 test('smoothstep integral: x³ − x⁴/2, 1/2 at the end of a ramp', () => {
@@ -414,7 +415,7 @@ test('出現時に回転する: on (default / missing) keeps the exact former pl
       assert.deepEqual(track, base);
     }
   }
-  assert.equal(DEFAULT_STUDIO_STATE.magic.spinOnAppear, false);
+  assert.equal(DEFAULT_STUDIO_STATE.magic.spinOnAppear, true);
 });
 
 test('出現時に回転する OFF: angle 0 during the appear; continue starts at completion with its ease-in', () => {
