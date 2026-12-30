@@ -38,7 +38,14 @@ export const RouteSceneSection: React.FC<RouteSceneControls> = ({
         </span>
       </p>
     )}
-    {!(saved && same) && (
+    {saved && (
+      <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
+        {saved.models?.slots
+          ? `読み込んだモデル: ${saved.models.used.map((m) => m.name).join('、') || 'なし（標準のまま）'}`
+          : '読み込んだ机・椅子・花などは、まだこのルートに保存されていません。'}
+      </p>
+    )}
+    {!(saved?.models?.slots && same) && (
       <button
         type="button"
         onClick={onSave}
@@ -67,7 +74,7 @@ export const RouteSceneSection: React.FC<RouteSceneControls> = ({
       </button>
     ) : (
       <p className="text-[11px] leading-relaxed text-zinc-400">
-        時間帯・光・カーテン・風・魔法陣・火花・蝋燭・天気・掲示物・後ろの棚の花などを、まとめて保存します。次にこのルートを選ぶと、同じ設定に戻ります。
+        時間帯・光・カーテン・風・魔法陣・火花・蝋燭・天気・掲示物・読み込んだ机や椅子や花などを、まとめて保存します。次にこのルートを選ぶと、同じ設定に戻ります。
       </p>
     )}
   </div>

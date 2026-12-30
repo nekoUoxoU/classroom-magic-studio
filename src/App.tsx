@@ -15,7 +15,15 @@ import { CameraAiSection } from './components/CameraAiSection';
 import { useCameraAi } from './components/useCameraAi';
 import { RouteSceneSection } from './components/RouteSceneSection';
 import { useRouteScene } from './components/useRouteScene';
-import { applyShelf, captureShelf, type RouteShelfModel } from './studio/routeScene';
+import {
+  captureRouteModels,
+  findRouteModels,
+  placeRouteModels,
+  sameRouteModels,
+  withRouteTweaks,
+  type RouteModels,
+  type RouteSlotModel,
+} from './studio/routeModels';
 import { useCameraAnimations } from './components/useCameraAnimations';
 import { useStudioShortcuts } from './components/useStudioShortcuts';
 import {
@@ -1255,23 +1263,41 @@ export default function App() {
     api?.playAnimation();
   }, []);
 
-  const shelf = useMemo(() => captureShelf(placedInstances, assets), [placedInstances, assets]);
+  const routeModels = useMemo(
+    () => (modelsRestored ? captureRouteModels(slotReplacements, modelTweaks, placedInstances, assets) : undefined),
+    [modelsRestored, slotReplacements, modelTweaks, placedInstances, assets],
+  );
+  const applyRouteModels = async (wanted: RouteModels, isLatest: () => boolean) => {
+    const known = findRouteModels(wanted, assets, placedInstances);
+    const readable = await Promise.all(known.map((m) => m && ensureModelLoaded(m)));
+    if (!isLatest()) return;
+    const found = known.map((m, i) => (readable[i] ? m : null));
+    const materials = new Map(found.flatMap((m, i) => (m && wanted.used[i].material ? [[m.id, wanted.used[i].material]] : [])));
+    materials.forEach((material, id) => engineApiRef.current?.updateAssetMaterial(id, material));
+    setAssets((prev) => prev.map((a) => (materials.has(a.id) ? { ...a, materialOverride: materials.get(a.id)! } : a)));
+    setModelTweaks((prev) => withRouteTweaks(prev, wanted, found));
+    for (const [slot, saved] of Object.entries(wanted.slots ?? {}) as Array<[ReplacementSlot, RouteSlotModel | null]>) {
+      const model = saved && found[saved.model];
+      // An object whose model is not in this browser stays as it is.
+      if (!saved || model) void pickSlotModel(slot, model);
+    }
+    setPlacedInstances((prev) => placeRouteModels(prev, wanted, found));
+    const missing = wanted.used.filter((_, i) => !found[i]).map((m) => m.name);
+    if (missing.length > 0) {
+      setNotice(
+        `このルートのモデル「${missing.join('」「')}」がこのブラウザに無いため、表示できません。ASSET MANAGER で読み込んでから、ルートの設定を呼び出してください。`,
+      );
+    }
+  };
   /** Waits until the models of this browser are there. */
-  const [wantedShelf, setWantedShelf] = useState<RouteShelfModel[] | null>(null);
+  const [wantedModels, setWantedModels] = useState<RouteModels | null>(null);
+  const modelCallUps = useRef(0);
   useEffect(() => {
-    if (!wantedShelf || !modelsRestored) return;
-    setWantedShelf(null);
-    void (async () => {
-      const named = assets.filter((a) => wantedShelf.some((s) => s.model === a.name));
-      const readable = await Promise.all(named.map(ensureModelLoaded));
-      const usable = named.filter((_, i) => readable[i]);
-      const { missing } = applyShelf(placedInstances, wantedShelf, usable);
-      setPlacedInstances((prev) => applyShelf(prev, wantedShelf, usable).placed);
-      if (missing.length > 0) {
-        setNotice(`棚に飾るモデル「${missing.join('」「')}」がこのブラウザに無いため、表示できません。ASSET MANAGER で読み込んでください。`);
-      }
-    })();
-  }, [wantedShelf, modelsRestored, assets, placedInstances, ensureModelLoaded]);
+    if (!wantedModels || !modelsRestored) return;
+    const call = ++modelCallUps.current;
+    setWantedModels(null);
+    void applyRouteModels(wantedModels, () => call === modelCallUps.current);
+  });
 
   const { openingStore, ...routeScene } = useRouteScene({
     store: animationStore,
@@ -1279,9 +1305,13 @@ export default function App() {
     setState,
     candleSequence: candleSequenceSettings,
     setCandleSequence: setCandleSequenceSettings,
-    shelf,
-    onShelf: setWantedShelf,
-    ready: engineReady && animationTabOpen,
+    models: routeModels,
+    sameModels: useCallback(
+      (saved: RouteModels) => routeModels !== undefined && sameRouteModels(saved, routeModels, assets),
+      [routeModels, assets],
+    ),
+    onModels: setWantedModels,
+    ready: engineReady && animationTabOpen && modelsRestored,
     beforeChange: useCallback(() => {
       handleStopCandleSequence();
       engineApiRef.current?.animation.exitAnimation();
