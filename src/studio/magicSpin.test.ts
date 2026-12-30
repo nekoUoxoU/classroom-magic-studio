@@ -414,7 +414,7 @@ test('出現時に回転する: on (default / missing) keeps the exact former pl
       assert.deepEqual(track, base);
     }
   }
-  assert.equal(DEFAULT_STUDIO_STATE.magic.spinOnAppear, true);
+  assert.equal(DEFAULT_STUDIO_STATE.magic.spinOnAppear, false);
 });
 
 test('出現時に回転する OFF: angle 0 during the appear; continue starts at completion with its ease-in', () => {
