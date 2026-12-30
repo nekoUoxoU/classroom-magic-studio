@@ -9,8 +9,8 @@ import {
   picturesOf,
   sameRouteScene,
   type RouteScene,
-  type RouteShelfModel,
 } from '../studio/routeScene';
+import type { RouteModels } from '../studio/routeModels';
 import type { StudioState } from '../studio/types';
 import type { RouteSceneControls } from './RouteSceneSection';
 import type { CameraAnimationsStore } from './useCameraAnimations';
@@ -25,8 +25,9 @@ export function useRouteScene({
   setState,
   candleSequence,
   setCandleSequence,
-  shelf,
-  onShelf,
+  models,
+  sameModels,
+  onModels,
   ready,
   beforeChange,
   onNotice,
@@ -36,9 +37,11 @@ export function useRouteScene({
   setState: Dispatch<SetStateAction<StudioState>>;
   candleSequence: CandleSequenceSettings;
   setCandleSequence: (settings: CandleSequenceSettings) => void;
-  /** What stands on the shelf at the back. */
-  shelf: RouteShelfModel[];
-  onShelf: (shelf: RouteShelfModel[]) => void;
+  /** The imported models shown now. Missing = still being read. */
+  models: RouteModels | undefined;
+  /** Whether these are the ones shown now. */
+  sameModels: (saved: RouteModels) => boolean;
+  onModels: (models: RouteModels) => void;
   /** The routes are on screen and the studio can show them. */
   ready: boolean;
   /** Ends what is running before the settings are swapped. */
@@ -46,17 +49,21 @@ export function useRouteScene({
   onNotice: (message: string) => void;
 }): RouteSceneControls & { openingStore: CameraAnimationsStore } {
   const { animations, current, update, select, addAll } = store;
-  const now = useMemo(() => captureRouteScene(state, candleSequence, shelf), [state, candleSequence, shelf]);
+  const now = useMemo(() => captureRouteScene(state, candleSequence, models), [state, candleSequence, models]);
   const saved = current.scene ?? null;
-  const same = useMemo(() => saved !== null && sameRouteScene(saved, now), [saved, now]);
+  const isShown = useCallback(
+    (scene: RouteScene) => sameRouteScene(scene, now) && (!scene.models || sameModels(scene.models)),
+    [now, sameModels],
+  );
+  const same = useMemo(() => saved !== null && isShown(saved), [saved, isShown]);
 
-  const live = useRef({ state, candleSequence, now });
-  live.current = { state, candleSequence, now };
+  const live = useRef({ state, candleSequence, now, isShown });
+  live.current = { state, candleSequence, now, isShown };
   /** The settings that the last call-up replaced. */
   const [replaced, setReplaced] = useState<{
     state: StudioState;
     candleSequence: CandleSequenceSettings;
-    shelf?: RouteShelfModel[];
+    models?: RouteModels;
   } | null>(null);
   const callUps = useRef(0);
 
@@ -64,7 +71,7 @@ export function useRouteScene({
     async (route: Pick<CameraAnimation, 'name' | 'scene'>) => {
       const { scene } = route;
       const call = ++callUps.current;
-      if (!scene || sameRouteScene(scene, live.current.now)) return;
+      if (!scene || live.current.isShown(scene)) return;
       const wanted = imagesOf(scene);
       const pictures = await loadRouteImages(wanted);
       if (call !== callUps.current) return; // another route was opened meanwhile
@@ -73,18 +80,18 @@ export function useRouteScene({
         state: live.current.state,
         candleSequence: live.current.candleSequence,
         // Only when this route changes it: what is placed later must not vanish on the way back.
-        shelf: scene.shelf && live.current.now.shelf,
+        models: scene.models && live.current.now.models,
       });
       setState((prev) => applyRouteScene(prev, scene, pictures));
       setCandleSequence(scene.candleSequence);
-      if (scene.shelf) onShelf(scene.shelf);
+      if (scene.models) onModels(scene.models);
       onNotice(
         pictures.size < new Set(wanted).size
           ? `「${route.name}」の設定にしました。紙か魔法陣の画像はこのブラウザに無いため、標準の絵になります。`
           : `「${route.name}」に保存した設定にしました`,
       );
     },
-    [beforeChange, onNotice, onShelf, setCandleSequence, setState],
+    [beforeChange, onNotice, onModels, setCandleSequence, setState],
   );
 
   const onSave = useCallback(async () => {
@@ -121,13 +128,12 @@ export function useRouteScene({
       },
     }));
     setCandleSequence(before.candleSequence);
-    if (before.shelf) onShelf(before.shelf);
-  }, [beforeChange, onShelf, replaced, setCandleSequence, setState]);
+    if (before.models) onModels(before.models);
+  }, [beforeChange, onModels, replaced, setCandleSequence, setState]);
 
   // After a reload the studio starts with its standard settings: the route that is open brings its
   // own, unless something has been changed by hand by then.
-  // The placed models are still being read at the start, so the shelf does not count.
-  const atStart = useRef<RouteScene>({ ...now, shelf: undefined });
+  const atStart = useRef(now);
   const started = useRef(false);
   useEffect(() => {
     if (!ready || started.current) return;
