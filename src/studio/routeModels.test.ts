@@ -16,6 +16,7 @@ import {
   captureRouteModels,
   findRouteModels,
   placeRouteModels,
+  routeModelNames,
   sameRouteModels,
   sanitizeRouteModels,
   withRouteTweaks,
@@ -119,4 +120,14 @@ test('broken entries are dropped without mixing up the others', () => {
   assert.equal(got.slots?.studentChair, null);
   assert.equal(got.slots?.candle, null);
   assert.equal(got.placed.length, 1);
+});
+
+test('the material of each model is kept for each route', () => {
+  const look = { colorTint: '#ff8080', roughnessFactor: 0.3, metalnessFactor: 1.5, normalScale: 2, emissiveFactor: 2 };
+  const own = { used: [{ name: '椅子', material: look }, { name: '花', material: DEFAULT_MATERIAL_OVERRIDE }], placed: [] };
+  const back = sanitizeRouteModels(JSON.parse(JSON.stringify(own)))!;
+  assert.deepEqual(back.used[0].material, look);
+  const plain = { ...back, used: back.used.map((m) => ({ ...m, material: { ...DEFAULT_MATERIAL_OVERRIDE } })) };
+  assert.ok(!sameRouteModels(back, plain, []));
+  assert.deepEqual(routeModelNames(back), ['椅子（質感も調整）', '花']);
 });
