@@ -128,11 +128,11 @@ export function buildHokora(materials: { wood: THREE.Material; copper: THREE.Mat
   const pendant = new THREE.Shape();
   pendant.moveTo(0, 1.19);
   pendant.lineTo(-0.17, 1.1);
-  pendant.bezierCurveTo(-0.2, 1.068, -0.13, 1.03, 0, 1.03);
-  pendant.bezierCurveTo(0.13, 1.03, 0.2, 1.068, 0.17, 1.1);
+  pendant.bezierCurveTo(-0.21, 1.05, -0.13, 0.985, 0, 0.985);
+  pendant.bezierCurveTo(0.13, 0.985, 0.21, 1.05, 0.17, 1.1);
   pendant.lineTo(0, 1.19);
   // Three oval openings, the outer two leaning towards the middle.
-  const ovals: Array<[number, number, number, number, number]> = [[-0.083, 1.08, 0.024, 0.04, -0.88], [0, 1.085, 0.022, 0.032, 0], [0.083, 1.08, 0.024, 0.04, 0.88]];
+  const ovals: Array<[number, number, number, number, number]> = [[-0.086, 1.062, 0.027, 0.046, -0.8], [0, 1.066, 0.024, 0.038, 0], [0.086, 1.062, 0.027, 0.046, 0.8]];
   for (const [x, y, w, h, turn] of ovals) {
     pendant.holes.push(new THREE.Path().absellipse(x, y, w, h, 0, Math.PI * 2, true, turn));
     // It is dark inside.

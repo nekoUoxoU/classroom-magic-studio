@@ -98,7 +98,7 @@ export class MistPass extends Pass {
             float d = density(p) * smoothstep(0.3, 2.2, t);
             if (d < 0.002) continue;
             float a = 1.0 - exp(-d * step_ * 0.42);
-            vec3 c = uColour + uSunny * sunThrough(p) * (0.5 + 1.5 * towards) + lampLight(p, vec3(0.0)) * 0.2;
+            vec3 c = blueShade(uColour, vec3(0.5, 1.0, 1.9), 2.0) + uSunny * sunThrough(p) * (0.5 + 1.5 * towards) + lampLight(p, vec3(0.0)) * 0.2;
             light += clear * a * c;
             clear *= 1.0 - a;
           }

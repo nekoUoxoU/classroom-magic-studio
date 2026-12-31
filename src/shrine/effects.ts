@@ -7,12 +7,17 @@ export interface Effects {
   mist: boolean;
   clouds: boolean;
   rain: boolean;
+  /** Blue shade on leaves, stones and in the air, and how much of it (0..1). */
+  blue: boolean;
+  blueness: number;
 }
 
 export function effectsFrom(raw: unknown, start: Effects): Effects {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const read = (key: keyof Effects) => (typeof r[key] === 'boolean' ? (r[key] as boolean) : start[key]);
-  return { lanterns: read('lanterns'), mist: read('mist'), clouds: read('clouds'), rain: read('rain') };
+  const read = (key: Exclude<keyof Effects, 'blueness'>) => (typeof r[key] === 'boolean' ? (r[key] as boolean) : start[key]);
+  const share = r.blueness;
+  const blueness = typeof share === 'number' && Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : start.blueness;
+  return { lanterns: read('lanterns'), mist: read('mist'), clouds: read('clouds'), rain: read('rain'), blue: read('blue'), blueness };
 }
 
 /** Where stone lanterns stand: x, z, size. A pair near the shrine, half way, and at the foot. */
@@ -33,6 +38,7 @@ export const effectUniforms = {
   uLampPower: { value: 0 },
   uClouds: { value: 0 },
   uWet: { value: 0 },
+  uBlue: { value: 0 },
 };
 
 export function placeLamp(i: number, [x, y, z]: Vec3): void {
@@ -45,6 +51,13 @@ uniform vec4 uLamps[${LANTERNS.length}];
 uniform float uLampPower;
 uniform float uClouds;
 uniform float uWet;
+uniform float uBlue;
+/** The blue filter: shade turns towards one hue (of brightness 1), what the sun touches keeps its colour. */
+vec3 blueShade(vec3 c, vec3 hue, float keep) {
+  float bright = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float shade = 1.0 - smoothstep(keep * 0.25, keep, bright);
+  return mix(c, hue * (bright * 1.05 + 0.006), min(1.0, uBlue * 1.25) * shade);
+}
 /** Sun or moon behind passing clouds: 0.1 in their shade, a little over 1 in a gap. */
 float sunThrough(vec3 p) {
   if (uClouds < 0.5) return 1.0;
