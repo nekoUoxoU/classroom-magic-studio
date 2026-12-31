@@ -40,6 +40,8 @@ export interface CinematicLook {
    * is not washed out to white (0 = simply added). Needs shaftSmooth.
    */
   shaftBlend: number;
+  /** Share of the shafts over the view outside, 0 - 1: less keeps the moon and stars crisp. Needs shaftBlend. */
+  shaftOutdoors: number;
   /** Shafts are blurred along the dither pattern (0 / 1): needed once they are this strong. */
   shaftSmooth: boolean;
   /** Reflections brighter than this are rolled off before bloom (0 = off). */
@@ -72,6 +74,7 @@ export const NEUTRAL_LOOK: CinematicLook = {
   shaftRays: 0,
   shaftAway: 1,
   shaftBlend: 0,
+  shaftOutdoors: 1,
   shaftSmooth: false,
   highlightKnee: 0,
   floorKnee: 0,
@@ -99,6 +102,7 @@ const SOFT_SUNBEAM_LOOK: CinematicLook = {
   shaftRays: 0,
   shaftAway: 0.08,
   shaftBlend: 0,
+  shaftOutdoors: 1,
   shaftSmooth: true,
   highlightKnee: 0.75,
   floorKnee: 2.4,
@@ -197,6 +201,7 @@ const MOONBEAM_LOOK: CinematicLook = {
   shaftRays: 0.9,
   shaftAway: 0.1,
   shaftBlend: 1,
+  shaftOutdoors: 0.4,
   shaftSmooth: true,
   highlightKnee: 0.75,
   floorKnee: 1.6,
