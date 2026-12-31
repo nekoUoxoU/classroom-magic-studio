@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, RotateCcw, Save, Undo2, Unlink } from 'lucide-react';
 import { TIME_OF_DAY_PRESETS } from '../studio/presets';
+import { routeModelNames } from '../studio/routeModels';
 import type { RouteScene } from '../studio/routeScene';
 import { SMALL_BUTTON } from './panelControls';
 
@@ -41,7 +42,7 @@ export const RouteSceneSection: React.FC<RouteSceneControls> = ({
     {saved && (
       <p className="text-[11px] leading-relaxed text-zinc-400 break-words">
         {saved.models?.slots
-          ? `読み込んだモデル: ${saved.models.used.map((m) => m.name).join('、') || 'なし（標準のまま）'}`
+          ? `読み込んだモデル: ${routeModelNames(saved.models).join('、') || 'なし（標準のまま）'}。質感（色・ツヤなど）もこのルートに保存しています。`
           : '読み込んだ机・椅子・花などは、まだこのルートに保存されていません。'}
       </p>
     )}
@@ -74,7 +75,7 @@ export const RouteSceneSection: React.FC<RouteSceneControls> = ({
       </button>
     ) : (
       <p className="text-[11px] leading-relaxed text-zinc-400">
-        時間帯・光・カーテン・風・魔法陣・火花・蝋燭・天気・掲示物・読み込んだ机や椅子や花などを、まとめて保存します。次にこのルートを選ぶと、同じ設定に戻ります。
+        時間帯・光・カーテン・風・魔法陣・火花・蝋燭・天気・掲示物・読み込んだ机や椅子や花など（質感も）を、まとめて保存します。次にこのルートを選ぶと、同じ設定に戻ります。
       </p>
     )}
   </div>

@@ -217,6 +217,15 @@ export function applyRouteScene(
   };
 }
 
+/**
+ * Whether the settings are still the ones the studio started with. The school building outside
+ * does not count: this browser brings its last position back by itself.
+ */
+export function isUntouchedScene(start: RouteScene, now: RouteScene): boolean {
+  const { building } = now.exterior;
+  return sameRouteScene({ ...start, exterior: { ...start.exterior, building } }, now);
+}
+
 /** The settings only; see sameRouteModels for the models. */
 export function sameRouteScene(a: RouteScene, b: RouteScene): boolean {
   const text = (s: RouteScene) => JSON.stringify({ ...s, models: undefined });

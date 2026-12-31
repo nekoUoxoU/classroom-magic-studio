@@ -1117,6 +1117,24 @@ export function loadAnimations(): CameraAnimation[] {
   }
 }
 
+const OPEN_ROUTE_STORAGE_KEY = 'classroom-studio-camera-open-route-v1';
+
+export function loadOpenRouteId(): string | null {
+  try {
+    return window.localStorage.getItem(OPEN_ROUTE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveOpenRouteId(id: string): void {
+  try {
+    window.localStorage.setItem(OPEN_ROUTE_STORAGE_KEY, id);
+  } catch {
+    // The first route opens next time.
+  }
+}
+
 /** False when the browser refused to store them. */
 export function saveAnimations(animations: CameraAnimation[]): boolean {
   try {

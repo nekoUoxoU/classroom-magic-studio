@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { setFlowerLight } from '../three/flowerLight';
+import { setFlowerSway } from '../three/flowerWind';
 import { buildLightProp, droopGeometry, findVaseRim } from '../three/smallPropMesh';
 
 function flowerInVase(): THREE.Group {
@@ -55,4 +56,22 @@ test('the light on the flower leaves the vase alone and can be changed', () => {
   });
   assert.ok(vase.every((v) => v === 0));
   assert.ok(flower.filter((v) => v === 0.5).length > flower.length * 0.8);
+});
+
+test('the wind bends the flower from the rim up and leaves the vase standing', () => {
+  const root = flowerInVase();
+  const rim = findVaseRim(root)!;
+  const [vase, flower] = buildLightProp(root)!.parts.map((p) => p.geometry);
+  assert.equal(setFlowerSway(vase.clone(), vase, rim), false);
+  const bent = droopGeometry(flower, rim, 60);
+  const radius = bent.boundingSphere!.radius;
+  assert.equal(setFlowerSway(bent, flower, rim), true);
+  assert.ok(bent.boundingSphere!.radius > radius);
+  const sway = bent.getAttribute('flowerSway');
+  const y = flower.attributes.position;
+  for (let i = 0; i < y.count; i++) {
+    if (y.getY(i) <= rim.y) assert.equal(sway.getX(i), 0);
+    if (y.getY(i) > rim.y + rim.plantHeight * 0.7) assert.equal(sway.getX(i), 1); // the blossom keeps its shape
+  }
+  assert.equal(flower.getAttribute('flowerSway'), undefined);
 });

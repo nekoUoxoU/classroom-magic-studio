@@ -12,7 +12,7 @@ import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.j
 /** Share of the prop's largest side (0.1 mm on a 27 cm vase). */
 const SHAPE_TOLERANCE = 0.0004;
 /** Share of the plant's height over which the stem bends; the blossom above keeps its shape. */
-const STEM_SHARE = 0.66;
+export const STEM_SHARE = 0.66;
 
 let simplifierReady = false;
 if (MeshoptSimplifier.supported) {

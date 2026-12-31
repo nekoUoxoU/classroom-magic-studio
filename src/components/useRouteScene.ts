@@ -6,6 +6,7 @@ import {
   applyRouteScene,
   captureRouteScene,
   isImageRef,
+  isUntouchedScene,
   picturesOf,
   sameRouteScene,
   type RouteScene,
@@ -41,7 +42,8 @@ export function useRouteScene({
   models: RouteModels | undefined;
   /** Whether these are the ones shown now. */
   sameModels: (saved: RouteModels) => boolean;
-  onModels: (models: RouteModels) => void;
+  /** Shows these models. null = whatever is still being called up is not wanted any more. */
+  onModels: (models: RouteModels | null) => void;
   /** The routes are on screen and the studio can show them. */
   ready: boolean;
   /** Ends what is running before the settings are swapped. */
@@ -57,8 +59,8 @@ export function useRouteScene({
   );
   const same = useMemo(() => saved !== null && isShown(saved), [saved, isShown]);
 
-  const live = useRef({ state, candleSequence, now, isShown });
-  live.current = { state, candleSequence, now, isShown };
+  const live = useRef({ state, candleSequence, now, isShown, sameModels });
+  live.current = { state, candleSequence, now, isShown, sameModels };
   /** The settings that the last call-up replaced. */
   const [replaced, setReplaced] = useState<{
     state: StudioState;
@@ -71,7 +73,15 @@ export function useRouteScene({
     async (route: Pick<CameraAnimation, 'name' | 'scene'>) => {
       const { scene } = route;
       const call = ++callUps.current;
-      if (!scene || live.current.isShown(scene)) return;
+      if (!scene) return;
+      const modelsNote = scene.models?.slots
+        ? ''
+        : '机・椅子・花などのモデルはこのルートに保存されていないため、今のままです。使いたいモデルを画面に出してから「今の設定で保存し直す」を押してください。';
+      if (live.current.isShown(scene)) {
+        onModels(null);
+        if (modelsNote) onNotice(modelsNote);
+        return;
+      }
       const wanted = imagesOf(scene);
       const pictures = await loadRouteImages(wanted);
       if (call !== callUps.current) return; // another route was opened meanwhile
@@ -84,11 +94,11 @@ export function useRouteScene({
       });
       setState((prev) => applyRouteScene(prev, scene, pictures));
       setCandleSequence(scene.candleSequence);
-      if (scene.models) onModels(scene.models);
+      onModels(scene.models ?? null);
       onNotice(
         pictures.size < new Set(wanted).size
           ? `「${route.name}」の設定にしました。紙か魔法陣の画像はこのブラウザに無いため、標準の絵になります。`
-          : `「${route.name}」に保存した設定にしました`,
+          : `「${route.name}」に保存した設定にしました。${modelsNote}`,
       );
     },
     [beforeChange, onNotice, onModels, setCandleSequence, setState],
@@ -128,18 +138,23 @@ export function useRouteScene({
       },
     }));
     setCandleSequence(before.candleSequence);
-    if (before.models) onModels(before.models);
+    onModels(before.models ?? null);
   }, [beforeChange, onModels, replaced, setCandleSequence, setState]);
 
   // After a reload the studio starts with its standard settings: the route that is open brings its
-  // own, unless something has been changed by hand by then.
+  // own, unless something has been changed or placed by hand by then.
   const atStart = useRef(now);
+  const modelsAtStart = useRef(models);
+  if (!modelsAtStart.current && models) modelsAtStart.current = models;
   const started = useRef(false);
   useEffect(() => {
     if (!ready || started.current) return;
     started.current = true;
     void pruneRouteImages(new Set(animations.flatMap((a) => imagesOf(a.scene))));
-    if (sameRouteScene(atStart.current, live.current.now)) void apply(current);
+    const untouched =
+      isUntouchedScene(atStart.current, live.current.now) &&
+      (!modelsAtStart.current || live.current.sameModels(modelsAtStart.current));
+    if (untouched) void apply(current);
   }, [ready, animations, current, apply]);
 
   const openingStore = useMemo(
