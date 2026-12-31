@@ -7,6 +7,7 @@ import {
   generateTreePlacements,
   resolveExteriorMountains,
   ridgeLayerPlacement,
+  sunThroughClouds,
 } from '../studio/exterior';
 import {
   MOON_BANK_EDGE,
@@ -815,6 +816,7 @@ export class ExteriorSystem {
     uSunDiscSize: { value: number };
     uCloudsEnabled: { value: number };
     uCloudAmount: { value: number };
+    uCloudThickness: { value: number };
     uCloudBaseColor: { value: THREE.Color };
     uCloudLitColor: { value: THREE.Color };
     uStarAmount: { value: number };
@@ -906,6 +908,7 @@ export class ExteriorSystem {
       uSunDiscSize: { value: 1.0 },
       uCloudsEnabled: { value: 1.0 },
       uCloudAmount: { value: 0.48 },
+      uCloudThickness: { value: 0.5 },
       uCloudBaseColor: { value: new THREE.Color('#694a63') },
       uCloudLitColor: { value: new THREE.Color('#ffad69') },
       uStarAmount: { value: 0.14 },
@@ -969,6 +972,7 @@ export class ExteriorSystem {
           uniform float uSunDiscSize;
           uniform float uCloudsEnabled;
           uniform float uCloudAmount;
+          uniform float uCloudThickness;
           uniform vec3 uCloudBaseColor;
           uniform vec3 uCloudLitColor;
           uniform float uStarAmount;
@@ -1202,10 +1206,19 @@ export class ExteriorSystem {
               float coverThreshold = mix(0.73, 0.30, clamp(uCloudAmount + uCloudCover, 0.0, 1.0));
               if (uMoonBank > 0.5) coverThreshold = mix(coverThreshold, 0.31, moonBank(dir));
               float density = smoothstep(coverThreshold, coverThreshold + 0.24, raw);
-              float horizonFade = smoothstep(0.005, 0.10, h);
+              // Up to 1 the clouds gather; from 1 to 2 the gaps close, down to the horizon
+              float overcast = clamp(uCloudAmount + uCloudCover - 1.0, 0.0, 1.0);
+              if (overcast > 0.0) density = max(density, smoothstep(0.30 - 0.38 * overcast, 0.54 - 0.38 * overcast, raw));
+              float horizonFade = smoothstep(0.005, mix(0.10, 0.02, overcast), h);
               density *= horizonFade * (0.62 + 0.38 * uCloudAmount);
               // Height band (魔界 keeps its clouds low-to-mid sky; neutral band = whole sky)
               density *= smoothstep(uCloudBand.x - 0.05, uCloudBand.x, h) * (1.0 - smoothstep(uCloudBand.y, uCloudBand.y + 0.1, h));
+
+              // 雲の厚さ: 0.5 = as drawn; thinner lets the sky through, thicker is solid with dark cores
+              float thin = max(0.0, 1.0 - 2.0 * uCloudThickness);
+              float thick = max(0.0, 2.0 * uCloudThickness - 1.0);
+              density = clamp(density, 0.0, 1.0);
+              density = mix(density, 1.0 - pow(1.0 - density, 3.0), thick) * (1.0 - 0.65 * thin);
 
               // Sunlit cloud rim & shadow underside
               float sunRim = smoothstep(0.18, 0.92, pow(sunDot, 2.8) * 0.75 + (1.0 - n2) * 0.45);
@@ -1224,7 +1237,19 @@ export class ExteriorSystem {
                 cloudCol = mix(cloudCol, uFlashColor * 1.15, clamp(uFlash * (0.35 + 0.9 * flashLocal), 0.0, 0.85));
               }
 
-              cloudDensityHere = clamp(density, 0.0, 0.94 * uCloudOpacity);
+              // Thick clouds swallow the light, most of all in their cores; a closed sky is a little
+              // darker by itself. The bright-window gain is taken back, or it would wash them out.
+              // A flash still lights them up.
+              float dark = max(thick, 0.4 * overcast * (1.0 - thin)) * (1.0 - clamp(uFlash, 0.0, 1.0));
+              if (dark > 0.0) {
+                float core = smoothstep(0.30, 0.56, raw) * smoothstep(0.0, 0.8, density);
+                cloudCol = mix(cloudCol, vec3(dot(cloudCol, vec3(0.3, 0.59, 0.11))), 0.35 * dark);
+                cloudCol *= 1.0 - dark * mix(0.55, 0.94, core);
+                cloudCol /= mix(vec3(1.0), max(uSkyGain, vec3(1.0)), dark);
+              }
+              cloudCol = mix(cloudCol, uCloudLitColor, 0.35 * thin);
+
+              cloudDensityHere = clamp(density, 0.0, mix(0.94, 0.99, thick) * uCloudOpacity);
               col = mix(col, cloudCol, cloudDensityHere);
             }
             // The moon shines through thin cloud: only thick cloud hides it
@@ -1926,6 +1951,11 @@ export class ExteriorSystem {
     }
   }
 
+  /** 日差し left by the clouds (1 = all); a sky picture hides the clouds, so it leaves all of it. */
+  public getSunThroughClouds(settings: ExteriorSettings): number {
+    return this.skyDome.visible ? sunThroughClouds(settings.sky) : 1;
+  }
+
   public setExternalSkyboxActive(
     externalActive: boolean,
     keepProceduralForeground: boolean,
@@ -2021,6 +2051,7 @@ export class ExteriorSystem {
 
     this.skyUniforms.uCloudsEnabled.value = settings.sky.cloudsEnabled ? 1.0 : 0.0;
     this.skyUniforms.uCloudAmount.value = settings.sky.cloudAmount;
+    this.skyUniforms.uCloudThickness.value = settings.sky.cloudThickness;
     this.skyUniforms.uCloudBaseColor.value.set(mood.cloudBaseColor);
     this.skyUniforms.uCloudLitColor.value.set(mood.cloudLitColor);
     this.skyUniforms.uStarAmount.value = mood.starAmount;

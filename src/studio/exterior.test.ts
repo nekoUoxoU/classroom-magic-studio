@@ -11,6 +11,7 @@ import {
   computeEffectiveFogDensity,
   generateTreePlacements,
   getTimeOfDayExteriorPatch,
+  sunThroughClouds,
 } from './exterior';
 import { CLASSROOM_DIMENSIONS, TIME_OF_DAY_ORDER } from './presets';
 
@@ -61,15 +62,26 @@ test('getTimeOfDayExteriorPatch syncs atmosphere haze and clears overrides acros
   }
 });
 
+test('sunThroughClouds dims the sun with more and thicker clouds, never at the initial setting', () => {
+  const at = (cloudAmount: number, cloudThickness: number, cloudsEnabled = true) =>
+    sunThroughClouds({ skyColorOverride: null, cloudsEnabled, cloudAmount, cloudThickness });
+  assert.equal(at(0.48, 0.5), 1);
+  assert.equal(at(0, 0), 1);
+  assert.equal(at(2, 1, false), 1);
+  assert.ok(at(1, 0.5) < 1 && at(2, 0.5) < at(1, 0.5) && at(2, 1) < at(2, 0.5));
+  assert.ok(at(2, 1) > 0.05 && at(2, 1) < 0.15);
+});
+
 test('clampExteriorSettings and computeEffectiveFogDensity enforce valid ranges', () => {
   const clamped = clampExteriorSettings(DEFAULT_EXTERIOR_SETTINGS, {
-    sky: { cloudAmount: 5 },
+    sky: { cloudAmount: 5, cloudThickness: -1 },
     trees: { count: 999, distanceFromWindow: 1.0, leafDensity: 5.0 },
     wind: { speed: -2, strength: 10, directionDeg: 725 },
     atmosphere: { fogEnabled: true, hazeStrength: 0.2, farVisibility: 0.1 },
   });
 
-  assert.equal(clamped.sky.cloudAmount, 1);
+  assert.equal(clamped.sky.cloudAmount, 2);
+  assert.equal(clamped.sky.cloudThickness, 0);
   assert.equal(clamped.trees.count, 64);
   assert.equal(clamped.trees.distanceFromWindow, 4.0);
   assert.equal(clamped.trees.leafDensity, 1.5);
