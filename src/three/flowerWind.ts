@@ -58,7 +58,7 @@ vec3 flowerTurn() {
   float gustA = sin(t * 1.05 + 1.99 + sin(t * 0.45 + 1.15) * 0.65);
   float gustB = sin(t * 1.72 - 1.62);
   float gust = max(0.10, 0.58 + 0.27 * gustA + 0.17 * gustB); // as on the curtains
-  float amp = 1.0 - exp(-1.3 * uFlowerWindStrength); // a stem gives way less and less
+  float amp = 0.6 * (1.0 - exp(-1.3 * uFlowerWindStrength)); // a stem gives way less and less
   float along = amp * (0.25 * gust + 0.12 * sin(t * 3.3 + 0.6 * gustA));
   float across = amp * (0.09 * sin(t * 2.3 + 1.3) + 0.035 * sin(t * 4.1));
   float twist = amp * 0.16 * sin(t * 1.9 + 0.4 + gustB);
