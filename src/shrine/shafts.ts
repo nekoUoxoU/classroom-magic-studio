@@ -60,7 +60,9 @@ export class ShaftPass extends Pass {
             float solid = length(ray);
             ray /= solid;
             float b = dot(ray, uSunDir);
-            float apart = max(0.12, 1.0 - b * b);
+            float apart = max(0.002, 1.0 - b * b);
+            // Looking almost along them, they would add up without end.
+            float deep = sqrt(max(0.12, apart));
             float sum = 0.0;
             for (int i = 0; i < SHAFTS; i++) {
               vec4 s = uShafts[i];
@@ -70,12 +72,14 @@ export class ShaftPass extends Pass {
               float up = (e - b * d) / apart;
               vec3 gap = from + ray * t - uSunDir * up;
               // Sharp where the light enters between the leaves, wider and softer below.
-              float radius = s.z * (1.25 - 0.045 * up);
+              float radius = s.z * max(0.4, 1.25 - 0.045 * up);
               float core = exp(-dot(gap, gap) / (radius * radius));
+              // Coming towards the eye, a shaft fades slowly as it leaves the bank or a trunk.
+              float thick = radius / deep;
               float y = up * uSunDir.y;
-              float seen = smoothstep(0.6, 3.0, t) * smoothstep(-radius, radius, solid - t) * (1.0 - smoothstep(5.5, 11.0, y));
+              float seen = smoothstep(0.6, 3.0, t) * smoothstep(-0.6 * thick, 2.0 * thick, solid - t) * (1.0 - smoothstep(5.5, 11.0, y)) * (1.0 - smoothstep(12.0, 26.0, up));
               float breath = 0.72 + 0.28 * sin(uTime * (0.21 + 0.03 * s.w) + s.w * 3.0);
-              sum += core * seen * breath * (0.45 + s.z) / sqrt(apart);
+              sum += core * seen * breath * (0.45 + s.z) / deep;
             }
             // Seen against the sun the air shines most.
             vec3 light = uColour * sum * (0.73 + max(0.0, b));

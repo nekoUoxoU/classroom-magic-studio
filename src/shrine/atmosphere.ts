@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HOME, fromPicture, seeded } from './layout';
+import { HOME, OPENING, fromPicture, seeded } from './layout';
 import { shared } from './materials';
 import type { Mood } from './times';
 import { blurredLeaves, farForest } from './paint';
@@ -14,6 +14,8 @@ export class Backdrop {
     uColour: { value: 1 },
     uTint: { value: new THREE.Vector3() },
     uGlow: { value: new THREE.Vector3() },
+    uRise: { value: Math.atan(OPENING) / Math.PI - 0.03 },
+    uOpening: { value: OPENING },
   };
   private readonly overhead = { value: new THREE.Vector3() };
   private readonly moon: THREE.Mesh;
@@ -34,15 +36,20 @@ export class Backdrop {
           uniform vec3 uTint;
           uniform vec3 uGlow;
           uniform vec3 uOverhead;
+          uniform float uRise;
+          uniform float uOpening;
           varying vec2 vUv;
           varying vec3 vDir;
           void main() {
             vec3 dir = normalize(vDir);
-            vec3 c = texture2D(uMap, vUv).rgb;
+            // The hill rises behind the shrine, and the opening in the trees with it.
+            float ahead = max(0.0, -dir.z / max(0.001, length(dir.xz)));
+            vec2 uv = vUv - vec2(0.0, uRise * ahead * ahead);
+            vec3 c = texture2D(uMap, uv).rgb;
             float grey = dot(c, vec3(0.3, 0.6, 0.1));
             c = mix(vec3(grey), c, uColour) * uTint;
             // Low light spills around the opening, through the leaves that frame it.
-            float near = max(0.0, dot(dir, normalize(vec3(0.0, 0.1, -1.0))));
+            float near = max(0.0, dot(dir, normalize(vec3(0.0, uOpening, -1.0))));
             c += uGlow * (pow(near, 60.0) * 0.8 + pow(near, 9.0) * 0.25) * (0.45 + 0.9 * min(1.0, grey));
             c *= 1.0 + uOverhead * smoothstep(0.42, 0.8, dir.y);
             gl_FragColor = vec4(c, 1.0);

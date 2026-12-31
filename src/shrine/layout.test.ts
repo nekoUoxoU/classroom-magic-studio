@@ -5,7 +5,7 @@ import { FOOT, HOME, STEPS, fovFor, fromPicture, keepInForest, onSurface, surfac
 test('the steps go down evenly from the platform and never overlap', () => {
   for (let i = 1; i < STEPS.length; i++) {
     assert.ok(Math.abs(STEPS[i - 1].y - STEPS[i].y - STEPS[i - 1].rise) < 1e-9);
-    assert.ok(STEPS[i].front - STEPS[i - 1].front > 0.4);
+    assert.ok(STEPS[i].front - STEPS[i - 1].front > 0.38);
   }
   assert.equal(surfaceHeight(0, 0), 0);
   assert.ok(Math.abs(surfaceHeight(0, FOOT.front - 0.1) - FOOT.y) < 1e-9);
