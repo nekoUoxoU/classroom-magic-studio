@@ -79,6 +79,7 @@ import {
   saveModel,
   updateModelMeta,
 } from './studio/modelLibraryStorage';
+import { loadIntoHost } from './studio/modelLoads';
 import {
   DEFAULT_BOOKMARKS,
   DEFAULT_STUDIO_STATE,
@@ -493,6 +494,7 @@ export default function App() {
   );
 
   const handleEngineReady = useCallback((api: StudioEngineApi) => {
+    if (engineApiRef.current) setEngineRestarts((n) => n + 1);
     engineApiRef.current = api;
     setEngineReady(true);
     void loadAllSkyboxRecordsFromDb().then(async (records) => {
@@ -761,26 +763,28 @@ export default function App() {
     }));
   }, []);
 
-  // Models whose geometry is in memory (or being read). Saved models are read when first used.
+  /** Models being read into the engine. What it already holds, only the engine knows. */
   const modelLoadsRef = useRef(new Map<string, Promise<boolean>>());
   const ensureModelLoaded = useCallback((meta: ImportedAssetMeta): Promise<boolean> => {
     const running = modelLoadsRef.current.get(meta.id);
     if (running) return running;
-    const load = (async () => {
-      try {
+    const load = loadIntoHost(
+      meta.id,
+      () => engineApiRef.current,
+      async (api) => {
         const stored = await loadModelFiles(meta.id);
-        const api = engineApiRef.current;
-        if (!stored || !api) throw new Error('保存したファイルが見つかりません。もう一度読み込んでください。');
+        if (!stored) throw new Error('保存したファイルが見つかりません。もう一度読み込んでください。');
         await api.importModelFiles(stored.files, { unitMode: stored.unitMode, restore: meta });
-        return true;
-      } catch (err) {
-        setAssetImportError(
-          `「${meta.name}」を表示できませんでした（今のモデルのままです）: ${err instanceof Error ? err.message : '不明なエラー'}`,
-        );
-        modelLoadsRef.current.delete(meta.id); // allow a retry
+      },
+    )
+      .then(() => true)
+      .catch((err) => {
+        const message = `「${meta.name}」を表示できませんでした（今のモデルのままです）: ${err instanceof Error ? err.message : '不明なエラー'}`;
+        setAssetImportError(message);
+        setNotice(message); // the message in the panel can be scrolled out of sight
         return false;
-      }
-    })();
+      })
+      .finally(() => modelLoadsRef.current.delete(meta.id));
     modelLoadsRef.current.set(meta.id, load);
     return load;
   }, []);
@@ -795,7 +799,6 @@ export default function App() {
       setAssetImportProgress({ stage: 'parse', ratio: null });
       try {
         const meta = await api.importModelFiles(group, { unitMode, onProgress: setAssetImportProgress });
-        modelLoadsRef.current.set(meta.id, Promise.resolve(true));
         setAssets((prev) => [meta, ...prev]);
         metas.push(meta);
         if (!(await saveModel(meta, group, unitMode))) {
@@ -862,7 +865,6 @@ export default function App() {
 
   const handleRemoveAsset = useCallback((assetId: string) => {
     engineApiRef.current?.removeImportedAsset(assetId);
-    modelLoadsRef.current.delete(assetId);
     savedMetasRef.current.delete(assetId);
     void deleteModel(assetId);
     setAssets((prev) => prev.filter((a) => a.id !== assetId));
@@ -1001,10 +1003,25 @@ export default function App() {
         )
         // Saved before the initial values were kept: count from how it stands now.
         .map((i) => ({ ...i, initialTransform: i.initialTransform ?? i.transform }));
-      setPlacedInstances((prev) => [...restored, ...prev]);
+      setPlacedInstances((prev) => [...restored.filter((r) => !prev.some((p) => p.id === r.id)), ...prev]);
       setModelsRestored(true);
     })();
   }, [ensureModelLoaded, handleUpdateExterior, pickSlotModel]);
+
+  // A new engine took over while the page stayed open: give it the models that are in use.
+  const [engineRestarts, setEngineRestarts] = useState(0);
+  const modelsInUse = useRef<ImportedAssetMeta[]>([]);
+  modelsInUse.current = assets.filter(
+    (a) => Object.values(slotReplacements).includes(a.id) || placedInstances.some((i) => i.assetId === a.id),
+  );
+  useEffect(() => {
+    if (engineRestarts === 0) return;
+    void Promise.all(modelsInUse.current.map(ensureModelLoaded)).then(() => {
+      // Same choice, handed over again now that the engine can show it.
+      setSlotReplacements((prev) => ({ ...prev }));
+      setPlacedInstances((prev) => [...prev]);
+    });
+  }, [engineRestarts, ensureModelLoaded]);
 
   const exteriorBuildingSettings = state.exterior.building;
   useEffect(() => {
@@ -1269,6 +1286,7 @@ export default function App() {
   );
   const applyRouteModels = async (wanted: RouteModels, isLatest: () => boolean) => {
     const known = findRouteModels(wanted, assets, placedInstances);
+    const picksBefore = { ...slotPickRef.current };
     const readable = await Promise.all(known.map((m) => m && ensureModelLoaded(m)));
     if (!isLatest()) return;
     const found = known.map((m, i) => (readable[i] ? m : null));
@@ -1277,6 +1295,7 @@ export default function App() {
     setAssets((prev) => prev.map((a) => (materials.has(a.id) ? { ...a, materialOverride: materials.get(a.id)! } : a)));
     setModelTweaks((prev) => withRouteTweaks(prev, wanted, found));
     for (const [slot, saved] of Object.entries(wanted.slots ?? {}) as Array<[ReplacementSlot, RouteSlotModel | null]>) {
+      if (slotPickRef.current[slot] !== picksBefore[slot]) continue; // picked by hand while the models were read
       const model = saved && found[saved.model];
       // An object whose model is not in this browser stays as it is.
       if (!saved || model) void pickSlotModel(slot, model);
