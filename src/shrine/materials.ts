@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Surface } from './surfaces';
+import { OPENING } from './layout';
 import type { Mood } from './times';
 
 /** three's physical material with this forest's light: sun flecks, moist air, moss and lit leaves. */
@@ -65,7 +66,7 @@ vec3 moistAir(vec3 colour) {
   float d = length(ray);
   ray /= d;
   float amount = 1.0 - exp(-max(0.0, d - uAir.x) * uAir.y);
-  float glow = pow(max(0.0, dot(ray, normalize(vec3(0.0, 0.12, -1.0)))), 14.0);
+  float glow = pow(max(0.0, dot(ray, normalize(vec3(0.0, ${OPENING}, -1.0)))), 14.0);
   vec3 tint = mix(uAirLow, uAirHigh, smoothstep(-0.1, 0.5, ray.y));
   tint += uAirGlow * glow;
   return mix(colour, tint, amount);

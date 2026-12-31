@@ -55,8 +55,8 @@ const eye = (x: number, z: number, height: number): Vec3 => [x, surfaceHeight(x,
 /** Up the steps to the shrine, then up into the leaves. */
 export const climbRoute = () =>
   route('見本：石段をのぼって祠へ', 16, [
-    [0, eye(0.5, 10.4, 0.5), [0, -0.7, 2]],
-    [6, eye(-0.45, 5.6, 0.75), [0, 0.35, 0]],
+    [0, eye(0.5, 10.4, 1), [0, -1.2, 2]],
+    [6, eye(-0.45, 4.6, 1.1), [0, 0.35, 0]],
     [11, [0.3, 0.95, 2.3], [0, 0.8, 0]],
     [15, [0.15, 0.8, 2.5], [0.2, 4.6, -1.2]],
   ]);

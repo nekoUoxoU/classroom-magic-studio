@@ -6,10 +6,13 @@ export type Vec3 = [number, number, number];
 
 /** The opening view. Everything that frames the picture is placed from this pose. */
 export const HOME = {
-  position: [0, 0.5, 12] as Vec3,
-  target: [0, -1.02, 3] as Vec3,
+  position: [0, -2.72, 10.6] as Vec3,
+  target: [0, -2.1, 2.6] as Vec3,
   fov: 50,
 };
+
+/** Slope at which the bright opening behind the shrine stands over the opening view. */
+export const OPENING = 0.42;
 
 /** Repeatable random numbers: the forest is the same on every visit. */
 export type Rnd = () => number;
@@ -37,16 +40,16 @@ export interface Step {
   rise: number;
 }
 
-/** From the shrine's platform down to the path. Lower steps are bigger. */
+/** From the shrine's platform down to the path, about 40 degrees steep. Lower steps are bigger. */
 export const STEPS: Step[] = (() => {
   const steps: Step[] = [];
   let y = 0;
   let front = 0.75;
   for (let i = 0; i < 11; i++) {
-    const rise = 0.21 + i * 0.013;
+    const rise = 0.285 + i * 0.011;
     steps.push({ y, front, half: 0.92 + i * 0.105, rise });
     y -= rise;
-    front += 0.5 + i * 0.008;
+    front += 0.39 + i * 0.006;
   }
   return steps;
 })();

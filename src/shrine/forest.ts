@@ -67,6 +67,8 @@ interface Trunk {
   radius: number;
   colour: string;
   branches: number;
+  /** An old tree: wide roots and heavy boughs. */
+  old?: boolean;
 }
 
 /** A bough in the crown: leaves grow along it. */
@@ -81,16 +83,23 @@ function trunkGeometry(t: Trunk, rnd: Rnd, boughs: Bough[]): { trunk: THREE.Buff
   const bend = new THREE.Vector3((rnd() - 0.5) * 0.35, 0, (rnd() - 0.5) * 0.35);
   const at = (y: number) =>
     t.base.clone().addScaledVector(lean, y).addScaledVector(bend, Math.sin((y / height) * Math.PI * 2) * 0.5);
-  const g = new THREE.CylinderGeometry(1, 1, height, 20, 44, true).translate(0, height / 2, 0);
+  const g = new THREE.CylinderGeometry(1, 1, height, t.old ? 48 : 20, 44, true).translate(0, height / 2, 0);
+  // On the steep hillside the roots reach farther down on one side.
+  const spread = t.radius * 2;
+  const sink = Math.max(0, t.base.y - Math.min(...[0, 1, 2, 3].map((q) => groundHeight(t.base.x + spread * [1, -1, 0, 0][q], t.base.z + spread * [0, 0, 1, -1][q]))) + 0.15);
   const p = g.attributes.position;
   const phase = rnd() * 6;
   for (let i = 0; i < p.count; i++) {
-    const y = p.getY(i);
+    const up = p.getY(i);
+    // The lowest ring goes all the way down.
+    const y = up < 1e-3 ? 0 : up;
     const a = Math.atan2(p.getZ(i), p.getX(i));
-    const flare = 1 + 0.75 * Math.exp(-y * 2.4) * (1 + 0.45 * Math.sin(a * 5 + phase));
+    const flare = t.old
+      ? 1 + 0.7 * Math.exp(-y * 1.5) * (0.55 + 0.45 * Math.sin(a * 6 + phase + Math.sin(a * 2 + phase))) + 0.05 * Math.exp(-y * 0.25) * Math.sin(a * 9 + phase)
+      : 1 + 0.75 * Math.exp(-y * 2.4) * (1 + 0.45 * Math.sin(a * 5 + phase));
     const uneven = 1 + 0.035 * Math.sin(a * 3 + phase + y * 0.8) + 0.025 * Math.sin(a * 7 - y * 1.7 + phase);
     const r = t.radius * (1 - 0.35 * (y / height) - 0.63 * (y / height) ** 5) * flare * uneven;
-    const c = at(y);
+    const c = at(y === 0 ? -sink : y);
     p.setXYZ(i, c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r);
   }
   g.computeVertexNormals();
@@ -137,7 +146,7 @@ function trunkGeometry(t: Trunk, rnd: Rnd, boughs: Bough[]): { trunk: THREE.Buff
     const from = at(CROWN.from + k * (CROWN.to - CROWN.from) - t.base.y - 1);
     const dir = turn + b * 2.4;
     const len = (1.5 + rnd() * 1.3 + t.radius * 3.4) * (1 - k * 0.45);
-    const main = limb(from, dir, len, 0.12 + rnd() * 0.3, Math.min(0.07, t.radius * 0.2) * (1 - 0.4 * k));
+    const main = limb(from, dir, len, 0.12 + rnd() * 0.3, Math.min(t.old ? 0.15 : 0.07, t.radius * 0.2) * (1 - 0.4 * k));
     boughs.push(main);
     for (const side of [-1, 1]) {
       const start = main.getPoint(0.35 + rnd() * 0.3);
@@ -160,8 +169,8 @@ function shadeTrunks(g: THREE.BufferGeometry): THREE.BufferGeometry {
 
 /** Trunks read off the picture: x at the foot, x at the top edge, width (px of 2000), distance. */
 const PICTURE_TRUNKS: Array<[number, number, number, number, number, string]> = [
-  [225, 375, 128, 9.5, 0, '#8d8580'],
-  [70, 175, 120, 8.2, 0, '#a39a94'],
+  [225, 375, 165, 9.5, 0, '#8d8580'],
+  [70, 175, 190, 8.2, 0, '#a39a94'],
   [478, 482, 58, 16, 5, '#c4c8b8'],
   [562, 588, 48, 14, 0, '#7e7f7c'],
   [604, 611, 22, 15, 0, '#8a8882'],
@@ -174,7 +183,7 @@ const PICTURE_TRUNKS: Array<[number, number, number, number, number, string]> = 
   [1082, 1078, 40, 13.5, 0, '#a2a396'],
   [1185, 1142, 88, 11.4, 0, '#948c86'],
   [1300, 1165, 42, 14, 4, '#bcc0b0'],
-  [1400, 1285, 190, 8, 0, '#9a8f8a'],
+  [1400, 1285, 262, 8, 0, '#9a8f8a'],
 ];
 
 const inPicture = (px: number) => (px - 707) / 2000;
@@ -193,6 +202,26 @@ function pictureTrunks(): Trunk[] {
   });
 }
 
+/** Old cedars that have stood here longer than the steps: x, z, radius at the foot, lean. */
+const OLD_TREES: Array<[number, number, number, number]> = [
+  [-3.5, 3.4, 0.62, 0.12],
+  [4.3, 1.5, 0.75, -0.1],
+  [-4.4, -1.2, 0.8, 0.1],
+  [4.9, 6.6, 0.85, -0.15],
+  [-5.4, 7.6, 0.9, 0.1],
+  [3.1, -3.4, 0.66, 0],
+  [-7.6, 2.6, 0.75, 0.2],
+  [7.6, -0.6, 0.95, -0.2],
+];
+
+function oldTrees(): Trunk[] {
+  return OLD_TREES.map(([x, z, radius, lean], i) => {
+    const base = new THREE.Vector3(x, groundHeight(x, z) - 0.35, z);
+    const colour = ['#968c84', '#8b827c', '#a09a8c'][i % 3];
+    return { base, through: base.clone().add(new THREE.Vector3(lean, 5, 0)), radius, colour, branches: 2, old: true };
+  });
+}
+
 /** The rest of the forest, for wide windows and for looking around. */
 function wildTrunks(placed: Trunk[], rnd: Rnd): Trunk[] {
   const trunks: Trunk[] = [];
@@ -203,11 +232,12 @@ function wildTrunks(placed: Trunk[], rnd: Rnd): Trunk[] {
     const nearWay = Math.abs(x) < 3.3;
     // Behind the shrine the picture stays open; the camera needs room as well.
     if (inView || nearWay || (Math.abs(x) < 6 && z > 9 && z < 15)) continue;
-    const radius = 0.09 + rnd() ** 2 * 0.3;
+    const old = rnd() < 0.22;
+    const radius = old ? 0.42 + rnd() * 0.4 : 0.09 + rnd() ** 2 * 0.3;
     if ([...placed, ...trunks].some((t) => Math.hypot(t.base.x - x, t.base.z - z) < 1.1 + (t.radius + radius) * 2)) continue;
     const base = new THREE.Vector3(x, groundHeight(x, z) - 0.25, z);
     const through = base.clone().add(new THREE.Vector3(-Math.sign(x) * rnd() * 0.5, 5, (rnd() - 0.5) * 0.4));
-    trunks.push({ base, through, radius, colour: pick(['#8f857f', '#a2a396', '#948c86', '#bcc0b0'], rnd), branches: radius < 0.2 ? 4 : 2 });
+    trunks.push({ base, through, radius, colour: pick(['#8f857f', '#a2a396', '#948c86', '#bcc0b0'], rnd), branches: radius < 0.2 ? 4 : 2, old });
   }
   return trunks;
 }
@@ -301,6 +331,9 @@ function shrub(cards: LeafCards, x: number, z: number, r: number, lift: number, 
   }
 }
 
+/** Nothing grows where an old tree stands. */
+const inOldTree = (x: number, z: number) => OLD_TREES.some(([tx, tz, r]) => Math.hypot(x - tx, z - tz) < r + 0.15);
+
 /** A fern: a ring of fronds from one crown, the young ones upright in its middle. */
 function fern(cards: LeafCards, x: number, y: number, z: number, size: number, fronds: number, colour: THREE.Color, rnd: Rnd): void {
   const at = new THREE.Vector3();
@@ -336,6 +369,7 @@ function plantBushes({ shrubs, ferns, far, dense }: Undergrowth, rnd: Rnd): void
         const kind: Shrub = patch > 0.8 ? 'wheel' : patch > 0 ? 'fine' : patch > -0.8 ? 'evergreen' : 'sasa';
         colour.setRGB(...pick(greens, rnd));
         const count = Math.round((20 + r * 72) * dense * (kind === 'sasa' ? 0.75 : 1) * (row < 2 ? 1 : 0.66));
+        if (inOldTree(x, here)) continue;
         shrub(shrubs[kind], x, here, r, row * 0.08, shoots[kind] * (dense < 1 ? 1.2 : 1), count, colour, rnd);
         if (row < 3 && rnd() < 0.5) {
           const fx = x - side * (r + 0.1);
@@ -355,6 +389,18 @@ function plantBushes({ shrubs, ferns, far, dense }: Undergrowth, rnd: Rnd): void
     size.set(r * 1.15, r * 0.9, r);
     colour.setRGB(...pick(greens, rnd)).multiplyScalar(0.88);
     far.clump(at, size, Math.round(14 + r * 26), 0.62, LEAF.shrub, colour, rnd);
+  }
+  // Ferns around the foot of the steps and between the old trees' roots.
+  const wild = (x: number, z: number) => {
+    colour.setRGB(0.88, 1, 0.72).multiplyScalar(0.8 + rnd() * 0.3);
+    fern(ferns, x, groundHeight(x, z), z, 0.42 + rnd() * 0.3, 12, colour, rnd);
+  };
+  for (let i = 0; i < 64 * dense; i++) wild((i % 2 ? 1 : -1) * (FOOT.half + 0.08 + rnd() ** 1.4 * 1.9), FOOT.front - 0.2 + rnd() * 3.6);
+  for (const [x, z, r] of OLD_TREES) {
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.785 + rnd() * 0.5;
+      wild(x + Math.cos(a) * (r * 1.5 + 0.1), z + Math.sin(a) * (r * 1.5 + 0.1));
+    }
   }
   // Ferns along both edges of the way, and small ones in its joints.
   for (let i = 0; i < 120; i++) {
@@ -401,7 +447,7 @@ function plantCanopy(cards: LeafCards, boughs: Bough[], dense: { count: number; 
     // Thin places, where the sky and the sun come through.
     const gap = Math.sin(at.x * 0.9 + 1) * Math.sin(at.z * 0.8 + 2) + 0.5 * Math.sin(at.x * 2.1 - at.z * 1.7);
     if (gap > 0.22) continue;
-    if (Math.abs(at.x) < 2.2 && at.z < -1 && at.y < 11) continue;
+    if (Math.abs(at.x) < 2.4 && at.z < -1 && at.y < 15) continue;
     const dir = rnd() * Math.PI * 2;
     grow.set(Math.cos(dir), (rnd() - 0.6) * 0.5, Math.sin(dir));
     colour.setRGB(...pick(greens, rnd)).multiplyScalar(0.4 + rnd() * 0.65);
@@ -412,7 +458,7 @@ function plantCanopy(cards: LeafCards, boughs: Bough[], dense: { count: number; 
     const x = (rnd() - 0.5) * 26;
     const z = -4 - rnd() * 10;
     const y = 0.2 + rnd() * 6;
-    if (Math.abs(x - 0.15) < 1.4 && y < 5.5) continue;
+    if (Math.abs(x - 0.15) < 1.7) continue;
     const r = 0.5 + rnd() * 0.8;
     at.set(x, y, z);
     size.set(r * 1.4, r * 0.55, r);
@@ -511,7 +557,10 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
 
   add(buildHokora({ wood: timberMaterial(baker.wood(), 'wood'), copper: timberMaterial(baker.rock(), 'copper'), iron: ironMaterial() }));
 
-  const framed = pictureTrunks();
+  const old = oldTrees();
+  // A slender tree gives way where an old one stands.
+  const slender = pictureTrunks().filter((t) => old.every((o) => Math.hypot(t.base.x - o.base.x, t.base.z - o.base.z) > o.radius + t.radius + 0.25));
+  const framed = [...slender, ...old];
   const trunks = [...framed, ...wildTrunks(framed, rnd)];
   const boughs: Bough[] = [];
   const shapes = trunks.map((t) => trunkGeometry(t, rnd, boughs));

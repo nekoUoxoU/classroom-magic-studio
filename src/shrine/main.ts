@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Backdrop, NearLeaves, buildMotes } from './atmosphere';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { buildForest } from './forest';
-import { HOME, fovFor, keepInForest, surfaceHeight } from './layout';
+import { HOME, fovFor } from './layout';
 import { readFocus } from './focus';
 import { CINEMA_START, GradePass, LensPass, cinemaFrom } from './lens';
 import { setMood, shared } from './materials';
@@ -15,6 +14,7 @@ import { LiveFocus } from '../studio/cinemaFocus';
 import type { CinemaCamera } from '../studio/cinematic';
 import { leafAtlas } from './paint';
 import { ShaftPass } from './shafts';
+import { Steering, bindTouchControls } from './steering';
 import { SurfaceBaker } from './surfaces';
 import { TIMES, TIME_ORDER, timeFrom, type TimeId } from './times';
 
@@ -29,6 +29,16 @@ const FILM_CLOCK = 96;
 
 const CINEMA_KEY = 'kofune-shrine-cinema';
 
+/** Opens and closes a panel with its button; Escape closes it too. */
+function panelButton(button: HTMLElement, panel: HTMLElement): void {
+  const open = (on: boolean) => {
+    panel.hidden = !on;
+    button.setAttribute('aria-expanded', String(on));
+  };
+  button.addEventListener('click', () => open(panel.hidden === true));
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && open(false));
+}
+
 /** The cinema camera's switch and sliders. Off at first on phones, where it costs too much. */
 function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void } {
   const start = { ...CINEMA_START, enabled: !phone };
@@ -39,14 +49,8 @@ function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void 
     // Unreadable: starts afresh.
   }
   const cinema: CinemaCamera & { onChange?: () => void } = cinemaFrom(saved, start);
-  const button = byId('cinema');
   const panel = byId('cinema-panel');
-  const open = (on: boolean) => {
-    panel.hidden = !on;
-    button.setAttribute('aria-expanded', String(on));
-  };
-  button.addEventListener('click', () => open(panel.hidden !== false));
-  window.addEventListener('keydown', (e) => e.key === 'Escape' && open(false));
+  panelButton(byId('cinema'), panel);
   const fields = [...panel.querySelectorAll('input')];
   const show = () => {
     for (const field of fields) {
@@ -200,18 +204,18 @@ function start(): void {
   }
   showTime(time);
 
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.06;
-  controls.rotateSpeed = 0.55;
-  controls.minDistance = 0.6;
-  controls.maxDistance = 14;
-  controls.maxPolarAngle = Math.PI * 0.985;
-
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const steering = new Steering(renderer.domElement, camera, forest.pillars, () => calm.matches);
+  bindTouchControls(steering, byId('stick'), byId('up'), byId('down'));
   const home = { position: new THREE.Vector3(...HOME.position), target: new THREE.Vector3(...HOME.target) };
-  camera.position.copy(home.position);
-  controls.target.copy(home.target);
-  controls.update();
+  steering.place(home.position, home.target);
+  steering.apply();
+  const ahead = new THREE.Vector3();
+  /** Zoomed by the visitor, as a lens would. */
+  const setFov = () => {
+    camera.fov = (Math.atan(Math.tan((fovFor(camera.aspect) * Math.PI) / 360) / steering.zoom) * 360) / Math.PI;
+    camera.updateProjectionMatrix();
+  };
 
   /** Lowered step by step on machines that cannot keep up. */
   let detail = 1;
@@ -228,9 +232,8 @@ function start(): void {
     // Always worked out at one height, so that light bleeds as far in a large film as on a phone.
     bloom.setSize((900 * width) / height, 900);
     camera.aspect = width / height;
-    camera.fov = fovFor(camera.aspect);
-    camera.updateProjectionMatrix();
-    const tall = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((HOME.fov * Math.PI) / 360);
+    setFov();
+    const tall = Math.tan((fovFor(camera.aspect) * Math.PI) / 360) / Math.tan((HOME.fov * Math.PI) / 360);
     nearLeaves.layout(camera.aspect, tall);
   };
   new ResizeObserver(resize).observe(view);
@@ -239,100 +242,55 @@ function start(): void {
   // #x,y,z,tx,ty,tz opens the page at another place.
   const place = window.location.hash.slice(1).split(',').map(Number);
   if (place.length === 6 && place.every(Number.isFinite)) {
-    camera.position.set(place[0], place[1], place[2]);
-    controls.target.set(place[3], place[4], place[5]);
+    steering.place(new THREE.Vector3(...place.slice(0, 3)), new THREE.Vector3(...place.slice(3)));
   }
 
-  // Back to the opening view: glides, and any touch of the picture takes over.
-  let returning = false;
-  const grab = () => {
-    returning = false;
+  // Any touch of the picture takes over from what is on show.
+  steering.onGrab = () => {
+    hint.classList.add('gone');
     stage.onGrab?.();
   };
   byId('reset').addEventListener('click', () => {
-    grab();
-    returning = true;
+    steering.grab();
+    steering.glideTo(home.position, home.target);
   });
-  controls.addEventListener('start', () => {
-    grab();
-    hint.classList.add('gone');
+  const flyButton = byId('fly');
+  flyButton.addEventListener('click', () => {
+    steering.grab();
+    steering.setFlying(!steering.flying);
   });
-
-  const held = new Set<string>();
-  window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLElement && e.target.closest('input, select, textarea')) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || !/^(Key[WASD]|Shift(Left|Right))$/.test(e.code)) return;
-    held.add(e.code);
-    if (e.code.startsWith('Key')) {
-      grab();
-      hint.classList.add('gone');
-    }
+  steering.onChange = () => flyButton.setAttribute('aria-pressed', String(steering.flying));
+  steering.onChange();
+  document.addEventListener('pointerlockchange', () => {
+    hint.textContent = steering.locked ? 'マウスを動かして見回す（Esc で解除）' : '';
+    hint.classList.toggle('gone', !steering.locked);
+    if (steering.locked) window.setTimeout(() => hint.classList.add('gone'), 3000);
   });
-  window.addEventListener('keyup', (e) => held.delete(e.code));
-  window.addEventListener('blur', () => held.clear());
-
-  const right = new THREE.Vector3();
-  const velocity = new THREE.Vector2();
-  const wanted = new THREE.Vector2();
-  const walk = (dt: number) => {
-    const pull = (plus: string, minus: string) => Number(held.has(plus)) - Number(held.has(minus));
-    right.setFromMatrixColumn(camera.matrix, 0).setY(0).normalize();
-    const side = pull('KeyD', 'KeyA');
-    const ahead = pull('KeyW', 'KeyS');
-    // The camera's right is level, so turning it a quarter gives "forward" over the ground.
-    wanted.set(right.x * side + right.z * ahead, right.z * side - right.x * ahead);
-    const fast = held.has('ShiftLeft') || held.has('ShiftRight');
-    if (wanted.lengthSq() > 0) wanted.setLength(fast ? 3.5 : 1.4);
-    velocity.lerp(wanted, 1 - Math.exp(-8 * dt));
-    if (velocity.lengthSq() < 1e-5) return;
-    const { x, y, z } = camera.position;
-    const [nx, , nz] = keepInForest([x + velocity.x * dt, y, z + velocity.y * dt]);
-    // Climb with the hill: the eye keeps its height over the ground.
-    const climb = smoothGround(nx, nz) - smoothGround(x, z);
-    camera.position.set(nx, y + climb, nz);
-    controls.target.add(right.set(nx - x, climb, nz - z));
-  };
-
-  /** How far the point looked at has been raised so that one can look up from the ground. */
-  let lift = 0;
-  const keepInside = () => {
-    const p = camera.position;
-    // Turning the view up would push the eye into the ground. Raise the whole orbit instead, and
-    // let it down again as the view comes back.
-    const floor = keepInForest([p.x, -100, p.z])[1];
-    const shift = Math.max(-lift, floor - p.y);
-    if (shift !== 0 && (shift > 0 || lift > 0)) {
-      lift += shift;
-      p.y += shift;
-      controls.target.y += shift;
-    }
-    const q = keepInForest([p.x, p.y, p.z]);
-    if (q[0] !== p.x || q[1] !== p.y || q[2] !== p.z) {
-      p.set(...q);
-      camera.lookAt(controls.target);
-    }
-  };
 
   /** The moment of a camera film that is on show instead of the visitor's own view. */
   let moment: Moment | null = null;
   const stage: Stage = {
     canvas: renderer.domElement,
-    pose: () => ({ position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov }),
+    pose: () => {
+      // What is looked at is what stands in the middle, so that a film can circle around it.
+      const position = camera.position.toArray();
+      camera.getWorldDirection(ahead);
+      const { distance } = readFocus(position, ahead.clone().add(camera.position).toArray(), forest.pillars, true);
+      return { position, target: ahead.multiplyScalar(distance).add(camera.position).toArray(), fov: camera.fov };
+    },
     show: (next) => {
       if (next) {
         const { position, target, up, fov } = next.camera;
         camera.position.set(...position);
-        controls.target.set(...target);
         camera.up.set(...up);
-        camera.lookAt(controls.target);
+        camera.lookAt(...target);
         camera.fov = fov;
         // The film's own clock: wind, leaves and light are the same each time it runs.
         shared.uTime.value = FILM_CLOCK + next.time;
-        returning = false;
-        lift = 0;
       } else if (moment) {
-        camera.up.set(0, 1, 0);
-        camera.fov = fovFor(camera.aspect);
+        steering.place(camera.position, camera.getWorldDirection(ahead).add(camera.position));
+        steering.apply();
+        setFov();
         liveFocus.reset();
       }
       camera.updateProjectionMatrix();
@@ -366,7 +324,7 @@ function start(): void {
     const on = cinema.enabled;
     lens.enabled = on && cinema.blur > 0.005;
     if (lens.enabled) {
-      const live = () => stage.readFocus(p.toArray(), controls.target.toArray());
+      const live = () => stage.readFocus(p.toArray(), camera.getWorldDirection(ahead).add(p).toArray());
       lens.set(cinema.blur, moment ? moment.focus : liveFocus.update(dt, live));
     }
     bloom.strength = TIMES[time].bloom + (on ? cinema.glow * 0.3 : 0);
@@ -376,7 +334,6 @@ function start(): void {
     composer.render();
   };
 
-  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   let last = performance.now();
   const frame = (now: number) => {
     if (recording) return;
@@ -386,17 +343,9 @@ function start(): void {
     last = now;
     if (!moment) {
       shared.uTime.value += dt * (calm.matches ? 0.15 : 1);
-      if (returning) {
-        lift = 0;
-        const k = calm.matches ? 1 : 1 - Math.exp(-4 * dt);
-        camera.position.lerp(home.position, k);
-        controls.target.lerp(home.target, k);
-        returning = camera.position.distanceTo(home.position) + controls.target.distanceTo(home.target) > 0.002;
-      } else {
-        walk(dt);
-      }
-      controls.update();
-      keepInside();
+      steering.update(dt);
+      steering.apply();
+      setFov();
     }
     draw(dt);
   };
@@ -456,17 +405,12 @@ function start(): void {
   };
   filmButton.addEventListener('click', () => void toggleFilm());
 
-  hint.textContent = window.matchMedia('(pointer: coarse)').matches
-    ? '1本指で見回す・2本指で移動とズーム'
-    : 'ドラッグで見回す・ホイールでズーム・W A S D で歩く（Shiftで速く）';
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  panelButton(byId('help'), byId('help-panel'));
+  hint.textContent = touch
+    ? 'スティックで移動・指でなぞって見回す・ダブルタップで近づく'
+    : 'W A S D で移動・ドラッグで見回す・ダブルクリックで近づく（くわしくは「操作方法」）';
   window.setTimeout(() => hint.classList.add('gone'), 9000);
-}
-
-/** The steps' height without their edges, so walking up does not jolt. */
-function smoothGround(x: number, z: number): number {
-  let sum = 0;
-  for (let i = -3; i <= 3; i++) sum += surfaceHeight(x, z + i * 0.14);
-  return sum / 7;
 }
 
 try {
