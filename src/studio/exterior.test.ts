@@ -11,6 +11,7 @@ import {
   computeEffectiveFogDensity,
   generateTreePlacements,
   getTimeOfDayExteriorPatch,
+  sunThroughClouds,
 } from './exterior';
 import { CLASSROOM_DIMENSIONS, TIME_OF_DAY_ORDER } from './presets';
 
@@ -59,6 +60,16 @@ test('getTimeOfDayExteriorPatch syncs atmosphere haze and clears overrides acros
     assert.equal(updated.atmosphere.hazeColorOverride, null);
     assert.ok(updated.atmosphere.hazeStrength > 0);
   }
+});
+
+test('sunThroughClouds dims the sun with more and thicker clouds, never at the initial setting', () => {
+  const at = (cloudAmount: number, cloudThickness: number, cloudsEnabled = true) =>
+    sunThroughClouds({ skyColorOverride: null, cloudsEnabled, cloudAmount, cloudThickness });
+  assert.equal(at(0.48, 0.5), 1);
+  assert.equal(at(0, 0), 1);
+  assert.equal(at(2, 1, false), 1);
+  assert.ok(at(1, 0.5) < 1 && at(2, 0.5) < at(1, 0.5) && at(2, 1) < at(2, 0.5));
+  assert.ok(at(2, 1) > 0.05 && at(2, 1) < 0.15);
 });
 
 test('clampExteriorSettings and computeEffectiveFogDensity enforce valid ranges', () => {

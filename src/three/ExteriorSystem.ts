@@ -7,6 +7,7 @@ import {
   generateTreePlacements,
   resolveExteriorMountains,
   ridgeLayerPlacement,
+  sunThroughClouds,
 } from '../studio/exterior';
 import { makaiMoonDirection, resolveMakaiSky, type MakaiSkySettings } from '../studio/makaiSky';
 import { cutLeafBackground, neutralizeLeafColor } from '../studio/leafTexture';
@@ -1941,6 +1942,11 @@ export class ExteriorSystem {
         }
       }
     }
+  }
+
+  /** 日差し left by the clouds (1 = all); a sky picture hides the clouds, so it leaves all of it. */
+  public getSunThroughClouds(settings: ExteriorSettings): number {
+    return this.skyDome.visible ? sunThroughClouds(settings.sky) : 1;
   }
 
   public setExternalSkyboxActive(

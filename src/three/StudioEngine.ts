@@ -229,6 +229,9 @@ const _flashTmp = new THREE.Color();
 const SAUCER_FLOOR_M = 0.0035;
 const SAUCER_FLAT_RADIUS_M = 0.018;
 
+/** Share of the light bouncing around the room that is left with this much 日差し. */
+const cloudyEnv = (sun: number) => 0.6 + 0.4 * sun;
+
 export class StudioEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -342,6 +345,8 @@ export class StudioEngine {
   private thunderRt: ThunderRuntime | null = null;
   private thunderLevel = 0;
   private lightBaseReady = false;
+  /** 日差し the clouds let through, as it is contained in lightBase (1 = all). */
+  private cloudSun = 1;
   private readonly lightBase = {
     sunIntensity: 0,
     sunColor: new THREE.Color(),
@@ -794,6 +799,19 @@ export class StudioEngine {
     return this.thunderLevel;
   }
 
+  /** Takes the light the clouds keep out from the base lights; the sky's own glow fades less. */
+  private shadeLightBase(): void {
+    const next = this.exteriorSystem.getSunThroughClouds(this.state.exterior);
+    const last = this.cloudSun;
+    if (!this.lightBaseReady || next === last) return;
+    const lb = this.lightBase;
+    lb.sunIntensity *= next / last;
+    lb.fillIntensity *= (0.4 + 0.6 * next) / (0.4 + 0.6 * last);
+    lb.hemiIntensity *= (0.6 + 0.4 * next) / (0.6 + 0.4 * last);
+    lb.envIntensity *= cloudyEnv(next) / cloudyEnv(last);
+    this.cloudSun = next;
+  }
+
   /**
    * Writes the room lights as base + flash. Called every frame; with no flash this writes
    * exactly the base values, so turning thunder off or changing the time of day can never
@@ -1110,6 +1128,7 @@ export class StudioEngine {
     lb.daylightAmbient = daylight.ambient;
     lb.daylightEnv = daylight.environment;
     this.lightBaseReady = true;
+    this.cloudSun = 1; // the values above are without clouds, see shadeLightBase
 
     this.syncSkyboxAndEnvironment();
 
@@ -1392,7 +1411,7 @@ export class StudioEngine {
         baseTodEnv * computeDaylightScales(this.curtainDimming).environment + ceilingBoost,
       );
     }
-    this.lightBase.envIntensity = this.scene.environmentIntensity;
+    this.lightBase.envIntensity = this.scene.environmentIntensity * cloudyEnv(this.cloudSun);
   }
 
   public async loadSkyboxFile(file: File): Promise<{
@@ -2430,6 +2449,7 @@ export class StudioEngine {
     // (no extra lights, meshes or particles). A snapshot renders with dt = 0, so it shows
     // the flash exactly as it is at that moment.
     this.stepThunderBy(dt);
+    this.shadeLightBase();
     const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
     this.applyThunderLight(flashHex);
     const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
@@ -2483,6 +2503,7 @@ export class StudioEngine {
     const cinema = resolveCinemaCamera(this.state.camera);
     if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
     else this.focusDistance = 0;
+    this.postProcess.volumetricBoost *= this.cloudSun;
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,
