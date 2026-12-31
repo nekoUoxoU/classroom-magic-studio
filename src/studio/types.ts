@@ -388,6 +388,7 @@ export interface MagicSettings {
   emberDepthEnabled: boolean; // default true: near embers become soft bokeh, far ones crisp
   emberCandleGlow: number; // 0 - 3 (default 1): how strongly the embers light the candle wax
   emberRangeCm: number; // 0 = auto (follows the circle), else 0.2 - 40: radius the sparks roam within (cm)
+  circleCandleGloss: number; // 0 - 1 (default 0.85): sharpness of that reflection (like low wax roughness)
   circleCandleReflect: number; // 0 - 3 (default 1): the circle's appear / flash light reflected on the candle wax
   emberStreakEnabled: boolean; // default false: draw sparks as short bright streaks (2D-style) instead of round embers
   emberFineEnabled: boolean; // default false: fine, bursting sparks (fineSparks.ts) instead of embers or streaks
