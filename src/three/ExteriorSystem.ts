@@ -784,7 +784,7 @@ export interface ExteriorFlashState {
 /** Radius of the moon in its picture (the rest is margin). */
 const NIGHT_MOON_FILL = '0.985';
 
-/** The near side of the moon as an etching (made by assets-src/moon/etch.py). */
+/** The near side of the moon as a softened etching (made by assets-src/moon/etch.py). */
 function loadNightMoonTexture(maxAnisotropy: number): THREE.Texture {
   const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
   const texture = new THREE.TextureLoader().load(`${base.replace(/\/?$/, '/')}assets/sky/night-moon.webp`);
@@ -1032,7 +1032,7 @@ export class ExteriorSystem {
             return v;
           }
 
-          // ---- Night full moon (夜・深夜): the sun disc drawn as a black-and-white etched moon ----
+          // ---- Night full moon (夜・深夜): the sun disc drawn as a softened etching of the moon ----
           // Returns the moon's brightness and coverage (a = 1 inside the disc).
           vec4 nightMoon(vec3 dir, vec3 md, float radius) {
             float x = acos(clamp(dot(dir, md), -1.0, 1.0)) / max(radius, 1e-3);
@@ -1041,7 +1041,7 @@ export class ExteriorSystem {
             vec3 ty = cross(tx, md);
             vec2 p = vec2(dot(dir, tx), dot(dir, ty)) / max(sin(radius), 1e-3);
             float ink = texture2D(tNightMoon, 0.5 + 0.5 * ${NIGHT_MOON_FILL} * p).r;
-            float edge = 1.0 - smoothstep(1.0 - 0.012 / max(radius * 10.0, 0.1), 1.0, x);
+            float edge = 1.0 - smoothstep(0.93, 1.015, x);
             return vec4(vec3(ink), edge);
           }
 
@@ -1162,13 +1162,13 @@ export class ExteriorSystem {
               vec3 moonTint = mix(vec3(1.0), uSunColor / max(max(uSunColor.r, uSunColor.g), max(uSunColor.b, 1e-3)), 0.08);
               nightMoonCol.rgb *= moonTint * (0.35 + 1.0 * uSunIntensity);
               if (uMoonlit > 0.5) {
-                nightMoonCol.rgb *= 1.7;
+                nightMoonCol.rgb *= 1.25;
                 nightMoonCol.a *= 1.0 - 0.9 * moonHidden;
                 float off = max(0.0, moonAngle - uMoonlitRadius);
-                col += uSunColor * (0.55 * exp(-off * 26.0) + 0.22 * exp(-off * 7.0) + 0.08 * exp(-off * 2.2)) * mix(0.32, 0.16, step(0.001, uMilkyWay)) * (1.0 - 0.7 * moonHidden);
+                col += uSunColor * (0.55 * exp(-off * 26.0) + 0.22 * exp(-off * 7.0) + 0.08 * exp(-off * 2.2)) * mix(0.44, 0.22, step(0.001, uMilkyWay)) * (1.0 - 0.7 * moonHidden);
                 if (uMilkyWay > 0.001) col += milkyWay(dir, h) * uMilkyWay;
               }
-              nightMoonCol.rgb += col * 0.12; // the dark seas keep a little of the sky in front of them
+              nightMoonCol.rgb += col * 0.32; // the air in front of the moon: its seas take on the colour of the sky
               col = mix(col, nightMoonCol.rgb, nightMoonCol.a);
             } else {
               col += uSunColor * (horizonBand + halo + disc);

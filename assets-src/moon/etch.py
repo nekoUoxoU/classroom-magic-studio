@@ -1,4 +1,4 @@
-"""Draws public/assets/sky/night-moon.webp: the near side of the moon as a black-and-white etching.
+"""Draws public/assets/sky/night-moon.webp: the near side of the moon as an etching, softened to sit in the night sky.
 
 Source: the NASA / USGS Clementine map as shipped with three.js (examples/textures/planets/moon_1024.jpg).
 Usage: python3 etch.py moon_1024.jpg night-moon.webp   (needs numpy, scipy, pillow)
@@ -73,4 +73,9 @@ g+=limb*(line*.10-.10)-1.0*shade**1.3
 hard=1/(1+np.exp(-(g-.45)/.045)); soft=np.clip(g*1.05-.02,0,1)**1.15
 v=.42*hard+.58*soft
 v=np.where(inside,v,0)
-im=Image.fromarray((np.clip(v,0,1)*255).astype('uint8')).resize((1024,1024),Image.LANCZOS); im.save(out,quality=82)
+big=np.asarray(Image.fromarray((np.clip(v,0,1)*255).astype('uint8')).resize((1024,1024),Image.LANCZOS),float)/255
+disc=np.asarray(Image.fromarray((inside*255).astype('uint8')).resize((1024,1024),Image.LANCZOS),float)/255
+# Soften the lines and lift the seas: at full contrast the moon looked cut out of the sky
+blur=lambda s:G(big,s)/np.clip(G(disc,s),.35,1)
+v=np.clip((.15*G(big,1.2)+.40*blur(4)+.45*blur(9))/.8,0,1); v=.42+.58*v
+Image.fromarray((v*255).astype('uint8')).save(out,quality=86)
