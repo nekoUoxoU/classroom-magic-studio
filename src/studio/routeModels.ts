@@ -7,6 +7,7 @@ import {
   clampMaterialOverride,
   clampTransform,
   createPlacedInstance,
+  DEFAULT_MATERIAL_OVERRIDE,
   DEFAULT_SLOT_REPLACEMENTS,
   isOnRearShelf,
   resolveCandleFlameOffset,
@@ -143,6 +144,14 @@ export function sanitizeRouteModels(raw: unknown, formerShelf?: unknown): RouteM
       return [{ model: p.model, transform: clampTransform(p.transform as AssetTransform, zone), ...(zone && { zone }) }];
     }),
   };
+}
+
+/** The names of the models kept, saying whose material (色・ツヤなど) was changed. */
+export function routeModelNames({ used }: RouteModels): string[] {
+  const standard = JSON.stringify(clampMaterialOverride({}, DEFAULT_MATERIAL_OVERRIDE));
+  return used.map(({ name, material }) =>
+    material && JSON.stringify(material) !== standard ? `${name}（質感も調整）` : name,
+  );
 }
 
 // ---------------------------------------------------------------- calling up
