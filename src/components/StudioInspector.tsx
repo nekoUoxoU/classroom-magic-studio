@@ -2131,7 +2131,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <ToggleRow
                 id="toggle-candle-smoke"
                 label="煙のエフェクト"
-                description="消火時に芯の先端から細い煙が立ち上ります"
+                description="消火時に芯の先から絹の帯のような煙がゆれて昇り、薄くほどけて消えます"
                 checked={state.candles.smokeEnabled}
                 onChange={(v) => onUpdateCandles({ smokeEnabled: v })}
               />
@@ -2153,6 +2153,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               />
 
               <NumericSlider
+                id="slider-candle-smoke-rise"
+                label="煙が昇る高さ"
+                size="md"
+                decimals={0}
+                unit="cm"
+                defaultValue={initial.candles.smokeRiseCm}
+                value={state.candles.smokeRiseCm}
+                min={10}
+                max={60}
+                step={1}
+                disabled={!state.candles.smokeEnabled}
+                onChange={(v) => onUpdateCandles({ smokeRiseCm: v })}
+              />
+
+              <NumericSlider
                 id="slider-candle-smoke-duration"
                 label="煙の持続時間"
                 size="md"
@@ -2161,7 +2176,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 defaultValue={initial.candles.smokeDurationSec}
                 value={state.candles.smokeDurationSec}
                 min={1.0}
-                max={5.0}
+                max={10.0}
                 step={0.1}
                 disabled={!state.candles.smokeEnabled}
                 onChange={(v) => onUpdateCandles({ smokeDurationSec: v })}

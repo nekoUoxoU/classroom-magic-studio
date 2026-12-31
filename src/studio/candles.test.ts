@@ -20,7 +20,8 @@ test('default candle settings initialize with 4 lit candles and crisp ignite/ext
   assert.equal(c.igniteDurationSec, 0.24);
   assert.equal(c.extinguishDurationSec, 0.18);
   assert.equal(c.smokeDensity, 1.0);
-  assert.ok(c.smokeDurationSec >= 2.0 && c.smokeDurationSec <= 3.0);
+  assert.equal(c.smokeDurationSec, 5.6);
+  assert.equal(c.smokeRiseCm, 30);
 });
 
 test('clampCandleSettings synchronizes lit and individualLit cleanly', () => {
@@ -38,12 +39,14 @@ test('clampCandleSettings synchronizes lit and individualLit cleanly', () => {
     extinguishDurationSec: 0.01,
     smokeDurationSec: 12.0,
     smokeDensity: -1,
+    smokeRiseCm: 200,
     flameScale: 3.0,
   });
   assert.equal(clamped.igniteDurationSec, 1.8);
   assert.equal(clamped.extinguishDurationSec, 0.1);
-  assert.equal(clamped.smokeDurationSec, 5.0);
+  assert.equal(clamped.smokeDurationSec, 10.0);
   assert.equal(clamped.smokeDensity, 0.1);
+  assert.equal(clamped.smokeRiseCm, 60);
   assert.equal(clamped.flameScale, 1.5);
 });
 
@@ -142,8 +145,6 @@ test('extinguish blows flame sideways in ~0.18s -> wispy dissolve -> brief ember
   assert.ok(e3.lightFactor < 0.25);
   assert.equal(rtLeft.smokeActive, true);
   assert.equal(e3.smokeVisible, true);
-  assert.equal(e3.smokeWindSign, rtLeft.windSign);
-  assert.equal(e3.smokeWindStrength, rtLeft.windStrength);
 
   // By ~0.19s (> 0.18s): flame & light completely gone; brief red wick ember remains independently
   rtLeft = stepCandleLifecycle(rtLeft, 0.03, settings);
@@ -156,15 +157,15 @@ test('extinguish blows flame sideways in ~0.18s -> wispy dissolve -> brief ember
   assert.ok(eUnlit.wickEmberGlow > 0.3, 'brief red ember remains on wick tip right after blow-out');
   assert.equal(eUnlit.smokeVisible, true);
 
-  // After ~0.26s: wick ember cools completely while smoke continues drifting downwind
+  // After ~0.26s: wick ember cools completely while smoke keeps rising
   rtLeft = stepCandleLifecycle(rtLeft, 0.26, settings);
   assert.equal(rtLeft.emberActive, false);
   const eCooled = evaluateCandleVisuals(rtLeft, settings.smokeEnabled);
   assert.equal(eCooled.wickEmberGlow, 0);
   assert.equal(eCooled.smokeVisible, true);
 
-  // After smoke duration expires (~2.5s): smoke stops completely
-  rtLeft = stepCandleLifecycle(rtLeft, 2.6, settings);
+  // After smoke duration expires (5.6s): smoke stops completely
+  rtLeft = stepCandleLifecycle(rtLeft, 5.7, settings);
   assert.equal(rtLeft.smokeActive, false);
   const eDone = evaluateCandleVisuals(rtLeft, settings.smokeEnabled);
   assert.equal(eDone.smokeVisible, false);
