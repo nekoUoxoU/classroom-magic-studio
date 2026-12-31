@@ -52,6 +52,7 @@ export class Backdrop {
             vec3 c = texture2D(uMap, uv).rgb;
             float grey = dot(c, vec3(0.3, 0.6, 0.1));
             c = mix(vec3(grey), c, uColour) * uTint;
+            c = blueShade(c, mix(vec3(0.3, 1.12, 1.35), vec3(0.5, 0.98, 2.2), smoothstep(0.1, 0.8, grey)), 6.0) * (1.0 - 0.15 * uBlue);
             // Low light spills around the opening, through the leaves that frame it.
             float near = max(0.0, dot(dir, normalize(vec3(0.0, uOpening, -1.0))));
             c += uGlow * (pow(near, 60.0) * 0.8 + pow(near, 9.0) * 0.25) * (0.45 + 0.9 * min(1.0, grey));

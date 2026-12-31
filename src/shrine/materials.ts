@@ -69,7 +69,8 @@ vec3 moistAir(vec3 colour) {
   float amount = 1.0 - exp(-max(0.0, d - uAir.x) * uAir.y);
   float glow = pow(max(0.0, dot(ray, normalize(vec3(0.0, ${OPENING}, -1.0)))), 14.0);
   vec3 tint = mix(uAirLow, uAirHigh, smoothstep(-0.1, 0.5, ray.y));
-  tint += uAirGlow * glow * mix(0.55, 1.0, sunThrough(vec3(0.0, 0.0, -4.0)));
+  tint = blueShade(tint, vec3(0.34, 1.02, 2.3), 2.0) * (1.0 - 0.2 * uBlue);
+  tint += blueShade(uAirGlow, vec3(0.5, 0.96, 2.4), 6.0) * glow * mix(0.55, 1.0, sunThrough(vec3(0.0, 0.0, -4.0)));
   return mix(colour, tint, amount);
 }
 `;
@@ -129,7 +130,18 @@ function inForest(material: THREE.MeshStandardMaterial, key: string, patch?: Pat
       .replace('void main() {', `${FRAGMENT_HEAD}\nvoid main() {`)
       .replace('#include <lights_physical_fragment>', `diffuseColor.rgb *= mix(1.0, ${wet[0]}, uWet);\nroughnessFactor *= mix(1.0, ${wet[1]}, uWet);\n#include <lights_physical_fragment>`)
       .replace('#include <lights_fragment_begin>', SUN_LIGHT + LAMP_LIGHT)
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = moistAir(gl_FragColor.rgb * mix(0.74, 1.0, min(1.0, sunThrough(vWorldP))));');
+      .replace('#include <fog_fragment>', `gl_FragColor.rgb *= mix(0.74, 1.0, min(1.0, sunThrough(vWorldP)));
+        #ifdef LEAF
+          // From teal to blue, patch by patch.
+          float deep = 0.5 + 0.5 * sin(vWorldP.x * 1.7 + vWorldP.z * 1.1 + sin(vWorldP.y * 2.3));
+          gl_FragColor.rgb = blueShade(gl_FragColor.rgb, mix(vec3(0.16, 1.17, 1.05), vec3(0.2, 1.03, 2.0), deep), 0.44);
+          gl_FragColor.rgb *= 1.0 - 0.22 * uBlue;
+        #else
+          // The shrine keeps the brown of its wood.
+          vec3 cool = blueShade(gl_FragColor.rgb, vec3(0.75, 0.99, 1.8), 1.0) * (1.0 - 0.3 * uBlue);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, cool, ${['wood', 'copper', 'iron'].includes(key) ? '0.3' : '1.0'});
+        #endif
+        gl_FragColor.rgb = moistAir(gl_FragColor.rgb);`);
     patch?.(shader);
   };
   material.customProgramCacheKey = () => `shrine-${key}`;

@@ -91,7 +91,7 @@ function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void 
 
 const EFFECTS_KEY = 'kofune-shrine-effects';
 
-/** The four switches under 「演出」. */
+/** The switches under 「演出」. */
 function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): Effects {
   let saved: unknown = null;
   try {
@@ -100,14 +100,23 @@ function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): E
     // Unreadable: starts afresh.
   }
   // Mist costs the most: phones start without it.
-  const effects = effectsFrom(saved, { lanterns: true, mist: !phone, clouds: true, rain: false });
+  const effects = effectsFrom(saved, { lanterns: true, mist: !phone, clouds: true, rain: false, blue: true, blueness: 0.7 });
   const panel = byId('effects-panel');
   panelButton(byId('effects'), panel);
   for (const field of panel.querySelectorAll('input')) {
     const key = field.name as keyof Effects;
-    field.checked = effects[key];
-    field.addEventListener('change', () => {
-      effects[key] = field.checked;
+    const show = () => {
+      if (key !== 'blueness') return;
+      field.nextElementSibling!.textContent = `${field.value}%`;
+      field.disabled = !effects.blue;
+    };
+    if (key === 'blueness') field.value = String(Math.round(effects.blueness * 100));
+    else field.checked = effects[key];
+    show();
+    panel.addEventListener('input', show);
+    field.addEventListener('input', () => {
+      if (key === 'blueness') effects.blueness = Number(field.value) / 100;
+      else effects[key] = field.checked;
       onChange(effects);
       try {
         window.localStorage.setItem(EFFECTS_KEY, JSON.stringify(effects));
@@ -189,6 +198,7 @@ function start(): void {
 
   const surroundings = new THREE.PMREMGenerator(renderer);
   let around: THREE.WebGLRenderTarget | null = null;
+  let lanternShadows: boolean | null = null;
   const showEffects = (effects: Effects) => {
     forest.lanterns.visible = effects.lanterns;
     effectUniforms.uLampPower.value = effects.lanterns ? TIMES[time].lamps : 0;
@@ -196,8 +206,10 @@ function start(): void {
     effectUniforms.uClouds.value = Number(effects.clouds);
     forest.drips.visible = effects.rain;
     effectUniforms.uWet.value = Number(effects.rain);
+    effectUniforms.uBlue.value = effects.blue ? effects.blueness * TIMES[time].blue : 0;
     // Lanterns cast shadows.
-    renderer.shadowMap.needsUpdate = true;
+    if (lanternShadows !== effects.lanterns) renderer.shadowMap.needsUpdate = true;
+    lanternShadows = effects.lanterns;
   };
   const effects = effectSwitches(phone, showEffects);
   const showTime = (id: TimeId) => {
@@ -209,6 +221,7 @@ function start(): void {
     shafts.setMood(mood);
     mist.setMood(mood);
     effectUniforms.uLampPower.value = effects.lanterns ? mood.lamps : 0;
+    effectUniforms.uBlue.value = effects.blue ? effects.blueness * mood.blue : 0;
     renderer.toneMappingExposure = mood.exposure;
     grade.setMood(mood);
     sun.color.set(mood.sunColour);
@@ -223,9 +236,11 @@ function start(): void {
     const before = around;
     // Clouds pass over it, so it is taken without them.
     const clouds = effectUniforms.uClouds.value;
-    effectUniforms.uClouds.value = 0;
+    const blue = effectUniforms.uBlue.value;
+    effectUniforms.uClouds.value = effectUniforms.uBlue.value = 0;
     around = surroundings.fromScene(backdrop.surroundings, 0.03);
     effectUniforms.uClouds.value = clouds;
+    effectUniforms.uBlue.value = blue;
     scene.environment = around.texture;
     scene.environmentIntensity = mood.ambient;
     before?.dispose();

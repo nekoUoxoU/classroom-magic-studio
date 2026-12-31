@@ -85,7 +85,7 @@ export class ShaftPass extends Pass {
               sum += core * seen * breath * sunThrough(vec3(s.x, 0.0, s.y)) * (0.45 + s.z) / deep;
             }
             // Seen against the sun the air shines most.
-            vec3 light = uColour * sum * (0.73 + max(0.0, b));
+            vec3 light = blueShade(uColour, vec3(0.62, 1.0, 1.75), 6.0) * (1.0 - 0.35 * uBlue) * sum * (0.73 + max(0.0, b));
             gl_FragColor = vec4(texture2D(uScene, vUv).rgb + light, 1.0);
           }`,
       }),

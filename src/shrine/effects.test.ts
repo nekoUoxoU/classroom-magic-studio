@@ -5,9 +5,11 @@ import { STEPS } from './layout';
 import { TIMES } from './times';
 
 test('switches remember what was chosen, anything odd falls back', () => {
-  const start = { lanterns: true, mist: true, clouds: true, rain: false };
+  const start = { lanterns: true, mist: true, clouds: true, rain: false, blue: true, blueness: 0.7 };
   assert.deepEqual(effectsFrom(null, start), start);
   assert.deepEqual(effectsFrom({ lanterns: false, rain: true, mist: 'no' }, start), { ...start, lanterns: false, rain: true });
+  assert.equal(effectsFrom({ blueness: 7 }, start).blueness, 1);
+  assert.equal(effectsFrom({ blueness: NaN }, start).blueness, 0.7);
 });
 
 test('lanterns stand in pairs beside the steps, never on them', () => {
