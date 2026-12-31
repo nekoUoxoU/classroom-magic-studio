@@ -169,6 +169,25 @@ export function getTimeOfDayExteriorPatch(
   };
 }
 
+/** Share of the light that clouds of this amount and thickness keep out. */
+function cloudBlock({ cloudAmount, cloudThickness }: ExteriorSkySettings): number {
+  const start = 0.48;
+  const covered =
+    cloudAmount < start ? (0.3 * cloudAmount) / start : 0.3 + (0.7 * (cloudAmount - start)) / (2 - start);
+  const solid = cloudThickness < 0.5 ? 1.2 * cloudThickness : 0.6 + 0.66 * (cloudThickness - 0.5);
+  return covered * solid;
+}
+
+/**
+ * 日差し left by the clouds, about 0.1 (a dark, closed sky) - 1. The initial clouds count as 1, so
+ * that rooms made before this keep their light; fewer or thinner clouds do not brighten it.
+ */
+export function sunThroughClouds(sky: ExteriorSkySettings): number {
+  if (!sky.cloudsEnabled) return 1;
+  const initial = { ...sky, cloudAmount: 0.48, cloudThickness: 0.5 };
+  return Math.min(1, (1 - cloudBlock(sky)) / (1 - cloudBlock(initial)));
+}
+
 export function clampExteriorSettings(
   prev: ExteriorSettings,
   patch: {
