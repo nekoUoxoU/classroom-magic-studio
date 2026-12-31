@@ -1310,7 +1310,10 @@ export default function App() {
       (saved: RouteModels) => routeModels !== undefined && sameRouteModels(saved, routeModels, assets),
       [routeModels, assets],
     ),
-    onModels: setWantedModels,
+    onModels: useCallback((wanted: RouteModels | null) => {
+      modelCallUps.current++;
+      setWantedModels(wanted);
+    }, []),
     ready: engineReady && animationTabOpen && modelsRestored,
     beforeChange: useCallback(() => {
       handleStopCandleSequence();
