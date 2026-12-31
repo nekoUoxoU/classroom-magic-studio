@@ -4,6 +4,7 @@ import { buildHokora } from './hokora';
 import { FOOT, STEPS, fromPicture, groundHeight, onSurface, seeded, surfaceHeight, type Rnd } from './layout';
 import { earthMaterial, fallenMaterial, fallingMaterial, foliageMaterial, ironMaterial, timberMaterial } from './materials';
 import { LEAF } from './paint';
+import type { Pillar } from './focus';
 import { SHRUBS, frond, type Shrub } from './plants';
 import type { SurfaceBaker } from './surfaces';
 
@@ -334,7 +335,7 @@ function plantBushes({ shrubs, ferns, far, dense }: Undergrowth, rnd: Rnd): void
         const patch = Math.sin(x * 1.3 + here * 0.9 + side) + Math.sin(here * 1.7 - x * 0.6) + (rnd() - 0.5) * 0.9;
         const kind: Shrub = patch > 0.8 ? 'wheel' : patch > 0 ? 'fine' : patch > -0.8 ? 'evergreen' : 'sasa';
         colour.setRGB(...pick(greens, rnd));
-        const count = Math.round((20 + r * 72) * dense * (kind === 'sasa' ? 0.75 : 1));
+        const count = Math.round((20 + r * 72) * dense * (kind === 'sasa' ? 0.75 : 1) * (row < 2 ? 1 : 0.66));
         shrub(shrubs[kind], x, here, r, row * 0.08, shoots[kind] * (dense < 1 ? 1.2 : 1), count, colour, rnd);
         if (row < 3 && rnd() < 0.5) {
           const fx = x - side * (r + 0.1);
@@ -469,17 +470,17 @@ function buildFalling(rnd: Rnd, grid: HeightGrid, count: number): THREE.Instance
   for (let i = 0; i < count; i++) {
     // Most come down over the way, where one looks.
     const wide = rnd() < 0.7;
-    const x = (rnd() - 0.5) * (wide ? 5 : 11);
+    const x = (rnd() - 0.5) * (wide ? 4.4 : 11);
     const z = wide ? 0.6 + rnd() * 10 : -3 + rnd() * 15;
     const onGrid = Math.abs(x) < 4.9 && z > -2.9 && z < 13.9;
     const floor = Math.max(onGrid ? grid.height(x, z) : -99, surfaceHeight(x, z)) + 0.015;
     // Half of them let go together, when a gust goes through the trees.
     landing.set([x, floor, z, rnd() < 0.5 ? 0.02 + rnd() * 0.16 : rnd()], i * 4);
-    nature.set([0.045 + rnd() * 0.035, 5 + rnd() * 3.5, rnd() * 6.283, rnd()], i * 4);
+    nature.set([0.075 + rnd() * 0.055, 5 + rnd() * 3.5, rnd() * 6.283, rnd()], i * 4);
     const kind = rnd();
-    if (kind < 0.45) colour.setHSL(0.21 + rnd() * 0.05, 0.55, 0.2 + rnd() * 0.08);
-    else if (kind < 0.85) colour.setHSL(0.11 + rnd() * 0.04, 0.75, 0.28 + rnd() * 0.1);
-    else colour.setHSL(0.03 + rnd() * 0.03, 0.7, 0.2 + rnd() * 0.08);
+    if (kind < 0.45) colour.setHSL(0.21 + rnd() * 0.05, 0.55, 0.3 + rnd() * 0.1);
+    else if (kind < 0.85) colour.setHSL(0.11 + rnd() * 0.04, 0.8, 0.4 + rnd() * 0.12);
+    else colour.setHSL(0.03 + rnd() * 0.03, 0.75, 0.3 + rnd() * 0.1);
     mesh.setColorAt(i, colour);
     mesh.setMatrixAt(i, new THREE.Matrix4());
   }
@@ -489,7 +490,7 @@ function buildFalling(rnd: Rnd, grid: HeightGrid, count: number): THREE.Instance
   return mesh;
 }
 
-export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: boolean): THREE.Group {
+export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: boolean): { object: THREE.Group; pillars: Pillar[] } {
   const group = new THREE.Group();
   const rnd = seeded(20261231);
   const add = (mesh: THREE.Object3D, casts = true) => {
@@ -537,6 +538,7 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
   plantCanopy(high, boughs, phone ? { count: 0.6, size: 1.25 } : { count: 1, size: 1 }, rnd);
   add(high.build(look), false);
   add(buildFallen(rnd, grid, fallenMaterial()), false);
-  add(buildFalling(rnd, grid, phone ? 60 : 110), false);
-  return group;
+  add(buildFalling(rnd, grid, phone ? 100 : 190), false);
+  const pillars = trunks.map((t) => ({ base: t.base.toArray(), through: t.through.toArray(), radius: t.radius }));
+  return { object: group, pillars };
 }

@@ -8,13 +8,32 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #14263a; }
       body { font: 13px/1.5 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', sans-serif; color: #eef3ea; }
-      #view { position: fixed; inset: 0; }
+      #stage { position: fixed; inset: 0; container-type: size; display: grid; place-items: center; }
+      #view { width: 100cqw; height: 100cqh; }
+      /* While a film is made, the picture has the shape it will be recorded in. */
+      #view.framed { width: min(100cqw, 100cqh * var(--aspect)); height: min(100cqh, 100cqw / var(--aspect)); }
+      body.film #stage { right: 340px; bottom: 188px; background: #0b0d10; }
+      .film-dock { position: fixed; left: 0; right: 340px; bottom: 0; height: 188px; }
+      /* There are no candles or magic to time here. */
+      .film-dock [aria-label='キーで演出を打ち込む'], .film-dock .w-14 > :last-child { display: none; }
+      .film-panel {
+        position: fixed; top: 0; right: 0; bottom: 0; width: 340px; overflow-y: auto; padding: 14px;
+        background: #12151c; border-left: 1px solid #ffffff1a;
+      }
+      body.film #reset, body.film #save { display: none; }
+      @media (max-width: 820px) {
+        body.film #stage { right: 0; bottom: calc(188px + 34dvh); }
+        .film-dock { right: 0; bottom: 34dvh; }
+        .film-panel { top: auto; left: 0; width: auto; height: 34dvh; border: 0; border-top: 1px solid #ffffff1a; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+        .film-panel button, .film-panel select, .film-panel input { min-height: 40px; }
+        .film-panel select, .film-panel input { font-size: 16px; }
+      }
       #view canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
       #view canvas:active { cursor: grabbing; }
       #view { transition: opacity 0.3s; }
       #view.changing { opacity: 0; }
       #times {
-        position: fixed; display: flex; left: 50%; translate: -50% 0;
+        position: absolute; display: flex; left: 50%; translate: -50% 0;
         bottom: calc(12px + env(safe-area-inset-bottom));
         border: 1px solid #ffffff2e; border-radius: 6px; overflow: hidden; background: #0e1c2bd9;
       }
@@ -28,17 +47,30 @@
       #times button[aria-pressed='true']:focus-visible { outline-color: #14263a; }
       @media (prefers-reduced-motion: reduce) { #view { transition: none; } }
       #tools {
-        position: fixed; display: flex; gap: 8px;
-        top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+        position: absolute; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+        top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); left: 12px;
+        pointer-events: none;
       }
       #tools button {
         min-height: 44px; padding: 0 14px; white-space: nowrap; border: 1px solid #ffffff2e; border-radius: 6px;
         background: #0e1c2bd9; color: inherit; font: inherit; cursor: pointer;
       }
+      #tools > * { pointer-events: auto; }
+      #tools button[aria-pressed='true'], #tools button[aria-expanded='true'] { border-color: #dcebac; }
+      #cinema-panel {
+        width: min(300px, 100%); margin-left: max(0px, calc(100% - 300px)); box-sizing: border-box; order: 9; display: grid; gap: 4px; padding: 10px 14px; border: 1px solid #ffffff2e;
+        border-radius: 6px; background: #0e1c2bee;
+      }
+      #cinema-panel[hidden] { display: none; }
+      #cinema-panel label { display: grid; grid-template-columns: 7.5em 1fr 3em; align-items: center; min-height: 36px; }
+      #cinema-panel label.switch { grid-template-columns: 1fr auto; }
+      #cinema-panel input { accent-color: #dcebac; margin: 0; min-width: 0; }
+      #cinema-panel input[type='checkbox'] { width: 20px; height: 20px; }
+      #cinema-panel output { text-align: right; font-variant-numeric: tabular-nums; }
       #tools button:hover { background: #1b3245; }
       #tools button:focus-visible { outline: 2px solid #dcebac; outline-offset: 2px; }
       #hint {
-        position: fixed; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); translate: -50% 0;
+        position: absolute; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); translate: -50% 0;
         width: max-content; max-width: 88vw; padding: 6px 12px; border-radius: 6px; background: #0e1c2bd9;
         pointer-events: none; transition: opacity 0.6s;
       }
@@ -46,13 +78,25 @@
     </style>
   </head>
   <body>
-    <div id="view"></div>
-    <div id="tools">
-      <button type="button" id="reset">最初の構図</button>
-      <button type="button" id="save">静止画を保存</button>
+    <div id="stage">
+      <div id="view"></div>
+      <div id="tools">
+        <button type="button" id="reset">最初の構図</button>
+        <button type="button" id="save">静止画を保存</button>
+        <button type="button" id="cinema" aria-expanded="false" aria-controls="cinema-panel">シネマカメラ</button>
+        <button type="button" id="film" aria-pressed="false">カメラ動画</button>
+        <div id="cinema-panel" hidden>
+          <label class="switch">シネマカメラを使う<input type="checkbox" name="enabled" /></label>
+          <label>背景のぼけ<input type="range" name="blur" min="0" max="100" /><output></output></label>
+          <label>光のにじみ<input type="range" name="glow" min="0" max="100" /><output></output></label>
+          <label>フィルムの粒子<input type="range" name="grain" min="0" max="100" /><output></output></label>
+          <label class="switch">ピントを常に画面の中央に合わせる<input type="checkbox" name="focus" /></label>
+        </div>
+      </div>
+      <div id="times" role="group" aria-label="時間帯"></div>
+      <div id="hint" role="status"></div>
     </div>
-    <div id="times" role="group" aria-label="時間帯"></div>
-    <div id="hint" role="status"></div>
+    <div id="studio"></div>
     <script type="module" src="/src/shrine/main.ts"></script>
   </body>
 </html>

@@ -16,6 +16,8 @@ const PER_GAP = 3;
 export class ShaftPass extends Pass {
   private readonly quad: FullScreenQuad;
   private readonly uniforms;
+  /** Depth of the scene that was just drawn; later passes need it too. */
+  depth: THREE.DepthTexture | null = null;
 
   constructor(private readonly camera: THREE.PerspectiveCamera) {
     super();
@@ -89,7 +91,8 @@ export class ShaftPass extends Pass {
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
     this.uniforms.uScene.value = readBuffer.texture;
-    this.uniforms.uDepth.value = readBuffer.depthTexture;
+    this.depth = readBuffer.depthTexture;
+    this.uniforms.uDepth.value = this.depth;
     this.uniforms.uEye.value.setFromMatrixPosition(this.camera.matrixWorld);
     this.uniforms.uToWorld.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);

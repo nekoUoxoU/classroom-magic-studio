@@ -286,7 +286,7 @@ export function fallingMaterial(): THREE.MeshStandardMaterial {
   material.defines = { STANDARD: '', LEAF: '' };
   return inForest(material, 'falling', (shader) => {
     shader.vertexShader = `${WIND}${FALLING}\nvarying float vOwn;\n${shader.vertexShader}`
-      .replace('#include <beginnormal_vertex>', 'vec3 leafAt; mat3 leafFacing; flutter(leafAt, leafFacing); vOwn = 0.12; vec3 objectNormal = normalize(leafFacing * normal + vec3(0.0, 1e-5, 0.0));')
+      .replace('#include <beginnormal_vertex>', 'vec3 leafAt; mat3 leafFacing; flutter(leafAt, leafFacing); vOwn = 0.35; vec3 objectNormal = normalize(leafFacing * normal + vec3(0.0, 1e-5, 0.0));')
       .replace('#include <begin_vertex>', 'vec3 transformed = leafFacing * position + leafAt;');
     shader.fragmentShader = `varying float vOwn;\n${shader.fragmentShader}`;
   });

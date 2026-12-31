@@ -60,10 +60,10 @@ class Sheets {
   /** The stalk, coloured by the midrib of a leaf. */
   stalk(points: THREE.Vector3[], thick: number, kind: number): void {
     const uv = (): [number, number] => [((kind % 2) + 0.5) / 2, (Math.floor(kind / 2) + 0.3) / 2];
-    for (const dir of [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)]) {
-      const none = points.map(() => new THREE.Vector3());
-      this.strip(points, points.map((_, i) => dir.clone().multiplyScalar(thick * (1 - (0.6 * i) / points.length))), none, uv);
-    }
+    const none = points.map(() => new THREE.Vector3());
+    // Thin enough for one ribbon across the usual directions of view.
+    const dir = new THREE.Vector3(0.8, 0, 0.6);
+    this.strip(points, points.map((_, i) => dir.clone().multiplyScalar(thick * (1 - (0.6 * i) / points.length))), none, uv);
   }
 
   build(): THREE.BufferGeometry {
@@ -93,7 +93,7 @@ function evergreen(rnd: Rnd): THREE.BufferGeometry {
   for (let i = 0; i < 11; i++) {
     const t = 0.2 + (0.8 * i) / 10;
     const len = 0.3 + rnd() * 0.12 - t * 0.05;
-    g.blade(s(t), i * TURN + rnd() * 0.5, 0.35 + t * 0.6 + rnd() * 0.3, len, len * 0.46, 0.5 + rnd() * 0.6, (rnd() - 0.5) * 0.7, BLADE.oval);
+    g.blade(s(t), i * TURN + rnd() * 0.5, 0.35 + t * 0.6 + rnd() * 0.3, len, len * 0.46, 0.5 + rnd() * 0.6, (rnd() - 0.5) * 0.7, BLADE.oval, 3);
   }
   return g.build();
 }
@@ -119,7 +119,7 @@ function sasa(rnd: Rnd): THREE.BufferGeometry {
   for (let i = 0; i < 8; i++) {
     const t = 0.45 + (0.55 * i) / 7;
     const len = 0.5 + rnd() * 0.22;
-    g.blade(s(t), i * TURN + rnd(), 0.5 + rnd() * 0.5, len, len * 0.19, 0.9 + rnd() * 0.8, (rnd() - 0.5) * 0.9, BLADE.long, 5);
+    g.blade(s(t), i * TURN + rnd(), 0.5 + rnd() * 0.5, len, len * 0.19, 0.9 + rnd() * 0.8, (rnd() - 0.5) * 0.9, BLADE.long, 4);
   }
   return g.build();
 }
@@ -129,14 +129,14 @@ function fine(rnd: Rnd): THREE.BufferGeometry {
   const g = new Sheets();
   const s = stem(rnd, 0.9);
   g.stalk(pointsOf(s), 0.008, BLADE.small);
-  for (let i = 0; i < 20; i++) {
-    const t = 0.18 + (0.82 * i) / 19;
+  for (let i = 0; i < 15; i++) {
+    const t = 0.18 + (0.82 * i) / 14;
     const at = s(t);
     const a = i * TURN;
     const off = i % 3 === 0 ? 0.03 : 0.1 * (1.2 - t);
     at.x += Math.cos(a) * off;
     at.z += Math.sin(a) * off;
-    const len = 0.17 + rnd() * 0.08;
+    const len = 0.19 + rnd() * 0.08;
     g.blade(at, a + rnd() * 0.8, 0.3 + rnd() * 0.7, len, len * 0.56, 0.5 + rnd() * 0.4, (rnd() - 0.5) * 0.8, BLADE.small, 3);
   }
   return g.build();

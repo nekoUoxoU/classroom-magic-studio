@@ -25,6 +25,8 @@ export interface Mood {
   motes: { colour: Vec3; fireflies: boolean };
   /** Tint of the out-of-focus leaves close to the eye. */
   nearLeaves: string;
+  /** Tints of dark and bright parts while the cinema camera is on. */
+  film: { shade: Vec3; light: Vec3 };
   /** How far bright places bleed. */
   bloom: number;
   moon: boolean;
@@ -46,6 +48,7 @@ export const TIMES: Record<TimeId, Mood> = {
     shafts: [0.2, 0.128, 0.052],
     motes: { colour: [1, 0.94, 0.78], fireflies: false },
     nearLeaves: '#dfe9e6',
+    film: { shade: [0.88, 0.99, 1.14], light: [1.05, 1, 0.93] },
     bloom: 0.32,
     moon: false,
   },
@@ -63,6 +66,7 @@ export const TIMES: Record<TimeId, Mood> = {
     shafts: [0.15, 0.135, 0.099],
     motes: { colour: [0.95, 1, 0.78], fireflies: false },
     nearLeaves: '#ffffff',
+    film: { shade: [0.92, 1.01, 1.04], light: [1.03, 1.01, 0.95] },
     bloom: 0.28,
     moon: false,
   },
@@ -81,6 +85,7 @@ export const TIMES: Record<TimeId, Mood> = {
     shafts: [0.2, 0.082, 0.024],
     motes: { colour: [1, 0.68, 0.35], fireflies: false },
     nearLeaves: '#d8a888',
+    film: { shade: [0.95, 0.92, 1.12], light: [1.06, 0.99, 0.9] },
     bloom: 0.34,
     moon: false,
   },
@@ -99,6 +104,7 @@ export const TIMES: Record<TimeId, Mood> = {
     shafts: [0.02, 0.034, 0.066],
     motes: { colour: [0.85, 1.25, 0.25], fireflies: true },
     nearLeaves: '#26344e',
+    film: { shade: [0.88, 0.97, 1.16], light: [0.98, 1.01, 1.03] },
     bloom: 0.5,
     moon: true,
   },

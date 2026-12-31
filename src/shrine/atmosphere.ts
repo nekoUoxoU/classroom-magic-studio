@@ -90,7 +90,7 @@ export class Backdrop {
 }
 
 /** Dust and pollen floating in the light; at night, fireflies. */
-export function buildMotes(pixelRatio: () => number): { object: THREE.Points; setMood: (mood: Mood) => void } {
+export function buildMotes(): { object: THREE.Points; setMood: (mood: Mood) => void } {
   const rnd = seeded(12);
   const n = 160;
   const p = new Float32Array(n * 3);
@@ -144,8 +144,9 @@ export function buildMotes(pixelRatio: () => number): { object: THREE.Points; se
         }`,
     }),
   );
+  const size = new THREE.Vector2();
   points.onBeforeRender = (renderer) => {
-    uScale.value = renderer.domElement.clientHeight * pixelRatio();
+    uScale.value = renderer.getDrawingBufferSize(size).y;
   };
   points.frustumCulled = false;
   points.renderOrder = 3;
