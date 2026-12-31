@@ -290,6 +290,7 @@ export interface CandleSettings {
   extinguishDurationSec: number; // 0.20 - 1.50 (default ~0.50s)
   smokeDensity: number; // 0.1 - 2.0 (default 1.0)
   smokeDurationSec: number; // 1.0 - 10.0 (default 5.6s)
+  smokeRiseCm: number; // how high the smoke climbs, 10 - 60 (default 30cm)
 }
 
 export type PaperEdgeStyle = 'normal' | 'deckle' | 'torn' | 'charred';

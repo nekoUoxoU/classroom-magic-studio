@@ -6,12 +6,15 @@
  */
 import * as THREE from 'three';
 
-/** Height of the whole card in metres. The smoke itself climbs about 60% of it. */
-const CARD_HEIGHT_M = 0.24;
+/** The part of the card's height that the smoke climbs. */
+const CLIMB = 0.65;
+/** The climb the simulation was thinned for; a taller smoke widens less than it grows. */
+const NATURAL_RISE_M = 0.156;
 const BASE_URL = ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/').replace(/\/?$/, '/');
 
 const VERTEX_SHADER = /* glsl */ `
 uniform float uH;
+uniform float uSlim;
 uniform float uFlip;
 uniform vec3 uLightDir;
 varying vec2 vD;
@@ -29,7 +32,7 @@ void main() {
   vec3 up = vec3(0.0, cos(lean), 0.0) - c * sin(lean);
   vD = vec2(position.x * 0.64, position.y - 0.020);   // in card heights, mouth of the smoke at (0,0)
   vSide = dot(r, uLightDir) * uFlip;
-  gl_Position = projectionMatrix * viewMatrix * vec4(o + (r * vD.x + up * vD.y) * h, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(o + (r * vD.x * uSlim + up * vD.y) * h, 1.0);
 }
 `;
 
@@ -75,7 +78,8 @@ export function createCandleSmokeMaterial(candleIndex: number): THREE.ShaderMate
     uniforms: {
       uFrames: { value: null },
       uFrame: { value: 0 },
-      uH: { value: CARD_HEIGHT_M },
+      uH: { value: NATURAL_RISE_M / CLIMB },
+      uSlim: { value: 1 },
       uDensity: { value: 1 },
       uEmber: { value: 0 },
       // The four stand in a square: mirrored so that neighbours never match
@@ -94,6 +98,13 @@ export function createCandleSmokeMaterial(candleIndex: number): THREE.ShaderMate
     blendSrc: THREE.OneFactor,
     blendDst: THREE.OneMinusSrcAlphaFactor,
   });
+}
+
+/** Sets how high the smoke climbs, keeping the stem candle-thin. */
+export function setCandleSmokeRise(material: THREE.ShaderMaterial, riseCm: number): void {
+  const rise = riseCm / 100;
+  material.uniforms.uH.value = rise / CLIMB;
+  material.uniforms.uSlim.value = Math.min(1, Math.pow(NATURAL_RISE_M / rise, 0.35));
 }
 
 export function loadCandleSmokeTexture(onLoad: (texture: THREE.Texture) => void): void {

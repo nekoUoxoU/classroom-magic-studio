@@ -150,7 +150,7 @@ import { LeafShadowCanopy } from './LeafShadowCanopy';
 import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
-import { loadCandleSmokeTexture } from './candleSmoke';
+import { loadCandleSmokeTexture, setCandleSmokeRise } from './candleSmoke';
 import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
@@ -2168,6 +2168,7 @@ export class StudioEngine {
         const u = c.smokeMaterial.uniforms;
         u.uFrame.value = smokeFrame;
         u.uDensity.value = candlesCfg.smokeDensity;
+        setCandleSmokeRise(c.smokeMaterial, candlesCfg.smokeRiseCm);
         u.uEmber.value = 0.16 + 0.84 * Math.exp(-c.runtime.smokeElapsedSec * 0.55);
         u.uLight.value.set(...smokeLook.light);
         u.uShade.value.set(...smokeLook.shade);

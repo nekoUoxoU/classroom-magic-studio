@@ -128,6 +128,7 @@ export function clampCandleSettings(
       1.0,
       10.0,
     ),
+    smokeRiseCm: clamp(patch.smokeRiseCm ?? prev.smokeRiseCm, 10, 60),
   };
 }
 

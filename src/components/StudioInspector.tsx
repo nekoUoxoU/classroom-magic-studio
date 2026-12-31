@@ -2153,6 +2153,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               />
 
               <NumericSlider
+                id="slider-candle-smoke-rise"
+                label="煙が昇る高さ"
+                size="md"
+                decimals={0}
+                unit="cm"
+                defaultValue={initial.candles.smokeRiseCm}
+                value={state.candles.smokeRiseCm}
+                min={10}
+                max={60}
+                step={1}
+                disabled={!state.candles.smokeEnabled}
+                onChange={(v) => onUpdateCandles({ smokeRiseCm: v })}
+              />
+
+              <NumericSlider
                 id="slider-candle-smoke-duration"
                 label="煙の持続時間"
                 size="md"
