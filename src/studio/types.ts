@@ -420,7 +420,23 @@ export interface EnvironmentSettings {
   morningDawnSunAmount?: number;
   /** 朝 only: glare of the sun on the floor, 0 (matt) - 2 (default 1). */
   morningFloorGlare?: number;
+  /** 夜 only: 月光の筋 (moonbeams between the curtains, low full moon in the window). */
+  nightMoonbeams?: boolean;
+  /** How strong the moonbeams are, 0.1 - 2 (default 1). */
+  nightMoonbeamsAmount?: number;
+  /** 夜 only: 雲間の月 (clouds cross the moon and the room dims and brightens with them). */
+  nightClouds?: boolean;
+  /** 夜 only: 蝋燭の灯りと月の青 (a darker, deep blue room around warmer, stronger candles). */
+  nightCandles?: boolean;
+  /** 夜 only: 星降る夜 (Milky Way, more stars, a smaller moon). */
+  nightStars?: boolean;
 }
+
+/** The switches of 夜の雰囲気. */
+export type NightSwitches = Pick<
+  EnvironmentSettings,
+  'nightMoonbeams' | 'nightMoonbeamsAmount' | 'nightClouds' | 'nightCandles' | 'nightStars'
+>;
 
 /** The switches of 朝の雰囲気. */
 export type MorningSwitches = Pick<

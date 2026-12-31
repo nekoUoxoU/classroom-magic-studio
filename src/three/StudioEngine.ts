@@ -40,9 +40,10 @@ import {
   resolveCameraVignette,
 } from '../studio/presets';
 import { syncCandleSunPenumbra } from './candleSunPenumbra';
+import { moonElevationDeg, type MoonlitSky } from '../studio/nightSky';
 import { floorSunUniforms } from './floorSunSheen';
 import { candleSmokeFrame, candleSmokeLook } from '../studio/candleSmokeLook';
-import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
+import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, resolveNightStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
 import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
@@ -152,7 +153,7 @@ import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
 import { loadCandleSmokeTexture, setCandleSmokeRise } from './candleSmoke';
-import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
+import { DESK_WOOD_ROUGHNESS, type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
   createStudioTextures,
@@ -347,6 +348,9 @@ export class StudioEngine {
   private weather: WeatherSettings = resolveWeather(undefined);
   private thunderRt: ThunderRuntime | null = null;
   private thunderLevel = 0;
+  /** 夜の雰囲気: what the sky draws, and the moonlight its clouds let through (1 = all). */
+  private moonlitSky: MoonlitSky | null = null;
+  private moonlight = 1;
   private lightBaseReady = false;
   private readonly lightBase = {
     sunIntensity: 0,
@@ -817,7 +821,18 @@ export class StudioEngine {
    */
   private applyThunderLight(flashHex: string): void {
     if (!this.lightBaseReady) return;
-    const lb = this.lightBase;
+    const base = this.lightBase;
+    // A cloud in front of the moon takes its light away, and some of the glow of the sky with it
+    const moon = this.moonlight;
+    const lb =
+      moon === 1
+        ? base
+        : {
+            ...base,
+            sunIntensity: base.sunIntensity * moon,
+            fillIntensity: base.fillIntensity * (0.4 + 0.6 * moon),
+            hemiIntensity: base.hemiIntensity * (0.6 + 0.4 * moon),
+          };
     const t = this.weather.thunder;
     const f = this.thunderLevel * t.intensity * t.roomAmount;
     if (f <= 0) {
@@ -1065,6 +1080,15 @@ export class StudioEngine {
       )
       .normalize();
 
+    const night = resolveNightStyle(nextState.environment);
+    if (night.moonlit) {
+      const { sunElevationDeg, sunAzimuthDeg } = nextState.lighting;
+      const [x, y, z] = computeSunPosition(moonElevationDeg(sunElevationDeg), sunAzimuthDeg, [0, 0, 0], 1);
+      this.moonlitSky = { direction: { x, y, z }, clouds: night.clouds, stars: night.stars };
+    } else {
+      this.moonlitSky = null;
+    }
+
     this.fog.color.set(
       nextState.exterior.atmosphere.hazeColorOverride ?? preset.fogColor,
     );
@@ -1080,6 +1104,7 @@ export class StudioEngine {
     this.sunLight.color.set(nextState.lighting.sunColor);
     const look = getCinematicLook(nextState.environment);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
+    this.classroom.deskWoodMaterial.roughness = DESK_WOOD_ROUGHNESS + look.woodMatte;
     floorSunUniforms.uFloorSunLit.value = look.floorSunLit;
     floorSunUniforms.uFloorSunGlare.value.set(...look.floorSunGlare);
     this.sunLight.position.set(...sunPos);
@@ -2141,7 +2166,7 @@ export class StudioEngine {
       );
     if (!anyWorkNeeded) return;
 
-    const { flameGain } = getCinematicLook(this.state.environment);
+    const { flameGain, candleGain } = getCinematicLook(this.state.environment);
     const speed = candlesCfg.flickerSpeed;
     const anyFlameRunning = this.classroom.candles.some(
       (c) => c.runtime.phase !== 'unlit',
@@ -2292,6 +2317,7 @@ export class StudioEngine {
         ? Math.max(
             0.0,
             baseInt *
+              candleGain *
               0.18 *
               c.baseIntensityFactor *
               (0.96 + flicker * 0.85) *
@@ -2471,6 +2497,7 @@ export class StudioEngine {
     // the flash exactly as it is at that moment.
     this.stepThunderBy(dt);
     const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
+    this.moonlight = this.exteriorSystem.getMoonlightLevel(this.state.exterior, this.moonlitSky);
     this.applyThunderLight(flashHex);
     const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
 
@@ -2494,6 +2521,7 @@ export class StudioEngine {
         ? { level: skyFlash, colorHex: flashHex, dir: thunderFlashDirection(this.thunderRt) }
         : null,
       look.skyGain,
+      this.moonlitSky,
     );
 
     this.leafCanopy.update(
@@ -2519,7 +2547,7 @@ export class StudioEngine {
     this.postProcess.setRedTint(
       this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
     );
-    this.postProcess.volumetricBoost = this.curtainShaftBoost;
+    this.postProcess.volumetricBoost = this.curtainShaftBoost * this.moonlight;
     const cinema = resolveCinemaCamera(this.state.camera);
     if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
     else this.focusDistance = 0;
