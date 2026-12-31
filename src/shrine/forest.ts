@@ -1,60 +1,61 @@
 import * as THREE from 'three';
-import { boulder, LeafCards, merge, tint, type Rnd } from './build';
+import { boulder, HeightGrid, LeafCards, merge, tint } from './build';
 import { buildHokora } from './hokora';
-import { FOOT, STEPS, fromPicture, groundHeight, onSurface, seeded, surfaceHeight } from './layout';
-import { leafMaterial, solidMaterial } from './materials';
+import { FOOT, STEPS, fromPicture, groundHeight, onSurface, seeded, surfaceHeight, type Rnd } from './layout';
+import { earthMaterial, fallenMaterial, foliageMaterial, ironMaterial, timberMaterial } from './materials';
+import { LEAF } from './paint';
+import type { SurfaceBaker } from './surfaces';
 
-const STONES = ['#47505f', '#4d5a63', '#434a60', '#50505f', '#465a60', '#3f4a58'];
-const BUSHES = ['#1d6f7e', '#1f7f7b', '#1b6186', '#2a8a7c', '#22707a', '#195a80'];
+const pick = <T,>(list: readonly T[], rnd: Rnd): T => list[Math.floor(rnd() * list.length)];
 
-const pick = <T,>(list: T[], rnd: Rnd): T => list[Math.floor(rnd() * list.length)];
-
-function buildSteps(rnd: Rnd): THREE.BufferGeometry {
+function buildStones(rnd: Rnd): THREE.BufferGeometry[] {
   const parts: THREE.BufferGeometry[] = [];
   STEPS.forEach((s, i) => {
     // The platform and the first steps are one or two slabs, the lower ones several boulders.
     const count = i === 0 ? 1 : i < 3 ? 2 : i < 7 ? 2 + (i % 2) : 3;
     const cuts = [0];
-    for (let k = 1; k < count; k++) cuts.push((k + (rnd() - 0.5) * 0.45) / count);
+    for (let k = 1; k < count; k++) cuts.push((k + (rnd() - 0.5) * 0.55) / count);
     cuts.push(1);
-    const depth = i === 0 ? 2.3 : 1.05;
+    const depth = i === 0 ? 2.3 : 1.1;
     for (let k = 0; k < count; k++) {
       const from = -s.half + cuts[k] * 2 * s.half;
       const to = -s.half + cuts[k + 1] * 2 * s.half;
       const h = s.rise * 1.9;
-      const sink = k % 2 ? rnd() * 0.035 : 0;
-      const g = boulder(to - from + 0.05, h, depth, rnd, pick(STONES, rnd));
-      g.translate((from + to) / 2, s.y - h / 2 - sink, s.front - depth / 2 + (rnd() - 0.5) * 0.14);
-      parts.push(g);
+      const sink = i === 0 ? 0 : rnd() * 0.05;
+      const g = boulder(to - from + 0.03, h, depth, rnd);
+      if (i > 0) g.rotateY((rnd() - 0.5) * 0.09);
+      parts.push(g.translate((from + to) / 2, s.y - h / 2 - sink, s.front - depth / 2 + (i > 0 ? (rnd() - 0.5) * 0.2 : 0)));
     }
-    // Rocks that hold the ends of each step.
+    // Rocks that hold the ends of each step, and small ones wedged between.
     for (const side of [-1, 1]) {
-      const size = 0.42 + i * 0.05 + rnd() * 0.2;
-      const x = side * (s.half + size * 0.3);
-      const g = boulder(size * 1.35, size, size * 1.1, rnd, pick(STONES, rnd));
-      g.rotateY((rnd() - 0.5) * 0.7);
-      g.translate(x, s.y - size * 0.42 + rnd() * 0.12, s.front - 0.3);
-      parts.push(g);
+      const size = 0.42 + i * 0.05 + rnd() * 0.24;
+      const g = boulder(size * 1.35, size, size * 1.1, rnd).rotateZ((rnd() - 0.5) * 0.3).rotateY((rnd() - 0.5) * 1.2);
+      parts.push(g.translate(side * (s.half + size * 0.32), s.y - size * 0.42 + rnd() * 0.14, s.front - 0.3));
+      if (rnd() < 0.6) {
+        const w = 0.09 + rnd() * 0.12;
+        const x = side * (0.15 + rnd() * 0.85) * s.half;
+        const small = boulder(w * 1.8, w * 0.8, w * 1.2, rnd).rotateZ((rnd() - 0.5) * 0.8).rotateY(rnd() * 3);
+        parts.push(small.translate(x, s.y - s.rise + w * 0.1, s.front + 0.05 + rnd() * 0.06));
+      }
     }
   });
   // The foot: broad flat stones leading in.
   for (let i = 0; i < 26; i++) {
     const z = FOOT.front + 0.35 + Math.floor(i / 4) * 0.85 + rnd() * 0.3;
     const x = ((i % 4) - 1.5) * 1.05 + (rnd() - 0.5) * 0.4;
-    const w = 0.95 + rnd() * 0.5;
-    const g = boulder(w, 0.5, 0.95 + rnd() * 0.3, rnd, pick(STONES, rnd));
-    g.translate(x, surfaceHeight(0, z) - 0.2 + rnd() * 0.1, z);
-    parts.push(g);
+    const g = boulder(0.85 + rnd() * 0.5, 0.5, 0.85 + rnd() * 0.3, rnd).rotateY((rnd() - 0.5) * 0.6);
+    parts.push(g.translate(x, surfaceHeight(0, z) - 0.22 + rnd() * 0.1, z));
   }
-  return merge(parts);
+  return parts;
 }
 
-function buildGround(): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(64, 64, 160, 160).rotateX(-Math.PI / 2);
+function buildFloor(size: number, cells: number, centreZ: number, drop: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(size, size, cells, cells).rotateX(-Math.PI / 2).translate(0, 0, centreZ);
+  g.deleteAttribute('uv');
   const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, groundHeight(p.getX(i), p.getZ(i)) - 0.12);
+  for (let i = 0; i < p.count; i++) p.setY(i, groundHeight(p.getX(i), p.getZ(i)) - drop);
   g.computeVertexNormals();
-  return tint(g, '#1c3646');
+  return g;
 }
 
 interface Trunk {
@@ -72,19 +73,27 @@ function trunkGeometry(t: Trunk, rnd: Rnd): THREE.BufferGeometry[] {
   const bend = new THREE.Vector3((rnd() - 0.5) * 0.35, 0, (rnd() - 0.5) * 0.35);
   const at = (y: number) =>
     t.base.clone().addScaledVector(lean, y).addScaledVector(bend, Math.sin((y / height) * Math.PI * 2) * 0.5);
-  const g = new THREE.CylinderGeometry(1, 1, height, 12, 24, true).translate(0, height / 2, 0);
+  const g = new THREE.CylinderGeometry(1, 1, height, 20, 40, true).translate(0, height / 2, 0);
   const p = g.attributes.position;
   const phase = rnd() * 6;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i);
     const a = Math.atan2(p.getZ(i), p.getX(i));
-    const flare = 1 + 0.75 * Math.exp(-y * 2.4) * (1 + 0.35 * Math.sin(a * 5 + phase));
-    const r = t.radius * (1 - (0.5 * y) / height) * flare;
+    const flare = 1 + 0.75 * Math.exp(-y * 2.4) * (1 + 0.45 * Math.sin(a * 5 + phase));
+    const uneven = 1 + 0.035 * Math.sin(a * 3 + phase + y * 0.8) + 0.025 * Math.sin(a * 7 - y * 1.7 + phase);
+    const r = t.radius * (1 - (0.5 * y) / height) * flare * uneven;
     const c = at(y);
     p.setXYZ(i, c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r);
   }
   g.computeVertexNormals();
-  const parts = [tint(g, t.colour)];
+  // Bark strips keep their size: more of them go around a thick trunk.
+  const barkUv = (shape: THREE.BufferGeometry, radius: number, length: number) => {
+    const uv = shape.attributes.uv;
+    const turns = Math.max(1, Math.round(radius * 6));
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * turns + phase, uv.getY(i) * length * 0.55 + phase);
+    return shape;
+  };
+  const parts = [tint(barkUv(g, t.radius, height), t.colour)];
   for (let b = 0; b < t.branches; b++) {
     const y = 2.6 + rnd() * 6;
     const dir = rnd() * Math.PI * 2;
@@ -95,28 +104,43 @@ function trunkGeometry(t: Trunk, rnd: Rnd): THREE.BufferGeometry[] {
       from.clone().add(new THREE.Vector3(Math.cos(dir) * len * 0.5, len * 0.12, Math.sin(dir) * len * 0.5)),
       from.clone().add(new THREE.Vector3(Math.cos(dir) * len, len * (0.35 + rnd() * 0.5), Math.sin(dir) * len)),
     );
-    parts.push(tint(new THREE.TubeGeometry(curve, 8, t.radius * (0.14 + rnd() * 0.14), 6), t.colour));
+    const tube = new THREE.TubeGeometry(curve, 8, t.radius * (0.14 + rnd() * 0.14), 7);
+    // A tube's uv runs the other way: along first, around second.
+    const uv = tube.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i));
+    parts.push(tint(barkUv(tube, 0.1, len), t.colour));
   }
   return parts;
 }
 
+/** Dark at the foot, where roots meet undergrowth. */
+function shadeTrunks(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = g.attributes.position;
+  const ao = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) {
+    ao[i] = 0.25 + 0.75 * THREE.MathUtils.smoothstep(p.getY(i) - groundHeight(p.getX(i), p.getZ(i)), 0, 1.6);
+  }
+  g.setAttribute('aAo', new THREE.BufferAttribute(ao, 1));
+  return g;
+}
+
 /** Trunks read off the picture: x at the foot, x at the top edge, width (px of 2000), distance. */
 const PICTURE_TRUNKS: Array<[number, number, number, number, number, string]> = [
-  [225, 375, 128, 9.5, 0, '#3a3d4c'],
-  [70, 175, 120, 8.2, 0, '#474552'],
-  [478, 482, 58, 16, 5, '#4c5f62'],
-  [562, 588, 48, 14, 0, '#37505f'],
-  [604, 611, 22, 15, 0, '#3c4a58'],
-  [645, 624, 24, 15, 1, '#3a4656'],
-  [790, 757, 34, 14.6, 0, '#38495a'],
-  [798, 811, 17, 16, 0, '#3e5462'],
-  [872, 822, 20, 15.5, 1, '#3c4f5e'],
-  [950, 838, 40, 19, 6, '#567078'],
-  [1010, 945, 122, 10.4, 0, '#3d4656'],
-  [1082, 1078, 40, 13.5, 0, '#4a6268'],
-  [1185, 1142, 88, 11.4, 0, '#434f5e'],
-  [1300, 1165, 42, 14, 4, '#59696e'],
-  [1400, 1285, 190, 8, 0, '#4a4555'],
+  [225, 375, 128, 9.5, 0, '#8d8580'],
+  [70, 175, 120, 8.2, 0, '#a39a94'],
+  [478, 482, 58, 16, 5, '#c4c8b8'],
+  [562, 588, 48, 14, 0, '#7e7f7c'],
+  [604, 611, 22, 15, 0, '#8a8882'],
+  [645, 624, 24, 15, 1, '#878480'],
+  [790, 757, 34, 14.6, 0, '#83827e'],
+  [798, 811, 17, 16, 0, '#94958c'],
+  [872, 822, 20, 15.5, 1, '#8f908a'],
+  [950, 838, 40, 19, 6, '#d4d6c6'],
+  [1010, 945, 122, 10.4, 0, '#8f857f'],
+  [1082, 1078, 40, 13.5, 0, '#a2a396'],
+  [1185, 1142, 88, 11.4, 0, '#948c86'],
+  [1300, 1165, 42, 14, 4, '#bcc0b0'],
+  [1400, 1285, 190, 8, 0, '#9a8f8a'],
 ];
 
 const inPicture = (px: number) => (px - 707) / 2000;
@@ -149,70 +173,66 @@ function wildTrunks(placed: Trunk[], rnd: Rnd): Trunk[] {
     if ([...placed, ...trunks].some((t) => Math.hypot(t.base.x - x, t.base.z - z) < 1.1 + (t.radius + radius) * 2)) continue;
     const base = new THREE.Vector3(x, groundHeight(x, z) - 0.25, z);
     const through = base.clone().add(new THREE.Vector3(-Math.sign(x) * rnd() * 0.5, 5, (rnd() - 0.5) * 0.4));
-    trunks.push({ base, through, radius, colour: pick(['#3d4656', '#434f5e', '#4a4555', '#3a4a58', '#4c5f62'], rnd), branches: radius < 0.2 ? 4 : 2 });
+    trunks.push({ base, through, radius, colour: pick(['#8f857f', '#a2a396', '#948c86', '#bcc0b0'], rnd), branches: radius < 0.2 ? 4 : 2 });
   }
   return trunks;
 }
 
-/** Bright leaves catching the sun, read off the picture: x, y, radius (px of 2000), colour,
- *  light, and the distance for those that do not grow on the ground. */
-const SUNLIT: Array<[number, number, number, string, number, number?]> = [
-  [385, 555, 62, '#94c96a', 1, 11],
-  [455, 580, 34, '#a6d077', 1, 11],
-  [575, 508, 62, '#5f9a86', 0.85, 11.6],
-  [415, 440, 70, '#3f5876', 0.8, 11],
-  [470, 768, 52, '#a5c98a', 0.95],
-  [605, 838, 34, '#d9d48c', 1],
-  [525, 925, 62, '#b7d15c', 1],
-  [400, 1000, 60, '#5d8a78', 0.8],
-  [430, 1168, 74, '#d3d38a', 0.95],
-  [250, 1235, 72, '#5c7a78', 0.75],
-  [440, 1420, 88, '#4c5a55', 0.8],
-  [800, 1240, 84, '#46574c', 0.85],
-  [840, 712, 62, '#b3cf86', 1],
-  [900, 695, 42, '#c3d893', 1],
-  [1000, 745, 48, '#bdd78c', 1],
-  [957, 810, 26, '#c9dc98', 1],
-  [1045, 442, 56, '#e6ebb8', 1, 10],
-  [1115, 482, 48, '#f0eec6', 1, 10],
-  [1090, 585, 32, '#f0eec6', 1, 10],
-  [1225, 525, 24, '#eef0c4', 1, 10],
-  [1150, 695, 32, '#d5dfa4', 1, 10],
-  [1205, 655, 30, '#d5dfa4', 1, 10],
-  [1010, 885, 66, '#6f9a7c', 0.85],
-  [960, 960, 44, '#7fa588', 0.85],
-  [1240, 1240, 118, '#a9c98a', 0.95],
-  [560, 1610, 112, '#4a5b46', 0.9],
-  [1080, 1640, 88, '#4b5747', 0.9],
-  [780, 1765, 92, '#7e8f63', 0.9],
-  [905, 1935, 54, '#b9b98c', 0.95],
-  [1040, 1480, 66, '#4c6060', 0.85],
+/** Young leaves, most of them catching the sun, read off the picture: x, y, radius (px of 2000),
+ *  how much sun, and the distance for those that do not grow on the ground. */
+const SUNLIT: Array<[number, number, number, number, number?]> = [
+  [385, 555, 62, 0.9, 11],
+  [455, 580, 34, 1, 11],
+  [575, 508, 62, 0.35, 11.6],
+  [415, 440, 70, 0.0, 11],
+  [470, 768, 52, 0.8],
+  [605, 838, 34, 1],
+  [525, 925, 62, 1],
+  [400, 1000, 60, 0.2],
+  [430, 1168, 74, 1],
+  [250, 1235, 72, 0.1],
+  [440, 1420, 88, 0],
+  [800, 1240, 84, 0.05],
+  [840, 712, 62, 0.95],
+  [900, 695, 42, 1],
+  [1000, 745, 48, 1],
+  [957, 810, 26, 1],
+  [1045, 442, 56, 1, 10],
+  [1115, 482, 48, 1, 10],
+  [1090, 585, 32, 1, 10],
+  [1225, 525, 24, 1, 10],
+  [1150, 695, 32, 0.95, 10],
+  [1205, 655, 30, 0.95, 10],
+  [1010, 885, 66, 0.35],
+  [960, 960, 44, 0.4],
+  [1240, 1240, 118, 0.8],
+  [560, 1610, 112, 0],
+  [1080, 1640, 88, 0],
+  [780, 1765, 92, 0.4],
+  [905, 1935, 54, 0.7],
+  [1040, 1480, 66, 0.05],
 ];
 
 function plantSunlit(cards: LeafCards, rnd: Rnd): void {
-  const up = new THREE.Vector3(0, 1, 0);
-  for (const [px, py, r, hex, light, distance] of SUNLIT) {
+  const normal = new THREE.Vector3(0, 0.8, 0.6);
+  const colour = new THREE.Color();
+  for (const [px, py, r, sun, distance] of SUNLIT) {
     const u = inPicture(px);
-    const spot = distance ? fromPicture(u, py / 2000, distance) : onSurface(u, py / 2000, 0.16);
+    const spot = distance ? fromPicture(u, py / 2000, distance) : onSurface(u, py / 2000, 0.05);
     if (!spot) continue;
     const centre = new THREE.Vector3(...spot);
-    const metre = 2000 / (0.9326 * Math.max(3, 12 - centre.z));
-    const radius = r / metre;
-    const leaf = Math.min(0.24, 46 / metre + 0.02);
-    const count = Math.round(5 + (r * r) / 420);
-    const colour = new THREE.Color();
-    // Two or three sprays rather than one round ball.
-    const sprays = Array.from({ length: 3 }, () => [(rnd() - 0.5) * 1.3, (rnd() - 0.5) * 0.7]);
+    const radius = (r / 2000) * 0.9326 * Math.max(3, 12 - centre.z);
+    const count = Math.round(7 + radius * 40);
     for (let i = 0; i < count; i++) {
-      const spray = sprays[i % 3];
       const a = rnd() * Math.PI * 2;
-      const d = Math.sqrt(rnd()) * 0.55;
-      const p = centre.clone();
-      p.x += (spray[0] + Math.cos(a) * d) * radius;
-      p.y += (spray[1] + Math.sin(a) * d) * radius;
-      p.z += (rnd() - 0.2) * radius * 0.8;
-      colour.set(hex).multiplyScalar(0.84 + rnd() * 0.26);
-      cards.add(p, leaf * (0.75 + rnd() * 0.5), rnd() * 6.3, 2, light, up, colour);
+      const d = Math.sqrt(rnd());
+      const p = centre.clone().add(new THREE.Vector3(Math.cos(a) * d * radius, (rnd() - 0.5) * radius * (distance ? 1.2 : 0.3), Math.sin(a) * d * radius * 0.7));
+      // Those on the way root in the joints; those in the air hang from the bushes behind them.
+      if (!distance) p.y = surfaceHeight(p.x, p.z) - 0.02;
+      colour.setRGB(0.92, 1.0, 0.8).multiplyScalar(0.8 + rnd() * 0.4);
+      const grow = new THREE.Vector3((rnd() - 0.5) * 1.6, 0.9, rnd() * 1.1 - 0.1);
+      const size = distance ? 0.24 + rnd() * 0.16 : 0.15 + rnd() * 0.16;
+      cards.add(p, grow, size, rnd() < 0.75 ? LEAF.broad : LEAF.shrub, sun * (0.45 + rnd() * 0.55), normal, colour, rnd);
     }
   }
 }
@@ -221,76 +241,145 @@ function plantBushes(cards: LeafCards, rnd: Rnd): void {
   const at = new THREE.Vector3();
   const size = new THREE.Vector3();
   const colour = new THREE.Color();
-  const bush = (x: number, z: number, r: number, lift: number) => {
-    at.set(x, groundHeight(x, z) + r * 0.35 + lift, z);
-    size.set(r * 1.15, r * 0.85, r);
-    colour.set(pick(BUSHES, rnd));
-    cards.clump(at, size, Math.round(26 + r * 46), 0.34 + r * 0.32, colour, rnd);
+  // Tints over the leaf texture, which is already green.
+  const greens: Array<[number, number, number]> = [[0.62, 0.8, 0.72], [0.55, 0.78, 0.78], [0.72, 0.84, 0.6], [0.5, 0.68, 0.62], [0.8, 0.9, 0.62]];
+  const bush = (x: number, z: number, r: number, lift: number, far: boolean) => {
+    at.set(x, groundHeight(x, z) + r * 0.3 + lift, z);
+    size.set(r * 1.15, r * 0.9, r);
+    colour.setRGB(...pick(greens, rnd));
+    const plant = rnd() < 0.42 ? LEAF.broad : LEAF.shrub;
+    const card = (plant === LEAF.broad ? 0.42 : 0.36) * (far ? 1.7 : 1);
+    cards.clump(at, size, Math.round((far ? 14 : 22) + r * (far ? 26 : 70)), card, plant, colour, rnd);
   };
   // Dense banks right beside the steps.
   for (const side of [-1, 1]) {
-    for (let z = -0.6; z < 8.6; z += 0.34) {
+    for (let z = -0.6; z < 8.6; z += 0.42) {
       const s = STEPS.find((step) => z <= step.front) ?? FOOT;
       for (let row = 0; row < 4; row++) {
-        const r = 0.36 + row * 0.13 + rnd() * 0.22;
-        const x = side * (s.half + 0.42 + r * 0.55 + row * 0.72 + rnd() * 0.25);
-        bush(x, z + rnd() * 0.3, r, row * 0.08);
+        const r = 0.32 + row * 0.13 + rnd() * 0.22;
+        bush(side * (s.half + 0.5 + r * 0.5 + row * 0.75 + rnd() * 0.25), z + rnd() * 0.36, r, row * 0.08, false);
       }
     }
   }
   // Loose undergrowth farther out.
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 230; i++) {
     const x = (rnd() - 0.5) * 34;
     const z = 20 - rnd() * 36;
-    if (Math.abs(x) < 3.6 && z > -2.5) continue;
-    bush(x, z, 0.5 + rnd() * 0.7, 0);
+    if (Math.abs(x) < 3.9 && z > -2.5) continue;
+    bush(x, z, 0.5 + rnd() * 0.7, 0, true);
+  }
+  // Ferns along both edges of the way, and a few in its joints.
+  const n = new THREE.Vector3(0, 0.95, 0.3);
+  for (let i = 0; i < 120; i++) {
+    const s = pick(STEPS, rnd);
+    const side = rnd() < 0.5 ? -1 : 1;
+    const x = side * (s.half + (rnd() - 0.25) * 0.5);
+    const z = s.front - rnd() * 0.35;
+    const y = Math.max(surfaceHeight(x, z), groundHeight(x, z));
+    colour.setRGB(0.75, 0.95, 0.6).multiplyScalar(0.6 + rnd() * 0.5);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * 6.28 + rnd();
+      at.set(x, y - 0.02, z);
+      cards.add(at, new THREE.Vector3(Math.cos(a) * 0.9, 0.75, Math.sin(a) * 0.9), 0.3 + rnd() * 0.24, LEAF.fern, 0, n, colour, rnd);
+    }
   }
 }
 
 function plantCanopy(cards: LeafCards, rnd: Rnd): void {
-  const colours = ['#7fc7a0', '#69b39b', '#8fd2a4', '#5aa39a', '#4f949b'];
+  const greens: Array<[number, number, number]> = [[1.0, 1.15, 0.75], [0.9, 1.1, 0.8], [1.15, 1.2, 0.7], [0.8, 1.0, 0.85]];
   const at = new THREE.Vector3();
   const size = new THREE.Vector3();
   const colour = new THREE.Color();
-  for (let i = 0; i < 210; i++) {
+  for (let i = 0; i < 230; i++) {
     const x = (rnd() - 0.5) * 40;
     const z = 20 - rnd() * 42;
-    const y = 6.5 + rnd() * 6;
+    const y = 6 + rnd() * 6;
     // Keep the light above the shrine free.
     if (Math.abs(x) < 2.2 && z < 0 && y < 9) continue;
     const r = 0.9 + rnd() * 1.3;
     at.set(x, y, z);
-    size.set(r * 1.5, r * 0.55, r * 1.3);
-    colour.set(pick(colours, rnd));
-    cards.clump(at, size, 26, 1.15, colour, rnd);
+    size.set(r * 1.5, r * 0.45, r * 1.3);
+    colour.setRGB(...pick(greens, rnd));
+    cards.clump(at, size, 24, 1.05, LEAF.canopy, colour, rnd);
   }
   // Young trees behind the shrine, seen between the trunks.
-  for (let i = 0; i < 130; i++) {
+  for (let i = 0; i < 150; i++) {
     const x = (rnd() - 0.5) * 26;
-    const z = -5 - rnd() * 9;
-    const y = 0.4 + rnd() * 6;
-    if (Math.abs(x - 0.15) < 1.5 && y < 5.5) continue;
+    const z = -4 - rnd() * 10;
+    const y = 0.2 + rnd() * 6;
+    if (Math.abs(x - 0.15) < 1.4 && y < 5.5) continue;
     const r = 0.5 + rnd() * 0.8;
     at.set(x, y, z);
-    size.set(r * 1.3, r * 0.7, r);
-    colour.set(pick(y > 3 ? colours : BUSHES, rnd));
-    cards.clump(at, size, 20, 0.75, colour, rnd);
+    size.set(r * 1.4, r * 0.55, r);
+    colour.setRGB(...pick(greens, rnd));
+    cards.clump(at, size, 18, 0.8, LEAF.canopy, colour, rnd);
   }
 }
 
-export function buildForest(atlas: THREE.Texture): THREE.Group {
+/** Single fallen leaves on the steps. */
+function buildFallen(rnd: Rnd, grid: HeightGrid, material: THREE.Material): THREE.InstancedMesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.5);
+  shape.bezierCurveTo(0.32, -0.2, 0.26, 0.24, 0, 0.5);
+  shape.bezierCurveTo(-0.26, 0.24, -0.32, -0.2, 0, -0.5);
+  const g = new THREE.ShapeGeometry(shape, 5).rotateX(-Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, Math.abs(p.getX(i)) * 0.45 + p.getZ(i) ** 2 * 0.3);
+  g.computeVertexNormals();
+  const count = 900;
+  const mesh = new THREE.InstancedMesh(g, material, count);
+  const m = new THREE.Matrix4();
+  const colour = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    const s = pick(STEPS, rnd);
+    // They gather in the corner under the next riser and at the sides.
+    const z = s.front - 0.5 + rnd() ** 1.6 * 0.5 + (s === FOOT ? rnd() * 2 : 0);
+    const x = (rnd() < 0.5 ? rnd() * 2 - 1 : (rnd() < 0.5 ? -1 : 1) * (1 - rnd() ** 2 * 0.4)) * s.half * 1.1;
+    const size = 0.035 + rnd() * 0.05;
+    m.makeRotationFromEuler(new THREE.Euler((rnd() - 0.5) * 0.7, rnd() * 6.3, (rnd() - 0.5) * 0.7));
+    m.scale(new THREE.Vector3(size, size, size * 1.35)).setPosition(x, grid.height(x, z) + 0.012, z);
+    mesh.setMatrixAt(i, m);
+    colour.setHSL(0.06 + rnd() * 0.07, 0.35 + rnd() * 0.3, 0.1 + rnd() * 0.17);
+    mesh.setColorAt(i, colour);
+  }
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture): THREE.Group {
   const group = new THREE.Group();
   const rnd = seeded(20261231);
-  group.add(new THREE.Mesh(buildSteps(rnd), solidMaterial('stone')));
-  group.add(new THREE.Mesh(buildGround(), solidMaterial('ground')));
-  group.add(buildHokora(solidMaterial('wood')));
+  const add = (mesh: THREE.Object3D, casts = true) => {
+    mesh.traverse((o) => {
+      o.castShadow = casts;
+      o.receiveShadow = true;
+    });
+    group.add(mesh);
+  };
+
+  const stones = buildStones(rnd);
+  const grid = new HeightGrid(-5, -3, 5, 14, (x, z) => groundHeight(x, z) - 0.1);
+  for (const s of stones) grid.add(s);
+  const white = (g: THREE.BufferGeometry) => tint(g, '#ffffff');
+  add(new THREE.Mesh(merge(stones.map((g) => white(grid.bake(g)))), earthMaterial(baker.rock(), 'stone')));
+  const floor = earthMaterial(baker.litter(), 'floor');
+  add(new THREE.Mesh(white(grid.bake(buildFloor(64, 130, 0, 0.13))), floor));
+
+  add(buildHokora({ wood: timberMaterial(baker.wood(), 'wood'), copper: timberMaterial(baker.rock(), 'copper'), iron: ironMaterial() }));
+
   const framed = pictureTrunks();
   const trunks = [...framed, ...wildTrunks(framed, rnd)];
-  group.add(new THREE.Mesh(merge(trunks.flatMap((t) => trunkGeometry(t, rnd))), solidMaterial('trunk')));
-  const cards = new LeafCards();
-  plantBushes(cards, rnd);
-  plantCanopy(cards, rnd);
-  plantSunlit(cards, rnd);
-  group.add(cards.build(leafMaterial(atlas)));
+  add(new THREE.Mesh(shadeTrunks(merge(trunks.flatMap((t) => trunkGeometry(t, rnd)))), timberMaterial(baker.bark(), 'bark')));
+
+  const look = foliageMaterial(atlas);
+  const low = new LeafCards();
+  plantBushes(low, rnd);
+  plantSunlit(low, rnd);
+  add(low.build(look));
+  // The canopy's shade is already in the sun flecks.
+  const high = new LeafCards();
+  plantCanopy(high, rnd);
+  add(high.build(look), false);
+  add(buildFallen(rnd, grid, fallenMaterial()), false);
   return group;
 }

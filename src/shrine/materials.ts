@@ -1,195 +1,270 @@
 import * as THREE from 'three';
+import type { Surface } from './surfaces';
 
-/**
- * Painted look: colours are display colours (no lighting units), shaded in a few flat tones,
- * mottled like watercolour, with sun flecks projected through an imagined canopy.
- */
+/** three's physical material with this forest's light: sun flecks, moist air, moss and lit leaves. */
 
-/** Towards the sun: high and behind the shrine, so edges are lit and faces stay in the shade. */
-export const SUN = new THREE.Vector3(0.22, 1, -0.5).normalize();
+/** Towards the sun: high and behind the shrine, so edges glow and faces stay in the shade. */
+export const SUN = new THREE.Vector3(0.3, 1, -0.55).normalize();
 
 export const shared = {
   uTime: { value: 0 },
-  uSun: { value: SUN },
+  uSunDir: { value: SUN },
+  uCookie: { value: null as THREE.Texture | null },
 };
 
-const COMMON = /* glsl */ `
-uniform float uTime;
-uniform vec3 uSun;
-
-float hash(vec3 p) {
-  p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float noise(vec3 x) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-    mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
-    f.z);
-}
-/** 0..1: sunlight that finds a hole between the leaves, slowly moving with them. */
-float sunFleck(vec3 p, float hole) {
-  vec2 q = (p - uSun * (p.y / uSun.y)).xz;
-  q += 0.05 * vec2(sin(uTime * 0.5 + q.y), cos(uTime * 0.37 + q.x));
-  float n = noise(vec3(q.x * 1.15, 3.0, q.y * 2.1)) * 0.68 + noise(vec3(q.x * 3.7, 9.0, q.y * 6.0)) * 0.32;
-  return smoothstep(hole, hole + 0.035, n);
-}
-/** Moist air: farther things turn into the luminous green-blue of the far forest. */
-vec3 air(vec3 colour, vec3 p, float distance) {
-  float amount = 1.0 - exp(-max(0.0, distance - 9.0) * 0.062);
-  float high = smoothstep(0.2, 6.5, p.y);
-  vec3 tint = mix(vec3(0.235, 0.46, 0.585), vec3(0.45, 0.745, 0.64), high);
-  colour = mix(colour, tint, clamp(amount, 0.0, 0.88));
-  // Light pouring in from above.
-  float pour = smoothstep(1.2, 7.0, p.y) * 0.3 * smoothstep(3.0, 10.0, distance);
-  return mix(colour, vec3(0.62, 0.8, 0.74), pour);
+const VERTEX_HEAD = /* glsl */ `
+varying vec3 vWorldP;
+varying vec3 vWorldN;
+`;
+const VERTEX_WORLD = /* glsl */ `
+#include <project_vertex>
+{
+  vec4 wp = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    wp = instanceMatrix * wp;
+  #endif
+  vWorldP = (modelMatrix * wp).xyz;
 }
 `;
 
-const SOLID_VERTEX = /* glsl */ `
-varying vec3 vP;
-varying vec3 vN;
-varying vec3 vC;
-varying float vD;
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vP = world.xyz;
-  vN = normalize(mat3(modelMatrix) * normal);
-  vC = color;
-  vec4 mv = viewMatrix * world;
-  vD = length(mv.xyz);
-  gl_Position = projectionMatrix * mv;
-}`;
+const FRAGMENT_HEAD = /* glsl */ `
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform sampler2D uCookie;
+varying vec3 vWorldP;
+varying vec3 vWorldN;
 
-const SOLID_FRAGMENT = /* glsl */ `
-${COMMON}
-varying vec3 vP;
-varying vec3 vN;
-varying vec3 vC;
-varying float vD;
-void main() {
-  vec3 n = normalize(vN);
-  if (!gl_FrontFacing) n = -n;
-  float wash = noise(vP * vec3(2.3, 2.9, 2.3)) * 0.6 + noise(vP * 9.0) * 0.25 + noise(vP * 34.0) * 0.15;
-  vec3 c = vC * (0.8 + 0.4 * wash);
-#ifdef STONE
-  // Flat shapes of shadow with one hatched border, as if inked.
-  float shape = noise(vP * vec3(1.25, 1.5, 1.25) + 4.0) + n.x * 0.09;
-  float shadow = smoothstep(0.5, 0.515, shape);
-  float line = step(0.5, fract(vP.y * 34.0));
-  float near = 1.0 - smoothstep(8.0, 12.0, vD);
-  shadow = max(shadow, smoothstep(0.455, 0.46, shape) * line * smoothstep(0.42, 0.5, noise(vP * 0.9)) * near);
-  c = mix(c, c * vec3(0.66, 0.7, 0.83), shadow * smoothstep(0.75, 0.4, n.y));
-  float top = smoothstep(0.42, 0.62, n.y);
-  c = mix(c, c * 1.18 + vec3(0.05, 0.085, 0.11), top);
-  // Moss where water runs down.
-  float moss = smoothstep(0.6, 0.68, noise(vP * 1.9 + 20.0) + 0.1 * noise(vP * 14.0));
-  c = mix(c, vec3(0.17, 0.27, 0.25), moss * 0.5);
-  float fleck = sunFleck(vP, 0.53) * smoothstep(0.5, 0.72, n.y);
-  c = mix(c, vec3(0.985, 0.965, 0.86), fleck);
-#else
-  float lit = smoothstep(-0.1, 0.9, dot(n, uSun));
-  c *= 0.74 + 0.42 * lit;
-  // Shaded sides pick up the blue of the forest.
-  c = mix(c, vec3(0.12, 0.22, 0.36), 0.16 * (1.0 - lit));
-  #ifdef TRUNK
-    float bark = noise(vec3(vP.x * 9.0, vP.y * 1.1, vP.z * 9.0));
-    c *= 0.88 + 0.22 * smoothstep(0.42, 0.6, bark);
-    // A pale edge on the side that faces the opening.
-    vec3 view = normalize(cameraPosition - vP);
-    float rim = smoothstep(0.62, 0.9, 1.0 - abs(dot(n, view))) * smoothstep(0.0, 0.5, -n.x * sign(vP.x));
-    c = mix(c, vec3(0.42, 0.56, 0.6), rim * 0.45);
-  #else
-    c = mix(c, vec3(0.94, 0.97, 0.93), sunFleck(vP, 0.44) * smoothstep(0.72, 0.8, dot(n, uSun)) * float(FLECKS));
-  #endif
-#endif
-  gl_FragColor = vec4(air(c, vP, vD), 1.0);
-}`;
+/** 0..1: sunlight that finds a hole between the leaves above, moving slowly with them. */
+float sunFleck(vec3 p) {
+  vec2 q = (p - uSunDir * (p.y / uSunDir.y)).xz;
+  vec2 sway = 0.004 * vec2(sin(uTime * 0.6), cos(uTime * 0.43));
+  float a = texture2D(uCookie, q * 0.115 + sway).r;
+  float b = texture2D(uCookie, q.yx * 0.29 - sway * 1.7).r;
+  return smoothstep(0.462, 0.52, a * 0.62 + b * 0.38);
+}
 
-export function solidMaterial(kind: 'stone' | 'trunk' | 'ground' | 'wood'): THREE.ShaderMaterial {
-  const defines: Record<string, number> = { FLECKS: kind === 'wood' ? 1 : 0 };
-  if (kind === 'stone') defines.STONE = 1;
-  if (kind === 'trunk') defines.TRUNK = 1;
-  return new THREE.ShaderMaterial({
-    defines,
-    uniforms: shared,
-    vertexColors: true,
-    side: kind === 'wood' ? THREE.DoubleSide : THREE.FrontSide,
-    vertexShader: SOLID_VERTEX,
-    fragmentShader: SOLID_FRAGMENT,
+/** Moist air: farther things sink into the glow of the forest, most around the opening. */
+vec3 moistAir(vec3 colour) {
+  vec3 ray = vWorldP - cameraPosition;
+  float d = length(ray);
+  ray /= d;
+  float amount = 1.0 - exp(-max(0.0, d - 12.0) * 0.06);
+  float glow = pow(max(0.0, dot(ray, normalize(vec3(0.0, 0.12, -1.0)))), 14.0);
+  vec3 tint = mix(vec3(0.10, 0.165, 0.15), vec3(0.24, 0.36, 0.26), smoothstep(-0.1, 0.5, ray.y));
+  tint += vec3(0.17, 0.27, 0.36) * glow;
+  return mix(colour, tint, amount);
+}
+`;
+
+const SUN_LIGHT = THREE.ShaderChunk.lights_fragment_begin
+  .replace(
+    'getDirectionalLightInfo( directionalLight, directLight );',
+    `getDirectionalLightInfo( directionalLight, directLight );
+    float fleck = sunFleck(vWorldP);
+    #ifdef LEAF
+      fleck = max(fleck, vOwn);
+      vec3 through = directLight.color * fleck;
+    #endif
+    directLight.color *= fleck;`,
+  )
+  .replace(
+    /(directLight\.color \*= \( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap[^\n]*\n)/,
+    `$1
+    #ifdef LEAF
+      // Seen against the sun, a leaf lets warm green light through.
+      through = mix(directLight.color, through, vOwn);
+      float against = 0.35 + 0.65 * saturate(-dot(geometryNormal, directLight.direction) * 0.6 + 0.4);
+      reflectedLight.directDiffuse += through * against * diffuseColor.rgb * vec3(0.27, 0.30, 0.09);
+    #endif
+    `,
+  );
+if (!SUN_LIGHT.includes('sunFleck') || !SUN_LIGHT.includes('against')) {
+  throw new Error('shrine: three.js changed its light shader');
+}
+
+type Patch = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }) => void;
+
+function inForest(material: THREE.MeshStandardMaterial, key: string, patch?: Patch): THREE.MeshStandardMaterial {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, shared);
+    shader.vertexShader = VERTEX_HEAD + shader.vertexShader
+      .replace('#include <project_vertex>', VERTEX_WORLD)
+      .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>\n vWorldN = inverseTransformDirection(transformedNormal, viewMatrix);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `${FRAGMENT_HEAD}\nvoid main() {`)
+      .replace('#include <lights_fragment_begin>', SUN_LIGHT)
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = moistAir(gl_FragColor.rgb);');
+    patch?.(shader);
+  };
+  material.customProgramCacheKey = () => `shrine-${key}`;
+  return material;
+}
+
+/** Baked occlusion (attribute aAo) for the light that comes from all around. */
+const withAo: Patch = (shader) => {
+  shader.vertexShader = `attribute float aAo;\nvarying float vAo;\n${shader.vertexShader}`.replace(
+    '#include <begin_vertex>',
+    '#include <begin_vertex>\n vAo = aAo;',
+  );
+  shader.fragmentShader = `varying float vAo;\n${shader.fragmentShader}`.replace(
+    '#include <aomap_fragment>',
+    `reflectedLight.indirectDiffuse *= vAo;
+     reflectedLight.indirectSpecular *= vAo * vAo;
+     reflectedLight.directDiffuse *= mix(1.0, vAo, 0.4);`,
+  );
+};
+
+/** Stone and forest floor: textures projected from three sides, with moss growing on top. */
+export function earthMaterial(surface: Surface, kind: 'stone' | 'floor'): THREE.MeshStandardMaterial {
+  const stone = kind === 'stone';
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  return inForest(material, kind, (shader) => {
+    withAo(shader);
+    Object.assign(shader.uniforms, { uSurface: { value: surface.map }, uRelief: { value: surface.normalMap } });
+    shader.fragmentShader = `uniform sampler2D uSurface;\nuniform sampler2D uRelief;\n${shader.fragmentShader}`
+      .replace(
+        '#include <map_fragment>',
+        `
+        vec3 gn = normalize(vWorldN);
+        vec3 side = pow(abs(gn), vec3(5.0));
+        side /= side.x + side.y + side.z;
+        vec3 tp = vWorldP * ${stone ? '0.72' : '0.62'};
+        vec4 s = texture2D(uSurface, tp.zy) * side.x + texture2D(uSurface, tp.xz + 0.31) * side.y + texture2D(uSurface, tp.xy + 0.67) * side.z;
+        vec3 rx = texture2D(uRelief, tp.zy).xyz, ry = texture2D(uRelief, tp.xz + 0.31).xyz, rz = texture2D(uRelief, tp.xy + 0.67).xyz;
+        float surfaceRough = rx.z * side.x + ry.z * side.y + rz.z * side.z;
+        rx.xy = rx.xy * 2.0 - 1.0; ry.xy = ry.xy * 2.0 - 1.0; rz.xy = rz.xy * 2.0 - 1.0;
+        vec3 relief = vec3(0.0, rx.y, rx.x) * side.x + vec3(ry.x, 0.0, ry.y) * side.y + vec3(rz.x, rz.y, 0.0) * side.z;
+        diffuseColor.rgb = s.rgb;
+        // Moss: on what faces up, in hollows and joints, ragged at its rim.
+        vec3 mp = vWorldP * 0.37;
+        float patchy = texture2D(uSurface, mp.xz + mp.y * 0.6).a * 0.65 + texture2D(uSurface, vWorldP.xz * 1.9 + vWorldP.y).a * 0.35;
+        float moss = smoothstep(0.0, 0.13, patchy - ${stone ? '0.60' : '0.44'} + 0.12 * gn.y + 0.34 * (1.0 - vAo));
+        float tuft = texture2D(uSurface, vWorldP.xz * 5.3 + vWorldP.y * 3.1).a * 0.6 + texture2D(uSurface, vWorldP.xz * 13.0 + vWorldP.y * 7.0).a * 0.4;
+        vec3 mossColour = mix(vec3(0.012, 0.022, 0.006), vec3(0.105, 0.150, 0.026), smoothstep(0.25, 0.68, tuft));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mossColour, moss * 0.93);
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        // Damp patches on bare stone shine with the sky.
+        `float damp = smoothstep(0.42, 0.6, texture2D(uSurface, vWorldP.xz * 0.21 + 0.4).a) * (1.0 - moss);
+         float roughnessFactor = mix(surfaceRough, ${stone ? '0.42' : '0.7'}, damp);
+         roughnessFactor = mix(roughnessFactor, 1.0, moss);
+         diffuseColor.rgb *= mix(1.0, 0.66, damp);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `normal = normalize(mat3(viewMatrix) * (gn + relief * mix(1.0, 0.55, moss) + moss * 0.5 * (tuft - 0.45) * vec3(0.7, 0.4, 0.7)));`,
+      );
   });
 }
 
-/** Leaf cards that always face the eye, shaded by the round clump they belong to. */
-export function leafMaterial(atlas: THREE.Texture): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { ...shared, uAtlas: { value: atlas } },
-    alphaToCoverage: true,
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      attribute vec3 aCenter;
-      attribute vec4 aShape;   // size, roll, tile, own light (0 = shaded like foliage)
-      attribute vec3 aNormal;
-      attribute vec3 aColour;
-      varying vec2 vUv;
-      varying vec3 vP;
-      varying vec3 vN;
-      varying vec3 vC;
-      varying float vD;
-      varying float vOwn;
-      void main() {
-        vec3 p = aCenter;
-        float gust = sin(uTime * 0.9 + p.x * 0.7 + p.z * 0.5) * 0.6 + sin(uTime * 2.1 + p.x * 2.3 + p.y) * 0.4;
-        p.x += gust * 0.018 * (1.0 + aShape.x);
-        p.y += gust * 0.008;
-        float roll = aShape.y + gust * 0.05;
-        vec2 q = position.xy * aShape.x;
-        q = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * q;
-        vec4 mv = viewMatrix * vec4(p, 1.0);
-        vD = length(mv.xyz);
-        // A step towards the eye, so that a clump's cards do not all cut at one plane.
-        mv.xy += q;
-        mv.z += position.x * aShape.x * 0.35;
-        vP = p + vec3(0.0, q.y, 0.0);
-        vN = aNormal;
-        vC = aColour;
-        vOwn = aShape.w;
-        vec2 tile = vec2(mod(aShape.z, 2.0), floor(aShape.z / 2.0));
-        vUv = (uv + tile) * 0.5;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: /* glsl */ `
-      ${COMMON}
-      uniform sampler2D uAtlas;
-      varying vec2 vUv;
-      varying vec3 vP;
-      varying vec3 vN;
-      varying vec3 vC;
-      varying float vD;
-      varying float vOwn;
-      void main() {
-        vec4 t = texture2D(uAtlas, vUv);
-        float a = clamp((t.a - 0.42) / max(fwidth(t.a), 0.0001) + 0.5, 0.0, 1.0);
-        if (a < 0.1) discard;
-        float leaf = t.r / max(t.a, 0.01);
-        vec3 c;
-        if (vOwn > 0.0) {
-          c = vC * (0.62 + 0.45 * leaf) * vOwn;
-        } else {
-          float up = dot(normalize(vN), normalize(vec3(-0.15, 1.0, 0.35))) * 0.5 + 0.5;
-          float tone = up * 0.8 + leaf * 0.34 + (noise(vP * 1.6) - 0.5) * 0.3;
-          vec3 dark = vC * 0.3 + vec3(0.012, 0.035, 0.10);
-          vec3 mid = vC * 0.62 + vec3(0.0, 0.02, 0.045);
-          c = mix(dark, mid, smoothstep(0.4, 0.5, tone));
-          c = mix(c, vC, smoothstep(0.74, 0.82, tone));
-          c = mix(c, vC * 1.25 + vec3(0.05, 0.1, 0.04), smoothstep(1.0, 1.05, tone));
-          c = mix(c, vC * 1.35 + vec3(0.12, 0.17, 0.02), sunFleck(vP, 0.6) * smoothstep(0.7, 0.9, tone) * 0.6);
-        }
-        gl_FragColor = vec4(air(c, vP, vD), a);
-      }`,
+/** Trunks and timber: textures follow the shape's own uv, in metres or turns. */
+export function timberMaterial(surface: Surface, kind: 'bark' | 'wood' | 'copper'): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    map: surface.map,
+    normalMap: surface.normalMap,
+    normalScale: new THREE.Vector2(1, 1).multiplyScalar(kind === 'copper' ? 0.25 : 1.3),
+    metalness: kind === 'copper' ? 0.35 : 0,
   });
+  return inForest(material, kind, (shader) => {
+    if (kind === 'bark') withAo(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `vec4 s = texture2D(map, vMapUv);
+        ${
+          kind === 'copper'
+            ? // Old copper sheet: brown where it is worn, grey-green where rain runs.
+              `float age = texture2D(map, vWorldP.xz * vec2(0.9, 0.35)).a + texture2D(map, vWorldP.zx * 0.31).a;
+               diffuseColor.rgb = mix(vec3(0.085, 0.07, 0.055), vec3(0.115, 0.165, 0.14), smoothstep(0.55, 1.05, age)) * (0.75 + 0.6 * s.a);`
+            : `diffuseColor.rgb = s.rgb * ${kind === 'bark' ? '2.1' : '1.75'};`
+        }
+        ${
+          kind === 'bark'
+            ? `float moss = smoothstep(0.35, 0.62, texture2D(map, vWorldP.xy * vec2(0.6, 0.21) + vWorldP.z * 0.3).a * 0.7 + 0.5 * exp(-max(0.0, vWorldP.y + 1.0) * 0.55) - 0.1);
+               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.075, 0.115, 0.03) * (0.4 + 1.5 * s.a), moss * 0.75);`
+            : ''
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        // The map keeps roughness in blue, so the normal's z is worked out here.
+        `vec3 mapN = vec3(texture2D(normalMap, vNormalMapUv).xy * 2.0 - 1.0, 0.0);
+         mapN.z = sqrt(max(0.05, 1.0 - dot(mapN.xy, mapN.xy)));
+         mapN.xy *= normalScale;
+         normal = normalize(tbn * mapN);`,
+      )
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = ${kind === 'copper' ? '0.52' : kind === 'wood' ? '0.78' : '0.95'};`);
+  });
+}
+
+export function ironMaterial(): THREE.MeshStandardMaterial {
+  return inForest(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.5 }), 'iron');
+}
+
+export function fallenMaterial(): THREE.MeshStandardMaterial {
+  return inForest(new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }), 'fallen');
+}
+
+const LEAF_VERTEX_HEAD = /* glsl */ `
+uniform float uTime;
+attribute vec4 aLeaf;   // which plant, own sunlight, clump normal x, z
+varying float vOwn;
+vec3 sway(vec3 at, float tip) {
+  float gust = sin(uTime * 0.9 + at.x * 0.7 + at.z * 0.5) * 0.6 + sin(uTime * 2.3 + at.x * 2.3 + at.y * 1.7) * 0.4;
+  return vec3(0.028, 0.012, 0.016) * gust * tip;
+}
+`;
+const LEAF_UV = /* glsl */ `
+vMapUv = (vec2(uv.x, 1.0 - uv.y) + vec2(mod(aLeaf.x, 2.0), floor(aLeaf.x / 2.0))) * 0.5;
+vOwn = aLeaf.y;
+`;
+const LEAF_CUT = /* glsl */ `
+vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+// Smaller mip levels lose thin leaves; give them back.
+vec2 texel = vMapUv * vec2(textureSize(map, 0));
+float level = max(0.0, 0.5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel)))));
+sampledDiffuseColor.a *= 1.0 + level * 0.16;
+`;
+
+/** Cards of leaves (instanced): lit like the round clump they belong to. */
+export function foliageMaterial(atlas: THREE.Texture): { material: THREE.Material; depth: THREE.Material } {
+  const material = new THREE.MeshStandardMaterial({
+    map: atlas,
+    alphaTest: 0.5,
+    alphaToCoverage: true,
+    side: THREE.DoubleSide,
+    roughness: 0.58,
+  });
+  material.defines = { STANDARD: '', LEAF: '' };
+  inForest(material, 'leaf', (shader) => {
+    shader.vertexShader = LEAF_VERTEX_HEAD + shader.vertexShader
+      .replace('#include <uv_vertex>', LEAF_UV)
+      .replace(
+        '#include <defaultnormal_vertex>',
+        `vec3 cardN = normalize(mat3(instanceMatrix) * objectNormal);
+         vec3 clumpN = vec3(aLeaf.z, sqrt(max(0.0, 1.0 - dot(aLeaf.zw, aLeaf.zw))), aLeaf.w);
+         cardN *= sign(dot(cardN, clumpN) + 0.0001);
+         vec3 transformedNormal = normalize(mat3(viewMatrix) * mix(clumpN, cardN, 0.45));`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        // The wind moves the card after three has placed it; the shadows stay still.
+        `#include <project_vertex>
+         mvPosition.xyz += mat3(viewMatrix) * sway((instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, position.y);
+         gl_Position = projectionMatrix * mvPosition;`,
+      );
+    shader.fragmentShader = `varying float vOwn;\n${shader.fragmentShader}`
+      .replace('#include <map_fragment>', `${LEAF_CUT}\ndiffuseColor *= sampledDiffuseColor;`)
+      // The clump decides which way a leaf faces, not the side of the card one sees.
+      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
+  });
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
+  depth.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime;
+    shader.vertexShader = LEAF_VERTEX_HEAD + shader.vertexShader.replace('#include <uv_vertex>', LEAF_UV);
+  };
+  return { material, depth };
 }

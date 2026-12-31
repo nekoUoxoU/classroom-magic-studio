@@ -5,8 +5,8 @@ import { blurredLeaves, farForest } from './paint';
 
 export function buildBackdrop(): THREE.Mesh {
   // The painting's middle must lie towards -z, where the shrine is.
-  const g = new THREE.SphereGeometry(45, 48, 32).rotateY(-Math.PI / 2);
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: farForest(), side: THREE.BackSide, depthWrite: false }));
+  const g = new THREE.SphereGeometry(45, 48, 32).rotateY(Math.PI / 2);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: farForest(), side: THREE.BackSide, depthWrite: false, toneMapped: false }));
   m.renderOrder = -1;
   return m;
 }
@@ -65,8 +65,8 @@ export function buildRays(): THREE.Mesh {
           float across = sin(vUv.x * 3.14159);
           float along = smoothstep(0.0, 0.75, vUv.y);
           float breath = 0.7 + 0.3 * sin(uTime * 0.23 + vTone.x * 1.9);
-          vec3 c = mix(vec3(0.62, 0.95, 0.78), vec3(0.98, 0.84, 0.86), vTone.y * 0.7);
-          float a = across * across * along * breath * 0.17 * smoothstep(1.0, 4.0, vD);
+          vec3 c = mix(vec3(0.80, 0.95, 0.72), vec3(1.0, 0.9, 0.72), vTone.y);
+          float a = across * across * along * breath * 0.075 * smoothstep(1.0, 4.0, vD);
           gl_FragColor = vec4(c * a, 1.0);
         }`,
     }),
@@ -129,7 +129,7 @@ export class NearLeaves {
   readonly object = new THREE.Group();
   private readonly sprites: THREE.Sprite[] = [];
   private readonly texture = blurredLeaves();
-  private readonly materials = ['#1d4210', '#234b12', '#16350f', '#8ea578'].map(
+  private readonly materials = ['#22381a', '#2c4a1c', '#182a14', '#6f8f45'].map(
     (color) => new THREE.SpriteMaterial({ map: this.texture, color, transparent: true, depthWrite: false, depthTest: false }),
   );
   private readonly home = new THREE.Vector3(...HOME.position);
@@ -148,6 +148,7 @@ export class NearLeaves {
       const s = new THREE.Sprite(this.materials[pale ? 3 : Math.floor(rnd() * 3)]);
       s.position.set(...fromPicture(u, 0.5 + (v - 0.5) * tall, 1.6 + rnd() * 0.4));
       s.scale.setScalar(size);
+      s.scale.x *= rnd() < 0.5 ? -1 : 1;
       s.userData.sway = rnd() * 6;
       s.renderOrder = 5;
       this.object.add(s);
@@ -159,10 +160,10 @@ export class NearLeaves {
         const v = i / 39;
         const reach = (side < 0 ? 0.05 + 0.13 * v ** 3 : 0.09 + 0.05 * Math.sin(v * 9)) * Math.min(1, aspect * tall * 1.4);
         const inward = rnd() ** 1.4 * reach;
-        add(side * (halfWidth - inward + 0.02), v + (rnd() - 0.5) * 0.05, 0.13 + rnd() * 0.13, rnd() < 0.13);
+        add(side * (halfWidth - inward + 0.02), v + (rnd() - 0.5) * 0.05, 0.13 + rnd() * 0.13, rnd() < 0.08);
       }
     }
-    for (let i = 0; i < 18; i++) add(-halfWidth + rnd() * 0.36, 0.9 + rnd() * 0.13, 0.15 + rnd() * 0.12, rnd() < 0.12);
+    for (let i = 0; i < 18; i++) add(-halfWidth + rnd() * 0.36, 0.9 + rnd() * 0.13, 0.15 + rnd() * 0.12, rnd() < 0.08);
     for (let i = 0; i < 10; i++) add(-0.06 + (rnd() - 0.5) * 0.1, -0.01 + rnd() * 0.04, 0.1 + rnd() * 0.08, false);
   }
 
