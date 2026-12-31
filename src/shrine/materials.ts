@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Surface } from './surfaces';
+import { EFFECTS_GLSL, effectUniforms } from './effects';
 import { OPENING } from './layout';
 import type { Mood } from './times';
 
@@ -49,7 +50,7 @@ uniform vec3 uAirHigh;
 uniform vec3 uAirGlow;
 varying vec3 vWorldP;
 varying vec3 vWorldN;
-
+${EFFECTS_GLSL}
 /** 0..1: sunlight that finds a hole between the leaves above, trembling as they move. */
 float sunFleck(vec3 p) {
   vec2 q = (p - uSunDir * (p.y / uSunDir.y)).xz;
@@ -68,7 +69,7 @@ vec3 moistAir(vec3 colour) {
   float amount = 1.0 - exp(-max(0.0, d - uAir.x) * uAir.y);
   float glow = pow(max(0.0, dot(ray, normalize(vec3(0.0, ${OPENING}, -1.0)))), 14.0);
   vec3 tint = mix(uAirLow, uAirHigh, smoothstep(-0.1, 0.5, ray.y));
-  tint += uAirGlow * glow;
+  tint += uAirGlow * glow * mix(0.55, 1.0, sunThrough(vec3(0.0, 0.0, -4.0)));
   return mix(colour, tint, amount);
 }
 `;
@@ -77,6 +78,7 @@ const SUN_LIGHT = THREE.ShaderChunk.lights_fragment_begin
   .replace(
     'getDirectionalLightInfo( directionalLight, directLight );',
     `getDirectionalLightInfo( directionalLight, directLight );
+    directLight.color *= sunThrough(vWorldP);
     float fleck = sunFleck(vWorldP);
     #ifdef LEAF
       // Looking up into the light one sees the undersides: lit through, not lit from above.
@@ -103,22 +105,31 @@ const SUN_LIGHT = THREE.ShaderChunk.lights_fragment_begin
     #endif
     `,
   );
+const LAMP_LIGHT = /* glsl */ `
+{
+  vec3 lamp = lampLight(vWorldP, inverseTransformDirection(geometryNormal, viewMatrix));
+  reflectedLight.directDiffuse += lamp * diffuseColor.rgb;
+}
+`;
+
 if (!SUN_LIGHT.includes('sunFleck') || !SUN_LIGHT.includes('against')) {
   throw new Error('shrine: three.js changed its light shader');
 }
 
 type Patch = (shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }) => void;
 
-function inForest(material: THREE.MeshStandardMaterial, key: string, patch?: Patch): THREE.MeshStandardMaterial {
+/** `wet`: how much of its colour and of its roughness each thing keeps after rain. */
+function inForest(material: THREE.MeshStandardMaterial, key: string, patch?: Patch, wet: [string, string] = ['0.72', '0.55']): THREE.MeshStandardMaterial {
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, shared);
+    Object.assign(shader.uniforms, shared, effectUniforms);
     shader.vertexShader = VERTEX_HEAD + shader.vertexShader
       .replace('#include <project_vertex>', VERTEX_WORLD)
       .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>\n vWorldN = inverseTransformDirection(transformedNormal, viewMatrix);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `${FRAGMENT_HEAD}\nvoid main() {`)
-      .replace('#include <lights_fragment_begin>', SUN_LIGHT)
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = moistAir(gl_FragColor.rgb);');
+      .replace('#include <lights_physical_fragment>', `diffuseColor.rgb *= mix(1.0, ${wet[0]}, uWet);\nroughnessFactor *= mix(1.0, ${wet[1]}, uWet);\n#include <lights_physical_fragment>`)
+      .replace('#include <lights_fragment_begin>', SUN_LIGHT + LAMP_LIGHT)
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = moistAir(gl_FragColor.rgb * mix(0.74, 1.0, min(1.0, sunThrough(vWorldP))));');
     patch?.(shader);
   };
   material.customProgramCacheKey = () => `shrine-${key}`;
@@ -179,9 +190,14 @@ export function earthMaterial(surface: Surface, kind: 'stone' | 'floor'): THREE.
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `normal = normalize(mat3(viewMatrix) * (gn + relief * mix(1.0, 0.55, moss) + moss * 0.5 * (tuft - 0.45) * vec3(0.7, 0.4, 0.7)));`,
+        `normal = normalize(mat3(viewMatrix) * (gn + relief * mix(1.0, 0.55, moss) + moss * 0.5 * (tuft - 0.45) * vec3(0.7, 0.4, 0.7)));
+         // Rain stands in the hollows of whatever lies flat.
+         float pool = uWet * smoothstep(0.86, 0.97, gn.y) * smoothstep(0.41, 0.48, texture2D(uSurface, vWorldP.xz * 0.33 + 0.17).a) * (1.0 - 0.8 * moss);
+         normal = normalize(mix(normal, mat3(viewMatrix) * vec3(0.0, 1.0, 0.0), pool * 0.96));
+         diffuseColor.rgb *= 1.0 - 0.5 * pool;
+         roughnessFactor = mix(roughnessFactor, 0.08, pool);`,
       );
-  });
+  }, ['0.42', 'mix(0.34, 0.8, moss)']);
 }
 
 /** Trunks and timber: textures follow the shape's own uv, in metres or turns. */
@@ -349,8 +365,15 @@ export function foliageMaterial(atlas: THREE.Texture, modelled = false): { mater
     shader.fragmentShader = `varying float vOwn;\n${shader.fragmentShader}`
       .replace('#include <map_fragment>', `${LEAF_CUT}\ndiffuseColor *= sampledDiffuseColor;`)
       // The clump decides which way a leaf faces, not the side of the card one sees.
-      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
-  });
+      .replace('#include <normal_fragment_begin>', `vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;
+        if (uWet > 0.5) {
+          // Drops left on the leaf, each with its own small light.
+          vec2 cell = floor(vMapUv * 85.0);
+          vec2 r = fract(sin(vec2(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3))) + floor(vWorldP.xz * 9.0).x) * 43758.5);
+          float drop = step(0.8, r.x) * (1.0 - smoothstep(0.1, 0.3, length(fract(vMapUv * 85.0) - 0.3 - 0.4 * r)));
+          totalEmissiveRadiance += drop * (uAirHigh * 1.6 + 0.05) * (1.0 - smoothstep(3.0, 8.0, distance(cameraPosition, vWorldP)));
+        }`);
+  }, ['0.8', '0.52']);
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.5, side: THREE.DoubleSide });
   depth.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;

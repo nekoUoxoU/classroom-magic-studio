@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { boulder, HeightGrid, LeafCards, merge, tint } from './build';
 import { buildHokora } from './hokora';
-import { FOOT, STEPS, fromPicture, groundHeight, onSurface, seeded, surfaceHeight, type Rnd } from './layout';
+import { FOOT, HOME, STEPS, fromPicture, groundHeight, onSurface, seeded, surfaceHeight, type Rnd } from './layout';
 import { earthMaterial, fallenMaterial, fallingMaterial, foliageMaterial, ironMaterial, timberMaterial } from './materials';
+import { buildDrips } from './drips';
+import { nearLantern } from './effects';
+import { buildLanterns } from './lanterns';
 import { LEAF } from './paint';
 import type { Pillar } from './focus';
 import { SHRUBS, frond, type Shrub } from './plants';
@@ -242,6 +245,60 @@ function wildTrunks(placed: Trunk[], rnd: Rnd): Trunk[] {
   return trunks;
 }
 
+/** Highest a thing behind the shrine may be without showing in the opening view, between the trees. */
+const hiddenBehind = (z: number) => HOME.position[1] + ((HOME.position[2] - z) * -HOME.position[1]) / (HOME.position[2] - STEPS[0].front);
+
+/** Trees behind the shrine, left and right of the bright opening. */
+function backTrees(placed: Trunk[]): Trunk[] {
+  const rnd = seeded(915);
+  const trunks: Trunk[] = [];
+  for (let tries = 0; tries < 600 && trunks.length < 34; tries++) {
+    const x = (rnd() - 0.5) * 22;
+    const z = -2.6 - rnd() * 16;
+    if (Math.abs(x) < 0.1 * (HOME.position[2] - z)) continue;
+    const old = rnd() < 0.3;
+    const radius = old ? 0.36 + rnd() * 0.3 : 0.1 + rnd() * 0.16;
+    if ([...placed, ...trunks].some((t) => Math.hypot(t.base.x - x, t.base.z - z) < 0.9 + (t.radius + radius) * 1.6)) continue;
+    const base = new THREE.Vector3(x, groundHeight(x, z) - 0.25, z);
+    const through = base.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.5, 5, (rnd() - 0.5) * 0.4));
+    trunks.push({ base, through, radius, colour: pick(['#8f857f', '#a2a396', '#948c86'], rnd), branches: 2, old });
+  }
+  return trunks;
+}
+
+/** Undergrowth behind the shrine: seen from the air or from beside it, not from the steps. */
+function plantBehind({ shrubs, ferns, far, dense }: Undergrowth, trunks: Trunk[]): void {
+  const rnd = seeded(2718);
+  const colour = new THREE.Color();
+  const at = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  const tone = () => colour.setRGB(0.62 + rnd() * 0.3, 0.8 + rnd() * 0.2, 0.62 + rnd() * 0.16);
+  const kinds = ['evergreen', 'fine', 'wheel', 'sasa'] as const;
+  const free = (x: number, z: number) => trunks.every((t) => Math.hypot(t.base.x - x, t.base.z - z) > t.radius + 0.12);
+  for (let z = -1.75; z > -6.6; z -= 0.74) {
+    for (let x = -4.8; x < 4.9; x += 0.86) {
+      const [px, pz] = [x + (rnd() - 0.5) * 0.5, z + (rnd() - 0.5) * 0.4];
+      const r = Math.min(0.5 + rnd() * 0.3, (hiddenBehind(pz) - groundHeight(px, pz)) * 0.62);
+      if (r < 0.2 || !free(px, pz)) continue;
+      const patch = Math.sin(px * 1.1 + 2) + Math.sin(pz * 1.4 - px * 0.5) + rnd() * 0.8;
+      const kind = kinds[Math.min(3, Math.max(0, Math.floor(patch + 1.6)))];
+      shrub(shrubs[kind], px, pz, r, 0, 0.52, Math.round((9 + r * 24) * dense), tone(), rnd);
+      if (rnd() < 0.3) fern(ferns, px + 0.4, groundHeight(px + 0.4, pz), pz, 0.5 + rnd() * 0.25, 10, tone(), rnd);
+    }
+  }
+  for (let i = 0; i < 230; i++) {
+    const x = (rnd() - 0.5) * 26;
+    const z = -6.4 - rnd() * 13;
+    const ground = groundHeight(x, z);
+    // Young trees stand higher the farther back they are.
+    const room = hiddenBehind(z) - ground;
+    const r = 0.6 + rnd() * 0.6;
+    at.set(x, ground + r * 0.3 + rnd() ** 1.6 * Math.max(0, room - r * 1.4), z);
+    size.set(r * 1.25, r * 0.85, r);
+    far.clump(at, size, Math.round((16 + r * 20) * (dense < 1 ? 0.75 : 1)), 0.72, rnd() < 0.5 ? LEAF.shrub : LEAF.canopy, tone().multiplyScalar(0.78), rnd);
+  }
+}
+
 /** Young leaves, most of them catching the sun, read off the picture: x, y, radius (px of 2000),
  *  how much sun, and the distance for those that do not grow on the ground. */
 const SUNLIT: Array<[number, number, number, number, number?]> = [
@@ -324,6 +381,7 @@ function shrub(cards: LeafCards, x: number, z: number, r: number, lift: number, 
     const deep = rnd() < 0.3 ? 0.55 + rnd() * 0.3 : 1;
     const top = r * (0.35 + 0.95 * Math.sqrt(Math.max(0, 1 - d * d * 0.92))) * deep;
     at.set(x + Math.cos(a) * d * r, ground + top - shoot * 0.55, z + Math.sin(a) * d * r);
+    if (nearLantern(at.x, at.z, 0.42)) continue;
     grow.set(Math.cos(a) * d * 0.95 + (rnd() - 0.5) * 0.4, 1.05 - d * 0.45, Math.sin(a) * d * 0.95 + (rnd() - 0.5) * 0.4);
     n.set(Math.cos(a) * d, 0.75, Math.sin(a) * d).normalize();
     c.copy(colour).multiplyScalar((deep < 1 ? 0.42 : 0.72 + 0.28 * (1 - d)) * (0.8 + rnd() * 0.4));
@@ -336,6 +394,7 @@ const inOldTree = (x: number, z: number) => OLD_TREES.some(([tx, tz, r]) => Math
 
 /** A fern: a ring of fronds from one crown, the young ones upright in its middle. */
 function fern(cards: LeafCards, x: number, y: number, z: number, size: number, fronds: number, colour: THREE.Color, rnd: Rnd): void {
+  if (nearLantern(x, z, 0.4)) return;
   const at = new THREE.Vector3();
   const c = new THREE.Color();
   for (let i = 0; i < fronds; i++) {
@@ -536,7 +595,7 @@ function buildFalling(rnd: Rnd, grid: HeightGrid, count: number): THREE.Instance
   return mesh;
 }
 
-export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: boolean): { object: THREE.Group; pillars: Pillar[] } {
+export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: boolean): { object: THREE.Group; pillars: Pillar[]; lanterns: THREE.Object3D; drips: THREE.Object3D } {
   const group = new THREE.Group();
   const rnd = seeded(20261231);
   const add = (mesh: THREE.Object3D, casts = true) => {
@@ -551,7 +610,8 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
   const grid = new HeightGrid(-5, -3, 5, 14, (x, z) => groundHeight(x, z) - 0.1);
   for (const s of stones) grid.add(s);
   const white = (g: THREE.BufferGeometry) => tint(g, '#ffffff');
-  add(new THREE.Mesh(merge(stones.map((g) => white(grid.bake(g)))), earthMaterial(baker.rock(), 'stone')));
+  const rock = earthMaterial(baker.rock(), 'stone');
+  add(new THREE.Mesh(merge(stones.map((g) => white(grid.bake(g)))), rock));
   const floor = earthMaterial(baker.litter(), 'floor');
   add(new THREE.Mesh(white(grid.bake(buildFloor(64, 130, 0, 0.13))), floor));
 
@@ -561,7 +621,8 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
   // A slender tree gives way where an old one stands.
   const slender = pictureTrunks().filter((t) => old.every((o) => Math.hypot(t.base.x - o.base.x, t.base.z - o.base.z) > o.radius + t.radius + 0.25));
   const framed = [...slender, ...old];
-  const trunks = [...framed, ...wildTrunks(framed, rnd)];
+  const around = [...framed, ...wildTrunks(framed, rnd)];
+  const trunks = [...around, ...backTrees(around)];
   const boughs: Bough[] = [];
   const shapes = trunks.map((t) => trunkGeometry(t, rnd, boughs));
   const bark = timberMaterial(baker.bark(), 'bark');
@@ -579,6 +640,7 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
   };
   plantBushes(low, rnd);
   plantSunlit(low, rnd);
+  plantBehind(low, trunks);
   for (const kind of Object.keys(SHRUBS) as Shrub[]) add(low.shrubs[kind].build(near, SHRUBS[kind]()));
   add(low.ferns.build(near, frond()));
   add(low.far.build(look));
@@ -589,5 +651,9 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
   add(buildFallen(rnd, grid, fallenMaterial()), false);
   add(buildFalling(rnd, grid, phone ? 100 : 190), false);
   const pillars = trunks.map((t) => ({ base: t.base.toArray(), through: t.through.toArray(), radius: t.radius }));
-  return { object: group, pillars };
+  const height = (x: number, z: number) => grid.height(x, z);
+  const lanterns = buildLanterns(rock, height);
+  const drips = buildDrips(height);
+  group.add(lanterns, drips);
+  return { object: group, pillars, lanterns, drips };
 }

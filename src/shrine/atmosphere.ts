@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EFFECTS_GLSL, effectUniforms } from './effects';
 import { HOME, OPENING, fromPicture, seeded } from './layout';
 import { shared } from './materials';
 import type { Mood } from './times';
@@ -25,7 +26,7 @@ export class Backdrop {
     const g = new THREE.SphereGeometry(45, 48, 32).rotateY(Math.PI / 2);
     const paint = (overhead: THREE.IUniform) =>
       new THREE.ShaderMaterial({
-        uniforms: { ...this.uniforms, uOverhead: overhead },
+        uniforms: { ...shared, ...effectUniforms, ...this.uniforms, uOverhead: overhead },
         side: THREE.BackSide,
         depthWrite: false,
         vertexShader: `varying vec2 vUv; varying vec3 vDir;
@@ -38,6 +39,9 @@ export class Backdrop {
           uniform vec3 uOverhead;
           uniform float uRise;
           uniform float uOpening;
+          uniform float uTime;
+          uniform vec3 uSunDir;
+          ${EFFECTS_GLSL}
           varying vec2 vUv;
           varying vec3 vDir;
           void main() {
@@ -51,6 +55,8 @@ export class Backdrop {
             // Low light spills around the opening, through the leaves that frame it.
             float near = max(0.0, dot(dir, normalize(vec3(0.0, uOpening, -1.0))));
             c += uGlow * (pow(near, 60.0) * 0.8 + pow(near, 9.0) * 0.25) * (0.45 + 0.9 * min(1.0, grey));
+            float open = sunThrough(vec3(dir.x * 6.0, 0.0, -4.0));
+            c *= mix(0.62, 1.06, open);
             c *= 1.0 + uOverhead * smoothstep(0.42, 0.8, dir.y);
             gl_FragColor = vec4(c, 1.0);
           }`,
@@ -63,12 +69,16 @@ export class Backdrop {
     this.moon = new THREE.Mesh(
       new THREE.PlaneGeometry(12, 12),
       new THREE.ShaderMaterial({
+        uniforms: { ...shared, ...effectUniforms },
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: /* glsl */ `
           varying vec2 vP;
+          uniform float uTime;
+          uniform vec3 uSunDir;
+          ${EFFECTS_GLSL}
           float spot(vec2 at, float r) { return 1.0 - smoothstep(r * 0.3, r, length(vP - at)); }
           void main() {
             float r = length(vP);
@@ -77,7 +87,7 @@ export class Backdrop {
             float halo = exp(-r * 0.95) * 0.2 + exp(-r * r * 0.09) * 0.05;
             float edge = 1.0 - smoothstep(4.0, 6.0, r);
             vec3 c = vec3(0.92, 0.95, 1.0) * disc * (0.72 - 0.34 * min(1.0, seas)) + vec3(0.42, 0.6, 1.0) * halo * edge;
-            gl_FragColor = vec4(c, 1.0);
+            gl_FragColor = vec4(c * mix(0.25, 1.05, sunThrough(vec3(vP.x * 0.8, 0.0, -4.0))), 1.0);
           }`,
       }),
     );
