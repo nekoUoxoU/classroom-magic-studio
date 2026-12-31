@@ -476,6 +476,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     extinguishDurationSec: 0.18,
     smokeDensity: 1.0,
     smokeDurationSec: 5.6,
+    smokeRiseCm: 30,
   },
   magic: {
     paperTextureUrl: null,

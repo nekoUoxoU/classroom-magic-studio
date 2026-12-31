@@ -21,6 +21,7 @@ test('default candle settings initialize with 4 lit candles and crisp ignite/ext
   assert.equal(c.extinguishDurationSec, 0.18);
   assert.equal(c.smokeDensity, 1.0);
   assert.equal(c.smokeDurationSec, 5.6);
+  assert.equal(c.smokeRiseCm, 30);
 });
 
 test('clampCandleSettings synchronizes lit and individualLit cleanly', () => {
@@ -38,12 +39,14 @@ test('clampCandleSettings synchronizes lit and individualLit cleanly', () => {
     extinguishDurationSec: 0.01,
     smokeDurationSec: 12.0,
     smokeDensity: -1,
+    smokeRiseCm: 200,
     flameScale: 3.0,
   });
   assert.equal(clamped.igniteDurationSec, 1.8);
   assert.equal(clamped.extinguishDurationSec, 0.1);
   assert.equal(clamped.smokeDurationSec, 10.0);
   assert.equal(clamped.smokeDensity, 0.1);
+  assert.equal(clamped.smokeRiseCm, 60);
   assert.equal(clamped.flameScale, 1.5);
 });
 
