@@ -132,8 +132,13 @@ export function buildHokora(materials: { wood: THREE.Material; copper: THREE.Mat
   pendant.quadraticCurveTo(0.04, -0.075, 0.1, -0.07);
   pendant.quadraticCurveTo(0.18, -0.05, 0.15, 0.03);
   pendant.quadraticCurveTo(0, 0.075, -0.15, 0.03);
-  for (const [x, y] of [[-0.07, -0.012], [0, 0.005], [0.07, -0.012]]) {
-    pendant.holes.push(new THREE.Path().absellipse(x, y, 0.015, 0.017, 0, Math.PI * 2, true));
+  // Three oval openings, the outer two leaning towards the middle.
+  const ovals: Array<[number, number, number, number, number]> = [[-0.083, -0.008, 0.025, 0.041, -0.75], [0, -0.01, 0.023, 0.031, 0], [0.083, -0.008, 0.025, 0.041, 0.75]];
+  for (const [x, y, w, h, turn] of ovals) {
+    pendant.holes.push(new THREE.Path().absellipse(x, y, w, h, 0, Math.PI * 2, true, turn));
+    // It is dark inside.
+    const inside = new THREE.ShapeGeometry(new THREE.Shape().absellipse(x, y, w + 0.004, h + 0.004, 0, Math.PI * 2, false, turn), 24).toNonIndexed();
+    wood.push(tint(grainUv(inside.translate(0, 1.16, front + 0.238), 0), '#1c1917'));
   }
   const carved = new THREE.ExtrudeGeometry(pendant, { depth: 0.022, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 16 });
   wood.push(tint(grainUv(carved.translate(0, 1.16, front + 0.235), 0), BARGE));
