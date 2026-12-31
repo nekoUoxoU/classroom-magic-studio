@@ -1187,7 +1187,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <ToggleRow
                 id="toggle-curtain-wind"
                 label="風で揺らす"
-                description="窓の開閉量に応じて揺れの強さが連動します"
+                description="窓の開閉量に応じて揺れの強さが連動します。花瓶に挿した花も一緒に揺れます"
                 checked={state.curtainWind.enabled}
                 onChange={(v) => onUpdateCurtainWind({ enabled: v })}
               />
