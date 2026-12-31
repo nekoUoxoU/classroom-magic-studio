@@ -214,6 +214,8 @@ interface AnimationOverlay {
   ceilingOn: boolean;
   /** Lightning comes from the timeline only, never at random. */
   scriptedThunder: boolean;
+  /** The route says whether the circle is there: shown even while its tab has it switched off. */
+  circleChosen: boolean;
 }
 
 /** Zoom speed of the held ↑ / ↓ key, in wheel notches per second, and how softly it starts. */
@@ -2747,6 +2749,7 @@ export class StudioEngine {
       ...state,
       candles: { ...state.candles, individualLit: [...o.individualLit] },
       lighting: { ...state.lighting, ceilingLightsOn: o.ceilingOn },
+      magic: o.circleChosen ? { ...state.magic, visible: true } : state.magic,
       weather: o.scriptedThunder ? { ...resolveWeather(state.weather), type: 'thunder' } : state.weather,
     };
   }
@@ -2773,6 +2776,7 @@ export class StudioEngine {
         individualLit: lit === null ? [...user.candles.individualLit] : [lit, lit, lit, lit],
         ceilingOn: start.ceilingOn ?? user.lighting.ceilingLightsOn,
         scriptedThunder: usesThunder,
+        circleChosen: start.circleChosen,
       };
       const random = seededRandom(ANIMATION_SEED);
       this.animationRandom = random;
