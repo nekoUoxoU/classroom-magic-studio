@@ -80,9 +80,9 @@ test('saved placements survive a reload; broken ones and deleted models are drop
     visible: true,
   };
   const placed = [vase, { ...vase, id: 'i2', assetId: 'gone' }, { ...vase, id: 'i3', transform: { scale: 1 } }, null];
-  assert.deepEqual(sanitizeModelChoice({ placed, placedVersion: 5 }, (id) => id === 'a').placed, [vase]);
+  assert.deepEqual(sanitizeModelChoice({ placed, placedVersion: 6 }, (id) => id === 'a').placed, [vase]);
   const adjusted = { ...vase, initialTransform: { ...vase.transform, scale: 2 } };
-  const keep = (i: unknown) => sanitizeModelChoice({ placed: [i], placedVersion: 5 }, () => true).placed;
+  const keep = (i: unknown) => sanitizeModelChoice({ placed: [i], placedVersion: 6 }, () => true).placed;
   assert.deepEqual(keep(adjusted), [adjusted]);
   assert.deepEqual(keep({ ...vase, initialTransform: { scale: 1 } }), [vase]);
   // Saved before shelf decorations were enlarged.
@@ -92,7 +92,7 @@ test('saved placements survive a reload; broken ones and deleted models are drop
   assert.deepEqual([moved.position, moved.scale], [[-3.7, 1.053, 6.2], 1]);
 });
 
-test('flowers saved before they were enlarged become three times as large, hand-set sizes stay', () => {
+test('flowers saved in a former standard size get the new one, hand-set sizes stay', () => {
   const flower = (scale: number) => ({
     id: `f${scale}`,
     assetId: 'a',
@@ -102,6 +102,8 @@ test('flowers saved before they were enlarged become three times as large, hand-
     visible: true,
   });
   const got = sanitizeModelChoice({ placed: [flower(1.5), flower(2)], placedVersion: 3 }, () => true).placed;
-  assert.deepEqual(got.map((i) => i.transform.scale), [4.5, 2]);
-  assert.deepEqual(got.map((i) => i.initialTransform?.scale), [4.5, 4.5]);
+  assert.deepEqual(got.map((i) => i.transform.scale), [3.8, 2]);
+  assert.deepEqual(got.map((i) => i.initialTransform?.scale), [3.8, 3.8]);
+  const later = sanitizeModelChoice({ placed: [flower(4.5), flower(2)], placedVersion: 5 }, () => true).placed;
+  assert.deepEqual(later.map((i) => i.transform.scale), [3.8, 2]);
 });

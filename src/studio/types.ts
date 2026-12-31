@@ -79,6 +79,8 @@ export interface AssetTransform {
   scale: number;
   /** Plants in a vase: how far the blossom nods towards the model's +X (degrees). Missing = cannot. */
   droopDeg?: number;
+  /** Plants in a vase: soft light on the plant alone (0-1). Goes along with droopDeg. */
+  flowerLight?: number;
 }
 
 export interface PlacedAssetInstance {

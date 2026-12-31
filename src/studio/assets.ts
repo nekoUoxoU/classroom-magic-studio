@@ -265,6 +265,8 @@ export function createPlacedInstance(
 /** Nod of a flower on the back shelf: the blossom faces the middle of the classroom. */
 export const DEFAULT_DROOP_DEG = 50;
 export const MAX_DROOP_DEG = 90;
+/** Light on a flower alone: enough to show its colour where the morning sun does not reach. */
+export const DEFAULT_FLOWER_LIGHT = 0.35;
 
 /** Top of the student lockers along the back wall (metres). */
 export const REAR_SHELF = {
@@ -279,10 +281,17 @@ export const REAR_SHELF = {
   spotsX: [-3.7, -3.1, -1.85, -1.3, -0.75],
 } as const;
 
+/** The places on the shelf a decoration can be moved to with one press. */
+export const REAR_SHELF_POSITIONS = [
+  { id: 1, label: 'ポジション1', desc: '窓側の端', x: REAR_SHELF.spotsX[0] },
+  // Bare wall between the open shelf and the cork board, between the ball and the tray on the shelf.
+  { id: 2, label: 'ポジション2', desc: '棚と掲示板の間', x: 0.96 },
+] as const;
+
 /** Decorations look tiny from the middle of the room at real size, so they stand on the shelf larger. */
 export const REAR_SHELF_ENLARGE = 1.5;
-/** Flowers in a vase are the eye-catcher of the shelf: a 18 cm model stands about 80 cm tall. */
-export const REAR_SHELF_FLOWER_SCALE = 4.5;
+/** Flowers in a vase are the eye-catcher of the shelf: a 18 cm model stands about 70 cm tall. */
+export const REAR_SHELF_FLOWER_SCALE = 3.8;
 const REAR_SHELF_FLOWER_MAX_SIZE = 0.9;
 
 /** The blossom may lean out over the front of the shelf, so only the overall size is limited. */
@@ -305,6 +314,21 @@ export function isOnRearShelf({ zone, transform: { position } }: PlacedAssetInst
   );
 }
 
+/** Whether the model stands at this x on the shelf, or close enough to be in the way of another one. */
+export function isAtRearShelfX(inst: PlacedAssetInstance, x: number, reach = 0.02): boolean {
+  return isOnRearShelf(inst) && Math.abs(inst.transform.position[0] - x) < reach;
+}
+
+/** Moves a placed model along the shelf. Its size, turn and droop stay, and the position sliders reset to the new place. */
+export function moveToRearShelfX(inst: PlacedAssetInstance, x: number): PlacedAssetInstance {
+  const position: AssetTransform['position'] = [x, REAR_SHELF.topY, REAR_SHELF.centerZ];
+  return {
+    ...inst,
+    transform: { ...inst.transform, position },
+    initialTransform: { ...(inst.initialTransform ?? inst.transform), position },
+  };
+}
+
 /** Stands a model on the shelf at the back of the classroom, on the first spot nothing placed is using. */
 export function createRearShelfInstance(
   asset: ImportedAssetMeta,
@@ -322,7 +346,7 @@ export function createRearShelfInstance(
       position: [Number(x.toFixed(3)), REAR_SHELF.topY, REAR_SHELF.centerZ],
       rotationDeg: [0, REAR_SHELF.yawDeg, 0],
       scale: canDroop ? computeShelfFlowerScale(asset.stats.dimensions) : computeRearShelfScale(asset.stats.dimensions),
-      ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG }),
+      ...(canDroop && { droopDeg: DEFAULT_DROOP_DEG, flowerLight: DEFAULT_FLOWER_LIGHT }),
     },
   };
 }
@@ -356,7 +380,11 @@ export function clampTransform(t: AssetTransform, zone: AssetZone = 'interior'):
       clamp(t.rotationDeg[2], -180, 180),
     ],
     scale: clamp(t.scale, 0.02, 8.0),
-    ...(typeof t.droopDeg === 'number' && { droopDeg: clamp(t.droopDeg, 0, MAX_DROOP_DEG) }),
+    ...(typeof t.droopDeg === 'number' && {
+      droopDeg: clamp(t.droopDeg, 0, MAX_DROOP_DEG),
+      // Flowers saved before there was a light get the usual one.
+      flowerLight: clamp(typeof t.flowerLight === 'number' ? t.flowerLight : DEFAULT_FLOWER_LIGHT, 0, 1),
+    }),
   };
 }
 

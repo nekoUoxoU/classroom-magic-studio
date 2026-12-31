@@ -11,6 +11,7 @@ import { clampMagicSettings } from './magic';
 import { sanitizePosterSettings, resolvePosterSettings } from './posters/settings';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_PRESETS } from './presets';
 import { sanitizeRitualPropsDesk } from './ritualProps';
+import { sanitizeRouteModels, type RouteModels } from './routeModels';
 import { clampSchoolPropsSettings } from './schoolProps';
 import { clampSkyboxSettings } from './skybox';
 import type {
@@ -38,6 +39,8 @@ export interface RouteScene
   posters: PlacedPoster[];
   weather: WeatherSettings;
   candleSequence: CandleSequenceSettings;
+  /** Imported models. Missing (routes saved before they were kept) = they stay as they are. */
+  models?: RouteModels;
 }
 
 // ---------------------------------------------------------------- pictures
@@ -136,6 +139,8 @@ export function sanitizeRouteScene(raw: unknown): RouteScene | null {
   const { resolutionTier: _r, ...skybox } = clampSkyboxSettings(m.skybox, {});
   const { mode: _m, fov: _f, damping: _d, activeBookmarkId: _b, ...camera } = m.camera;
   // Only pictures of this browser: a pasted text must not make the page load something else.
+  const { models: rawModels, shelf } = raw as Record<string, unknown>;
+  const models = sanitizeRouteModels(rawModels, shelf);
   const own = (url: string | null) => (isImageRef(url) ? url : null);
   return {
     scene: { ...m.scene, ritualPropsDesk: sanitizeRitualPropsDesk(m.scene.ritualPropsDesk) },
@@ -156,13 +161,18 @@ export function sanitizeRouteScene(raw: unknown): RouteScene | null {
     posters: sanitizePosterSettings({ items: (raw as Record<string, unknown>).posters }).items,
     weather: resolveWeather(m.weather),
     candleSequence: clampCandleSequenceSettings(m.candleSequence, {}),
+    ...(models && { models }),
   };
 }
 
 // ---------------------------------------------------------------- saving and calling up
 
 /** The settings of the studio as they are now, in the form a route keeps them. */
-export function captureRouteScene(state: StudioState, candleSequence: CandleSequenceSettings): RouteScene {
+export function captureRouteScene(
+  state: StudioState,
+  candleSequence: CandleSequenceSettings,
+  models?: RouteModels,
+): RouteScene {
   const { magic } = state;
   return sanitizeRouteScene({
     ...state,
@@ -173,6 +183,7 @@ export function captureRouteScene(state: StudioState, candleSequence: CandleSequ
     },
     posters: resolvePosterSettings(state.posters).items,
     candleSequence,
+    models,
   })!;
 }
 
@@ -182,7 +193,7 @@ export function applyRouteScene(
   saved: RouteScene,
   pictures: ReadonlyMap<string, string>,
 ): StudioState {
-  const { candleSequence: _c, posters, camera, lighting, skybox, magic, ...rest } = saved;
+  const { candleSequence: _c, models: _m, posters, camera, lighting, skybox, magic, ...rest } = saved;
   const picture = (ref: string | null, name: string | null) => {
     const url = (ref && pictures.get(ref)) ?? null;
     return { url, name: url && name };
@@ -206,4 +217,8 @@ export function applyRouteScene(
   };
 }
 
-export const sameRouteScene = (a: RouteScene, b: RouteScene): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** The settings only; see sameRouteModels for the models. */
+export function sameRouteScene(a: RouteScene, b: RouteScene): boolean {
+  const text = (s: RouteScene) => JSON.stringify({ ...s, models: undefined });
+  return text(a) === text(b);
+}

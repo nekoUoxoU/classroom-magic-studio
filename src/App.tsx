@@ -15,6 +15,15 @@ import { CameraAiSection } from './components/CameraAiSection';
 import { useCameraAi } from './components/useCameraAi';
 import { RouteSceneSection } from './components/RouteSceneSection';
 import { useRouteScene } from './components/useRouteScene';
+import {
+  captureRouteModels,
+  findRouteModels,
+  placeRouteModels,
+  sameRouteModels,
+  withRouteTweaks,
+  type RouteModels,
+  type RouteSlotModel,
+} from './studio/routeModels';
 import { useCameraAnimations } from './components/useCameraAnimations';
 import { useStudioShortcuts } from './components/useStudioShortcuts';
 import {
@@ -44,7 +53,9 @@ import {
   createPlacedInstance,
   createRearShelfInstance,
   DEFAULT_DROOP_DEG,
+  DEFAULT_FLOWER_LIGHT,
   isOnRearShelf,
+  moveToRearShelfX,
 } from './studio/assets';
 import {
   activeSlotAdjustments,
@@ -893,6 +904,10 @@ export default function App() {
     [],
   );
 
+  const handleMoveInstanceOnShelf = useCallback((instanceId: string, x: number) => {
+    setPlacedInstances((prev) => prev.map((i) => (i.id === instanceId ? moveToRearShelfX(i, x) : i)));
+  }, []);
+
   const handleToggleInstanceVisibility = useCallback((instanceId: string) => {
     setPlacedInstances((prev) =>
       prev.map((inst) =>
@@ -981,7 +996,7 @@ export default function App() {
         .map((i) =>
           // Flowers put on the shelf before they could nod.
           i.transform.droopDeg === undefined && isOnRearShelf(i) && engineApiRef.current?.canDroop(i.assetId)
-            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG } }
+            ? { ...i, transform: { ...i.transform, droopDeg: DEFAULT_DROOP_DEG, flowerLight: DEFAULT_FLOWER_LIGHT } }
             : i,
         )
         // Saved before the initial values were kept: count from how it stands now.
@@ -1002,7 +1017,7 @@ export default function App() {
           tweaks: modelTweaks,
           exteriorBuilding: exteriorBuildingSettings,
           placed: placedInstances,
-          placedVersion: 5,
+          placedVersion: 6,
         },
         (id) => assets.some((a) => a.id === id),
       ),
@@ -1248,13 +1263,55 @@ export default function App() {
     api?.playAnimation();
   }, []);
 
+  const routeModels = useMemo(
+    () => (modelsRestored ? captureRouteModels(slotReplacements, modelTweaks, placedInstances, assets) : undefined),
+    [modelsRestored, slotReplacements, modelTweaks, placedInstances, assets],
+  );
+  const applyRouteModels = async (wanted: RouteModels, isLatest: () => boolean) => {
+    const known = findRouteModels(wanted, assets, placedInstances);
+    const readable = await Promise.all(known.map((m) => m && ensureModelLoaded(m)));
+    if (!isLatest()) return;
+    const found = known.map((m, i) => (readable[i] ? m : null));
+    const materials = new Map(found.flatMap((m, i) => (m && wanted.used[i].material ? [[m.id, wanted.used[i].material]] : [])));
+    materials.forEach((material, id) => engineApiRef.current?.updateAssetMaterial(id, material));
+    setAssets((prev) => prev.map((a) => (materials.has(a.id) ? { ...a, materialOverride: materials.get(a.id)! } : a)));
+    setModelTweaks((prev) => withRouteTweaks(prev, wanted, found));
+    for (const [slot, saved] of Object.entries(wanted.slots ?? {}) as Array<[ReplacementSlot, RouteSlotModel | null]>) {
+      const model = saved && found[saved.model];
+      // An object whose model is not in this browser stays as it is.
+      if (!saved || model) void pickSlotModel(slot, model);
+    }
+    setPlacedInstances((prev) => placeRouteModels(prev, wanted, found));
+    const missing = wanted.used.filter((_, i) => !found[i]).map((m) => m.name);
+    if (missing.length > 0) {
+      setNotice(
+        `このルートのモデル「${missing.join('」「')}」がこのブラウザに無いため、表示できません。ASSET MANAGER で読み込んでから、ルートの設定を呼び出してください。`,
+      );
+    }
+  };
+  /** Waits until the models of this browser are there. */
+  const [wantedModels, setWantedModels] = useState<RouteModels | null>(null);
+  const modelCallUps = useRef(0);
+  useEffect(() => {
+    if (!wantedModels || !modelsRestored) return;
+    const call = ++modelCallUps.current;
+    setWantedModels(null);
+    void applyRouteModels(wantedModels, () => call === modelCallUps.current);
+  });
+
   const { openingStore, ...routeScene } = useRouteScene({
     store: animationStore,
     state,
     setState,
     candleSequence: candleSequenceSettings,
     setCandleSequence: setCandleSequenceSettings,
-    ready: engineReady && animationTabOpen,
+    models: routeModels,
+    sameModels: useCallback(
+      (saved: RouteModels) => routeModels !== undefined && sameRouteModels(saved, routeModels, assets),
+      [routeModels, assets],
+    ),
+    onModels: setWantedModels,
+    ready: engineReady && animationTabOpen && modelsRestored,
     beforeChange: useCallback(() => {
       handleStopCandleSequence();
       engineApiRef.current?.animation.exitAnimation();
@@ -1627,6 +1684,7 @@ export default function App() {
         onPlaceInstance={handlePlaceInstance}
         onSelectInstance={setSelectedInstanceId}
         onUpdateInstanceTransform={handleUpdateInstanceTransform}
+        onMoveInstanceOnShelf={handleMoveInstanceOnShelf}
         onToggleInstanceVisibility={handleToggleInstanceVisibility}
         onFocusInstance={handleFocusInstance}
         onRemoveInstance={handleRemoveInstance}

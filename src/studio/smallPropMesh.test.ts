@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { setFlowerLight } from '../three/flowerLight';
 import { buildLightProp, droopGeometry, findVaseRim } from '../three/smallPropMesh';
 
 function flowerInVase(): THREE.Group {
@@ -40,4 +41,18 @@ test('the flower nods towards +X while the vase stays put', () => {
   assert.ok(flower.boundingBox!.max.y < 0.18);
   root.getObjectByName('Vase')!.name = 'Cup';
   assert.equal(findVaseRim(root), null);
+});
+
+test('the light on the flower leaves the vase alone and can be changed', () => {
+  const root = flowerInVase();
+  const rim = findVaseRim(root)!;
+  const [vase, flower] = buildLightProp(root)!.parts.map(({ geometry }) => {
+    const bent = droopGeometry(geometry, rim, 60);
+    setFlowerLight(bent, geometry, rim, 0.9);
+    setFlowerLight(bent, geometry, rim, 0.5);
+    assert.equal(geometry.getAttribute('flowerLight'), undefined);
+    return Array.from(bent.getAttribute('flowerLight').array);
+  });
+  assert.ok(vase.every((v) => v === 0));
+  assert.ok(flower.filter((v) => v === 0.5).length > flower.length * 0.8);
 });

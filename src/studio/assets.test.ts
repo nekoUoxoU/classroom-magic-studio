@@ -10,6 +10,9 @@ import {
   computeSlotFitScale,
   createPlacedInstance,
   createRearShelfInstance,
+  isAtRearShelfX,
+  moveToRearShelfX,
+  REAR_SHELF_POSITIONS,
   REAR_SHELF,
   REAR_SHELF_ENLARGE,
   detectModelFormat,
@@ -117,10 +120,23 @@ test('createRearShelfInstance enlarges a vase and uses the next free spot', () =
   assert.equal(placed[0].transform.scale, REAR_SHELF_ENLARGE);
   assert.deepEqual(placed[0].transform.rotationDeg, [0, 90, 0]);
   assert.deepEqual(clampTransform(placed[0].transform), placed[0].transform);
-  assert.equal(createRearShelfInstance(vase, [], true).transform.scale, 4.5);
+  assert.equal(createRearShelfInstance(vase, [], true).transform.scale, 3.8);
   placed.push(createRearShelfInstance(vase, placed));
   assert.equal(placed[1].transform.position[0], REAR_SHELF.spotsX[1]);
   // A desk-sized model is made small enough for the shelf.
   const desk = createRearShelfInstance(SAMPLE_ASSET, placed);
   assert.ok(SAMPLE_ASSET.stats.dimensions[0] * desk.transform.scale <= REAR_SHELF.depth);
+});
+
+test('moveToRearShelfX changes only the place, for the reset values too', () => {
+  const made = createRearShelfInstance({ ...SAMPLE_ASSET, stats: { ...SAMPLE_ASSET.stats, dimensions: [0.08, 0.18, 0.09] } }, [], true);
+  const flower = { ...made, initialTransform: made.transform, transform: { ...made.transform, scale: 3 } };
+  const [first, second] = REAR_SHELF_POSITIONS;
+  assert.ok(isAtRearShelfX(flower, first.x));
+  const moved = moveToRearShelfX(flower, second.x);
+  assert.ok(isAtRearShelfX(moved, second.x) && !isAtRearShelfX(moved, first.x));
+  assert.deepEqual(moved.transform, { ...flower.transform, position: [second.x, REAR_SHELF.topY, REAR_SHELF.centerZ] });
+  assert.equal(moved.initialTransform?.scale, made.transform.scale);
+  assert.deepEqual(moved.initialTransform?.position, moved.transform.position);
+  assert.deepEqual(moveToRearShelfX(moved, first.x), flower);
 });
