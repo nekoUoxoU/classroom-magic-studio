@@ -7,7 +7,12 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { buildForest } from './forest';
 import { HOME, fovFor, keepInForest, surfaceHeight } from './layout';
+import { readFocus } from './focus';
+import { CINEMA_START, GradePass, LensPass, cinemaFrom } from './lens';
 import { setMood, shared } from './materials';
+import type { Moment, Stage } from './stage';
+import { LiveFocus } from '../studio/cinemaFocus';
+import type { CinemaCamera } from '../studio/cinematic';
 import { leafAtlas } from './paint';
 import { ShaftPass } from './shafts';
 import { SurfaceBaker } from './surfaces';
@@ -18,6 +23,60 @@ import { TIMES, TIME_ORDER, timeFrom, type TimeId } from './times';
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const view = byId('view');
 const hint = byId('hint');
+
+/** Films start this far on the wind's clock, right as a gust comes up (see WIND in materials.ts). */
+const FILM_CLOCK = 96;
+
+const CINEMA_KEY = 'kofune-shrine-cinema';
+
+/** The cinema camera's switch and sliders. Off at first on phones, where it costs too much. */
+function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void } {
+  const start = { ...CINEMA_START, enabled: !phone };
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(window.localStorage.getItem(CINEMA_KEY) ?? 'null');
+  } catch {
+    // Unreadable: starts afresh.
+  }
+  const cinema: CinemaCamera & { onChange?: () => void } = cinemaFrom(saved, start);
+  const button = byId('cinema');
+  const panel = byId('cinema-panel');
+  const open = (on: boolean) => {
+    panel.hidden = !on;
+    button.setAttribute('aria-expanded', String(on));
+  };
+  button.addEventListener('click', () => open(panel.hidden !== false));
+  window.addEventListener('keydown', (e) => e.key === 'Escape' && open(false));
+  const fields = [...panel.querySelectorAll('input')];
+  const show = () => {
+    for (const field of fields) {
+      const key = field.name as 'enabled' | 'blur' | 'glow' | 'grain' | 'focus';
+      if (key === 'enabled') field.checked = cinema.enabled;
+      else if (key === 'focus') field.checked = cinema.focus === 'center';
+      else {
+        field.value = String(Math.round(cinema[key] * 100));
+        field.nextElementSibling!.textContent = `${field.value}%`;
+      }
+      if (key !== 'enabled') field.disabled = !cinema.enabled;
+    }
+  };
+  panel.addEventListener('input', (e) => {
+    const field = e.target as HTMLInputElement;
+    const change =
+      field.name === 'focus' ? { focus: field.checked ? 'center' : 'auto' } : { [field.name]: field.type === 'checkbox' ? field.checked : Number(field.value) / 100 };
+    Object.assign(cinema, change);
+    show();
+    cinema.onChange?.();
+    try {
+      const { enabled, blur, glow, grain, focus } = cinema;
+      window.localStorage.setItem(CINEMA_KEY, JSON.stringify({ enabled, blur, glow, grain, focus }));
+    } catch {
+      // Works all the same, it is just not remembered.
+    }
+  });
+  show();
+  return cinema;
+}
 
 const TIME_KEY = 'kofune-shrine-time';
 
@@ -31,7 +90,7 @@ function savedTime(): TimeId | null {
 
 function start(): void {
   // Phones get smaller textures and shadows, and no more pixels than they can show smoothly.
-  const phone = Math.min(window.screen.width, window.screen.height) <= 820;
+  const phone = window.matchMedia('(pointer: coarse)').matches && Math.min(window.screen.width, window.screen.height) <= 820;
   // The picture goes through the bloom's own smoothed buffer, so the canvas needs no smoothing.
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -45,10 +104,11 @@ function start(): void {
   const camera = new THREE.PerspectiveCamera(HOME.fov, 1, 0.1, 100);
   const nearLeaves = new NearLeaves();
   const backdrop = new Backdrop();
-  const motes = buildMotes(() => renderer.getPixelRatio());
+  const motes = buildMotes();
   const baker = new SurfaceBaker(renderer, phone ? 512 : 1024);
   shared.uCookie.value = baker.cookie();
-  scene.add(backdrop.object, buildForest(baker, leafAtlas(phone ? 512 : 1024), phone), motes.object, nearLeaves.object);
+  const forest = buildForest(baker, leafAtlas(phone ? 512 : 1024), phone);
+  scene.add(backdrop.object, forest.object, motes.object, nearLeaves.object);
   baker.dispose();
 
   const sun = new THREE.DirectionalLight();
@@ -74,9 +134,15 @@ function start(): void {
   composer.addPass(new RenderPass(scene, camera));
   const shafts = new ShaftPass(camera);
   composer.addPass(shafts);
+  const lens = new LensPass(camera, () => shafts.depth!);
+  composer.addPass(lens);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.7, 1.0);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
+  const grade = new GradePass();
+  composer.addPass(grade);
+  const cinema = cinemaControls(phone);
+  const liveFocus = new LiveFocus();
 
   const surroundings = new THREE.PMREMGenerator(renderer);
   let around: THREE.WebGLRenderTarget | null = null;
@@ -88,7 +154,7 @@ function start(): void {
     nearLeaves.setMood(mood);
     shafts.setMood(mood);
     renderer.toneMappingExposure = mood.exposure;
-    bloom.strength = mood.bloom;
+    grade.setMood(mood);
     sun.color.set(mood.sunColour);
     sun.intensity = mood.sunPower;
     sun.position.copy(shared.uSunDir.value).multiplyScalar(22).add(sun.target.position);
@@ -149,13 +215,18 @@ function start(): void {
 
   /** Lowered step by step on machines that cannot keep up. */
   let detail = 1;
+  let recording = false;
   const resize = () => {
-    const width = Math.max(1, view.clientWidth);
-    const height = Math.max(1, view.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.75 : 2) * detail);
+    if (recording) return;
+    sizeTo(Math.max(1, view.clientWidth), Math.max(1, view.clientHeight), Math.min(window.devicePixelRatio, phone ? 1.75 : 2) * detail);
+  };
+  const sizeTo = (width: number, height: number, pixelRatio: number) => {
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
-    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setPixelRatio(pixelRatio);
     composer.setSize(width, height);
+    // Always worked out at one height, so that light bleeds as far in a large film as on a phone.
+    bloom.setSize((900 * width) / height, 900);
     camera.aspect = width / height;
     camera.fov = fovFor(camera.aspect);
     camera.updateProjectionMatrix();
@@ -174,18 +245,26 @@ function start(): void {
 
   // Back to the opening view: glides, and any touch of the picture takes over.
   let returning = false;
-  byId('reset').addEventListener('click', () => (returning = true));
-  controls.addEventListener('start', () => {
+  const grab = () => {
     returning = false;
+    stage.onGrab?.();
+  };
+  byId('reset').addEventListener('click', () => {
+    grab();
+    returning = true;
+  });
+  controls.addEventListener('start', () => {
+    grab();
     hint.classList.add('gone');
   });
 
   const held = new Set<string>();
   window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLElement && e.target.closest('input, select, textarea')) return;
     if (e.ctrlKey || e.metaKey || e.altKey || !/^(Key[WASD]|Shift(Left|Right))$/.test(e.code)) return;
     held.add(e.code);
     if (e.code.startsWith('Key')) {
-      returning = false;
+      grab();
       hint.classList.add('gone');
     }
   });
@@ -234,26 +313,92 @@ function start(): void {
     }
   };
 
+  /** The moment of a camera film that is on show instead of the visitor's own view. */
+  let moment: Moment | null = null;
+  const stage: Stage = {
+    canvas: renderer.domElement,
+    pose: () => ({ position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov }),
+    show: (next) => {
+      if (next) {
+        const { position, target, up, fov } = next.camera;
+        camera.position.set(...position);
+        controls.target.set(...target);
+        camera.up.set(...up);
+        camera.lookAt(controls.target);
+        camera.fov = fov;
+        // The film's own clock: wind, leaves and light are the same each time it runs.
+        shared.uTime.value = FILM_CLOCK + next.time;
+        returning = false;
+        lift = 0;
+      } else if (moment) {
+        camera.up.set(0, 1, 0);
+        camera.fov = fovFor(camera.aspect);
+        liveFocus.reset();
+      }
+      camera.updateProjectionMatrix();
+      moment = next;
+    },
+    readFocus: (eye, target) => readFocus(eye, target, forest.pillars, cinema.focus === 'center'),
+    shape: (aspect) => {
+      view.classList.toggle('framed', aspect !== null);
+      view.style.setProperty('--aspect', String(aspect ?? 1));
+    },
+    onFrame: null,
+    onGrab: null,
+    onLens: null,
+    beginRecording: (size) => {
+      recording = true;
+      const { width, height } = size(renderer.capabilities.maxTextureSize);
+      sizeTo(width, height, 1);
+    },
+    draw: () => draw(0),
+    endRecording: () => {
+      recording = false;
+      last = performance.now();
+      resize();
+    },
+  };
+  cinema.onChange = () => stage.onLens?.();
+
+  const draw = (dt: number) => {
+    const p = camera.position;
+    nearLeaves.update(p, shared.uTime.value);
+    const on = cinema.enabled;
+    lens.enabled = on && cinema.blur > 0.005;
+    if (lens.enabled) {
+      const live = () => stage.readFocus(p.toArray(), controls.target.toArray());
+      lens.set(cinema.blur, moment ? moment.focus : liveFocus.update(dt, live));
+    }
+    bloom.strength = TIMES[time].bloom + (on ? cinema.glow * 0.3 : 0);
+    bloom.threshold = on ? 1 - cinema.glow * 0.1 : 1;
+    grade.enabled = on;
+    grade.set(cinema.grain, shared.uTime.value, renderer.domElement.height);
+    composer.render();
+  };
+
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   let last = performance.now();
   const frame = (now: number) => {
+    if (recording) return;
     frames++;
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+    stage.onFrame?.(Math.min(0.25, Math.max(0, (now - last) / 1000)));
     last = now;
-    shared.uTime.value += dt * (calm.matches ? 0.15 : 1);
-    if (returning) {
-      lift = 0;
-      const k = calm.matches ? 1 : 1 - Math.exp(-4 * dt);
-      camera.position.lerp(home.position, k);
-      controls.target.lerp(home.target, k);
-      returning = camera.position.distanceTo(home.position) + controls.target.distanceTo(home.target) > 0.002;
-    } else {
-      walk(dt);
+    if (!moment) {
+      shared.uTime.value += dt * (calm.matches ? 0.15 : 1);
+      if (returning) {
+        lift = 0;
+        const k = calm.matches ? 1 : 1 - Math.exp(-4 * dt);
+        camera.position.lerp(home.position, k);
+        controls.target.lerp(home.target, k);
+        returning = camera.position.distanceTo(home.position) + controls.target.distanceTo(home.target) > 0.002;
+      } else {
+        walk(dt);
+      }
+      controls.update();
+      keepInside();
     }
-    controls.update();
-    keepInside();
-    nearLeaves.update(camera.position, shared.uTime.value);
-    composer.render();
+    draw(dt);
   };
   renderer.setAnimationLoop(frame);
 
@@ -262,7 +407,7 @@ function start(): void {
   window.setInterval(() => {
     const fps = frames / 2;
     frames = 0;
-    if (document.hidden || fps === 0 || fps > 32 || detail < 0.6) return;
+    if (recording || document.hidden || fps === 0 || fps > 32 || detail < 0.6) return;
     detail *= 0.82;
     resize();
   }, 2000);
@@ -272,7 +417,7 @@ function start(): void {
     const moving = detail;
     detail = 1;
     resize();
-    composer.render();
+    draw(0);
     detail = moving;
     renderer.domElement.toBlob((blob) => {
       resize();
@@ -284,6 +429,32 @@ function start(): void {
       window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }, 'image/png');
   });
+
+  // The film studio is a large part of its own: only loaded when it is wanted.
+  const filmButton = byId<HTMLButtonElement>('film');
+  let closeFilm: (() => void) | null = null;
+  const toggleFilm = async () => {
+    if (closeFilm) {
+      closeFilm();
+      closeFilm = null;
+      document.body.classList.remove('film');
+    } else {
+      filmButton.disabled = true;
+      try {
+        const { openFilmStudio } = await import('./FilmStudio');
+        document.body.classList.add('film');
+        closeFilm = openFilmStudio(byId('studio'), stage, () => void toggleFilm());
+        hint.classList.add('gone');
+      } catch (error) {
+        console.error(error);
+        hint.textContent = 'カメラ動画を読み込めませんでした。ページを開き直してください。';
+        hint.classList.remove('gone');
+      }
+      filmButton.disabled = false;
+    }
+    filmButton.setAttribute('aria-pressed', String(closeFilm !== null));
+  };
+  filmButton.addEventListener('click', () => void toggleFilm());
 
   hint.textContent = window.matchMedia('(pointer: coarse)').matches
     ? '1本指で見回す・2本指で移動とズーム'

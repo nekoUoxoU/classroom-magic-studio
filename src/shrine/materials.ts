@@ -232,13 +232,75 @@ export function fallenMaterial(): THREE.MeshStandardMaterial {
   return inForest(new THREE.MeshStandardMaterial({ roughness: 0.7, side: THREE.DoubleSide }), 'fallen');
 }
 
-const LEAF_VERTEX_HEAD = /* glsl */ `
+/** The wind: a light breeze, and a gust through the trees every 16 s. */
+const WIND = /* glsl */ `
 uniform float uTime;
+const float GUST_EVERY = 16.0;
+float gust(vec3 at) {
+  // It comes from the left and takes a moment to reach the right.
+  float t = mod(uTime - at.x * 0.12 - 1.0, GUST_EVERY);
+  return smoothstep(0.0, 1.6, t) * (1.0 - smoothstep(2.4, 6.0, t));
+}
+`;
+
+const FALLING = /* glsl */ `
+attribute vec4 aLanding;  // where it lands, when in each round it lets go (0..1)
+attribute vec4 aNature;   // size, seconds in the air, phase, character
+mat3 turn(vec3 a, float r) {
+  float c = cos(r), s = sin(r);
+  return mat3(c + a.x * a.x * (1.0 - c), a.x * a.y * (1.0 - c) + a.z * s, a.x * a.z * (1.0 - c) - a.y * s,
+    a.y * a.x * (1.0 - c) - a.z * s, c + a.y * a.y * (1.0 - c), a.y * a.z * (1.0 - c) + a.x * s,
+    a.z * a.x * (1.0 - c) + a.y * s, a.z * a.y * (1.0 - c) - a.x * s, c + a.z * a.z * (1.0 - c));
+}
+/** Sets where the leaf is and how it is turned. */
+void flutter(out vec3 at, out mat3 facing) {
+  float t = mod(uTime / GUST_EVERY - aLanding.w, 1.0) * GUST_EVERY;
+  float left = max(0.0, 1.0 - t / aNature.y);       // of the way down
+  float air = smoothstep(0.0, 0.07, left);
+  float fall = aNature.y - t;
+  at = aLanding.xyz;
+  at.y += left * aNature.y * (0.75 + 0.25 * aNature.w);
+  // Carried along by the wind that shook it loose, less and less as it comes down.
+  at.x -= (0.35 + 1.5 * left) * left * aNature.y * 0.33;
+  at.z -= left * left * (aNature.w - 0.5) * 3.0;
+  // Slides from side to side like a pendulum and rises a little at each turn.
+  float pace = 2.2 + 1.5 * aNature.w;
+  float swing = fall * pace + aNature.z;
+  float reach = (0.16 + 0.16 * fract(aNature.w * 7.0)) * air;
+  vec2 way = vec2(cos(aNature.z), sin(aNature.z));
+  at.xz += way * sin(swing) * reach;
+  at.y += (0.5 + 0.5 * cos(swing * 2.0)) * reach * 0.42;
+  // It leans into each slide; some spin or tumble as they go.
+  float heading = aNature.z + fall * (aNature.w > 0.6 ? 3.4 : 0.5) * step(0.001, left);
+  facing = turn(vec3(-way.y, 0.0, way.x), cos(swing) * 0.95 * air) * turn(vec3(0.0, 1.0, 0.0), heading);
+  if (aNature.w < 0.3) facing = facing * turn(vec3(1.0, 0.0, 0.0), fall * 4.2 * air);
+  // Lies there for a while, then makes room for the next one.
+  float size = aNature.x * (1.0 - smoothstep(GUST_EVERY - 1.2, GUST_EVERY - 0.1, t)) * smoothstep(0.0, 0.25, t);
+  facing *= size;
+}
+`;
+
+/** Leaves on their way down, lit through when they cross the light. */
+export function fallingMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.6, side: THREE.DoubleSide });
+  material.defines = { STANDARD: '', LEAF: '' };
+  return inForest(material, 'falling', (shader) => {
+    shader.vertexShader = `${WIND}${FALLING}\nvarying float vOwn;\n${shader.vertexShader}`
+      .replace('#include <beginnormal_vertex>', 'vec3 leafAt; mat3 leafFacing; flutter(leafAt, leafFacing); vOwn = 0.35; vec3 objectNormal = normalize(leafFacing * normal + vec3(0.0, 1e-5, 0.0));')
+      .replace('#include <begin_vertex>', 'vec3 transformed = leafFacing * position + leafAt;');
+    shader.fragmentShader = `varying float vOwn;\n${shader.fragmentShader}`;
+  });
+}
+
+const LEAF_VERTEX_HEAD = /* glsl */ `
+${WIND}
 attribute vec4 aLeaf;   // which plant, own sunlight, clump normal x, z
 varying float vOwn;
 vec3 sway(vec3 at, float tip) {
-  float gust = sin(uTime * 0.9 + at.x * 0.7 + at.z * 0.5) * 0.6 + sin(uTime * 2.3 + at.x * 2.3 + at.y * 1.7) * 0.4;
-  return vec3(0.028, 0.012, 0.016) * gust * tip;
+  float breeze = sin(uTime * 0.9 + at.x * 0.7 + at.z * 0.5) * 0.6 + sin(uTime * 2.3 + at.x * 2.3 + at.y * 1.7) * 0.4;
+  float strong = gust(at);
+  float shake = strong * (0.7 + 0.5 * sin(uTime * 7.0 + at.x * 5.0 + at.z * 3.0));
+  return (vec3(0.028, 0.012, 0.016) * breeze * (1.0 + strong) + vec3(0.05, -0.012, 0.012) * shake) * tip;
 }
 `;
 const LEAF_UV = /* glsl */ `
@@ -253,17 +315,20 @@ float level = max(0.0, 0.5 * log2(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(te
 sampledDiffuseColor.a *= 1.0 + level * 0.16;
 `;
 
-/** Cards of leaves (instanced): lit like the round clump they belong to. */
-export function foliageMaterial(atlas: THREE.Texture): { material: THREE.Material; depth: THREE.Material } {
+/**
+ * Leaves (instanced). Flat cards are lit like the round clump they belong to; `modelled` ones
+ * mostly by the way each leaf itself is turned.
+ */
+export function foliageMaterial(atlas: THREE.Texture, modelled = false): { material: THREE.Material; depth: THREE.Material } {
   const material = new THREE.MeshStandardMaterial({
     map: atlas,
     alphaTest: 0.5,
     alphaToCoverage: true,
     side: THREE.DoubleSide,
-    roughness: 0.58,
+    roughness: modelled ? 0.62 : 0.58,
   });
   material.defines = { STANDARD: '', LEAF: '' };
-  inForest(material, 'leaf', (shader) => {
+  inForest(material, modelled ? 'blade' : 'leaf', (shader) => {
     shader.vertexShader = LEAF_VERTEX_HEAD + shader.vertexShader
       .replace('#include <uv_vertex>', LEAF_UV)
       .replace(
@@ -271,7 +336,7 @@ export function foliageMaterial(atlas: THREE.Texture): { material: THREE.Materia
         `vec3 cardN = normalize(mat3(instanceMatrix) * objectNormal);
          vec3 clumpN = vec3(aLeaf.z, sqrt(max(0.0, 1.0 - dot(aLeaf.zw, aLeaf.zw))), aLeaf.w);
          cardN *= sign(dot(cardN, clumpN) + 0.0001);
-         vec3 transformedNormal = normalize(mat3(viewMatrix) * mix(clumpN, cardN, 0.45));`,
+         vec3 transformedNormal = normalize(mat3(viewMatrix) * mix(clumpN, cardN, ${modelled ? '0.8' : '0.45'}));`,
       )
       .replace(
         '#include <project_vertex>',
