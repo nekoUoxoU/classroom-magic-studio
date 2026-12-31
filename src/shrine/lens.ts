@@ -9,7 +9,7 @@ import type { Mood } from './times';
 
 /** The cinema camera: lens blur, a glow around bright light, film colours and grain. */
 
-export const CINEMA_START: CinemaCamera = { enabled: true, blur: 0.5, glow: 0.4, grain: 0.3, focus: 'auto' };
+export const CINEMA_START: CinemaCamera = { enabled: true, blur: 0.5, glow: 0.25, grain: 0.3, focus: 'auto' };
 
 /** Reads what the browser remembered; anything odd falls back to the start values. */
 export function cinemaFrom(raw: unknown, start: CinemaCamera): CinemaCamera {

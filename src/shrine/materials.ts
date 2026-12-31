@@ -325,7 +325,7 @@ export function foliageMaterial(atlas: THREE.Texture, modelled = false): { mater
     alphaTest: 0.5,
     alphaToCoverage: true,
     side: THREE.DoubleSide,
-    roughness: modelled ? 0.46 : 0.58,
+    roughness: modelled ? 0.62 : 0.58,
   });
   material.defines = { STANDARD: '', LEAF: '' };
   inForest(material, modelled ? 'blade' : 'leaf', (shader) => {
