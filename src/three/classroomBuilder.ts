@@ -140,6 +140,8 @@ export interface ClassroomRig {
   schoolProps: SchoolPropsRig;
   rearEquipment: RearEquipmentRig;
   corridorWall: CorridorWallRig;
+  /** 深夜「非常灯の緑」: hidden (and out of the shaders) in every other light. */
+  exitGlow: { group: THREE.Group; light: THREE.SpotLight };
   clutter: ClassroomClutterRig;
   chalkboardSlot: SlotAnchor;
   deskSlots: SlotAnchor[];
@@ -472,6 +474,37 @@ export function buildClassroomScene(
       envMapIntensity: 0.85,
     }),
   );
+  // 深夜「非常灯の緑」: the exit sign in the corridor shines through the window of the front door
+  const exitGlowGroup = new THREE.Group();
+  exitGlowGroup.visible = false;
+  const exitLight = new THREE.SpotLight(0x4dffb4, 10, 11, 0.95, 0.7, 1.4);
+  // Behind the wall; the shadow starts inside the room, so the door itself does not block it
+  exitLight.position.set(halfW + 0.3, 2.25, -4.5);
+  exitLight.target.position.set(0, 0, -1.2);
+  exitLight.castShadow = true;
+  exitLight.shadow.mapSize.set(1024, 1024);
+  exitLight.shadow.camera.near = 0.55;
+  exitLight.shadow.bias = -0.001;
+  exitLight.shadow.autoUpdate = false;
+  const exitHalo = new THREE.PointLight(0x4dffb4, 0.7, 3.4, 1.4);
+  exitHalo.position.set(halfW - 0.75, 1.75, -4.4);
+  // The lit pane, just in front of the door leaf (its own glass is inside the leaf): brightest near the sign above
+  const paneGeo = track(new THREE.PlaneGeometry(0.94, 0.96, 1, 4));
+  const paneColors: number[] = [];
+  const paneTop = new THREE.Color(0x4df0a8);
+  for (let i = 0; i < paneGeo.attributes.position.count; i++) {
+    const level = 0.22 + 0.68 * paneGeo.attributes.uv.getY(i) ** 1.6;
+    paneColors.push(paneTop.r * level, paneTop.g * level, paneTop.b * level);
+  }
+  paneGeo.setAttribute('color', new THREE.Float32BufferAttribute(paneColors, 3));
+  const exitPane = new THREE.Mesh(paneGeo, track(new THREE.MeshBasicMaterial({ vertexColors: true })));
+  exitPane.position.set(halfW - 0.067, 1.58, -4.5);
+  exitPane.rotation.y = -Math.PI / 2;
+  exitPane.userData.excludeFromAO = true;
+  exitGlowGroup.add(exitLight, exitLight.target, exitHalo, exitPane);
+  root.add(exitGlowGroup);
+  const exitGlow = { group: exitGlowGroup, light: exitLight };
+
   for (const dz of [-4.5, 4.5]) {
     const doorGroup = new THREE.Group();
     doorGroup.position.set(halfW - 0.02, 0, dz);
@@ -1422,6 +1455,7 @@ export function buildClassroomScene(
     schoolProps,
     rearEquipment,
     corridorWall,
+    exitGlow,
     clutter,
     chalkboardSlot,
     deskSlots,

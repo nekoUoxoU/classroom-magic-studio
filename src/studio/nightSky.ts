@@ -57,4 +57,8 @@ export interface MoonlitSky {
   direction: { x: number; y: number; z: number };
   clouds: boolean;
   stars: boolean;
+  /** 深夜の雰囲気: size (radians), colour and star brightness; missing = as in 夜. */
+  radius?: number;
+  tint?: [number, number, number];
+  starGain?: number;
 }
