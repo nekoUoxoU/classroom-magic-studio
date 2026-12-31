@@ -16,7 +16,6 @@ import { StudioOrbitControls } from './StudioOrbitControls';
 import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
 import { installSmoothShadowFilter } from './smoothShadowFilter';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
   ADJUSTABLE_SLOTS,
@@ -40,9 +39,12 @@ import {
   resolveCameraVignette,
 } from '../studio/presets';
 import { syncCandleSunPenumbra } from './candleSunPenumbra';
+import { moonElevationDeg, type MoonlitSky } from '../studio/nightSky';
+import { createRoomReflections } from './roomReflections';
 import { floorSunUniforms } from './floorSunSheen';
 import { candleSmokeFrame, candleSmokeLook } from '../studio/candleSmokeLook';
-import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
+import { resolveMidnightStyle } from '../studio/midnight';
+import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, resolveNightStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
 import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
@@ -128,8 +130,10 @@ import {
 } from '../studio/dynamicResolution';
 import { NO_WALK, walk, walkVelocity, type WalkInput } from '../studio/cameraWalk';
 import { AnimationDirector, type AnimationHost } from '../studio/animationDirector';
+import { FocusTrack, LiveFocus, focusDistanceOf, type FocusReading } from '../studio/cinemaFocus';
 import {
   applyZoomToFov,
+  sampleCamera,
   seededRandom,
   type CameraAnimation,
   type CameraSample,
@@ -152,7 +156,7 @@ import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
 import { loadCandleSmokeTexture, setCandleSmokeRise } from './candleSmoke';
-import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
+import { DESK_WOOD_ROUGHNESS, type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
   createStudioTextures,
@@ -213,6 +217,8 @@ interface AnimationOverlay {
   ceilingOn: boolean;
   /** Lightning comes from the timeline only, never at random. */
   scriptedThunder: boolean;
+  /** The route says whether the circle is there: shown even while its tab has it switched off. */
+  circleChosen: boolean;
 }
 
 /** Zoom speed of the held ↑ / ↓ key, in wheel notches per second, and how softly it starts. */
@@ -222,6 +228,9 @@ const KEY_ZOOM_SMOOTH_SEC = 0.16;
 const KEY_WALK_SMOOTH_SEC = 0.12;
 /** How far ahead of the camera a surface is looked for when moving in (m). */
 const SURFACE_RANGE_M = 4;
+/** The cinema camera focuses no further than this (m). */
+const FOCUS_RANGE_M = 14;
+const FOCUS_CATCH_UP_MS = 8;
 /** Same random numbers for every playback, so a recording matches the preview. */
 const ANIMATION_SEED = 20261223;
 
@@ -232,6 +241,9 @@ const _flashTmp = new THREE.Color();
 const SAUCER_FLOOR_M = 0.0035;
 const SAUCER_FLAT_RADIUS_M = 0.018;
 
+/** Share of the light bouncing around the room that is left with this much 日差し. */
+const cloudyEnv = (sun: number) => 0.6 + 0.4 * sun;
+
 export class StudioEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -241,6 +253,8 @@ export class StudioEngine {
   private mouseOrbit: MouseOrbit;
   private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
+  /** pmremEnv in the colours of the evening styles, made when first needed. */
+  private readonly tintedEnvs = new Map<string, THREE.WebGLRenderTarget>();
   private textures: TextureBundle;
   private classroom: ClassroomRig;
   private exteriorSystem: ExteriorSystem;
@@ -347,7 +361,12 @@ export class StudioEngine {
   private weather: WeatherSettings = resolveWeather(undefined);
   private thunderRt: ThunderRuntime | null = null;
   private thunderLevel = 0;
+  /** 夜の雰囲気: what the sky draws, and the moonlight its clouds let through (1 = all). */
+  private moonlitSky: MoonlitSky | null = null;
+  private moonlight = 1;
   private lightBaseReady = false;
+  /** 日差し the clouds let through, as it is contained in lightBase (1 = all). */
+  private cloudSun = 1;
   private readonly lightBase = {
     sunIntensity: 0,
     sunColor: new THREE.Color(),
@@ -438,11 +457,9 @@ export class StudioEngine {
     this.scene = new THREE.Scene();
 
     // Studio RoomEnvironment reflections (for wood floor, steel desk legs, aluminum frames & glass)
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.pmremEnv = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.pmremEnv = createRoomReflections(this.renderer);
     this.scene.environment = this.pmremEnv.texture;
     this.scene.environmentIntensity = 0.55;
-    pmremGenerator.dispose();
 
     // Fog matched to time-of-day horizon
     const envPreset = getEnvironmentPreset(initialState.environment);
@@ -810,6 +827,19 @@ export class StudioEngine {
     return this.thunderLevel;
   }
 
+  /** Takes the light the clouds keep out from the base lights; the sky's own glow fades less. */
+  private shadeLightBase(): void {
+    const next = this.exteriorSystem.getSunThroughClouds(this.state.exterior);
+    const last = this.cloudSun;
+    if (!this.lightBaseReady || next === last) return;
+    const lb = this.lightBase;
+    lb.sunIntensity *= next / last;
+    lb.fillIntensity *= (0.4 + 0.6 * next) / (0.4 + 0.6 * last);
+    lb.hemiIntensity *= (0.6 + 0.4 * next) / (0.6 + 0.4 * last);
+    lb.envIntensity *= cloudyEnv(next) / cloudyEnv(last);
+    this.cloudSun = next;
+  }
+
   /**
    * Writes the room lights as base + flash. Called every frame; with no flash this writes
    * exactly the base values, so turning thunder off or changing the time of day can never
@@ -817,9 +847,20 @@ export class StudioEngine {
    */
   private applyThunderLight(flashHex: string): void {
     if (!this.lightBaseReady) return;
-    const lb = this.lightBase;
+    const base = this.lightBase;
+    // A cloud in front of the moon takes its light away, and some of the glow of the sky with it
+    const moon = this.moonlight;
+    const lb =
+      moon === 1
+        ? base
+        : {
+            ...base,
+            sunIntensity: base.sunIntensity * moon,
+            fillIntensity: base.fillIntensity * (0.4 + 0.6 * moon),
+            hemiIntensity: base.hemiIntensity * (0.6 + 0.4 * moon),
+          };
     const t = this.weather.thunder;
-    const f = this.thunderLevel * t.intensity * t.roomAmount;
+    const f = this.thunderLevel * t.intensity * t.roomAmount * getCinematicLook(this.state.environment).flashRoomGain;
     if (f <= 0) {
       this.sunLight.intensity = lb.sunIntensity;
       this.sunLight.color.copy(lb.sunColor);
@@ -933,7 +974,19 @@ export class StudioEngine {
   }
 
   public applyState(nextState: StudioState): void {
+    const before = this.userState;
     this.userState = nextState;
+    // Only what can stand in the camera's way or change the focus mode
+    if (
+      nextState.scene !== before.scene ||
+      nextState.schoolProps !== before.schoolProps ||
+      nextState.windows !== before.windows ||
+      nextState.camera !== before.camera ||
+      nextState.magic !== before.magic ||
+      nextState.exterior !== before.exterior
+    ) {
+      this.focusTrack = null;
+    }
     this.applyEffectiveState(this.withOverlay(nextState));
   }
 
@@ -1065,6 +1118,24 @@ export class StudioEngine {
       )
       .normalize();
 
+    const night = resolveNightStyle(nextState.environment);
+    const midnight = resolveMidnightStyle(nextState.environment);
+    if (midnight.moon) {
+      const { sunElevationDeg, sunAzimuthDeg } = nextState.lighting;
+      const { heightShare, radius, tint, stars } = midnight.moon;
+      const [x, y, z] = computeSunPosition(sunElevationDeg * (heightShare ?? 1), sunAzimuthDeg, [0, 0, 0], 1);
+      const direction = { x, y: heightShare === null ? -1 : y, z };
+      this.moonlitSky = { direction, clouds: false, stars: false, radius, tint, starGain: stars };
+    } else if (night.moonlit) {
+      const { sunElevationDeg, sunAzimuthDeg } = nextState.lighting;
+      const [x, y, z] = computeSunPosition(moonElevationDeg(sunElevationDeg), sunAzimuthDeg, [0, 0, 0], 1);
+      this.moonlitSky = { direction: { x, y, z }, clouds: night.clouds, stars: night.stars };
+    } else {
+      this.moonlitSky = null;
+    }
+
+    this.classroom.exitGlow.group.visible = midnight.exitLight === true;
+
     this.fog.color.set(
       nextState.exterior.atmosphere.hazeColorOverride ?? preset.fogColor,
     );
@@ -1080,6 +1151,7 @@ export class StudioEngine {
     this.sunLight.color.set(nextState.lighting.sunColor);
     const look = getCinematicLook(nextState.environment);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
+    this.classroom.deskWoodMaterial.roughness = DESK_WOOD_ROUGHNESS + look.woodMatte;
     floorSunUniforms.uFloorSunLit.value = look.floorSunLit;
     floorSunUniforms.uFloorSunGlare.value.set(...look.floorSunGlare);
     this.sunLight.position.set(...sunPos);
@@ -1126,6 +1198,7 @@ export class StudioEngine {
     lb.daylightAmbient = daylight.ambient;
     lb.daylightEnv = daylight.environment;
     this.lightBaseReady = true;
+    this.cloudSun = 1; // the values above are without clouds, see shadeLightBase
 
     this.syncSkyboxAndEnvironment();
 
@@ -1279,6 +1352,7 @@ export class StudioEngine {
       this.camera.updateProjectionMatrix();
       this.controls.update();
       this.clampCameraInsideRoom();
+      this.liveFocus.reset(); // a cut: nothing to pull from
       this.renderCurrentFrame(0);
       return;
     }
@@ -1333,6 +1407,10 @@ export class StudioEngine {
     return this.assetLibrary.importFiles(files, options);
   }
 
+  public hasModel(assetId: string): boolean {
+    return this.assetLibrary.getRecord(assetId) !== undefined;
+  }
+
   private syncSkyboxAndEnvironment(): void {
     const activeAssetId = resolveActiveSkyboxAssetId(
       this.state.skybox,
@@ -1348,6 +1426,15 @@ export class StudioEngine {
         });
     }
     this.applySkyboxSyncImmediate();
+  }
+
+  /** Lit ceiling lamps are reflected in their own colour, so they keep the plain room. */
+  private roomReflections(): THREE.WebGLRenderTarget {
+    const tint = getEnvironmentPreset(this.state.environment).reflectionTint;
+    if (!tint || this.state.lighting.ceilingLightsOn) return this.pmremEnv;
+    let env = this.tintedEnvs.get(tint);
+    if (!env) this.tintedEnvs.set(tint, (env = createRoomReflections(this.renderer, tint)));
+    return env;
   }
 
   private applySkyboxSyncImmediate(): void {
@@ -1401,14 +1488,14 @@ export class StudioEngine {
           ceilingBoost,
       );
     } else {
-      this.scene.environment = this.pmremEnv.texture;
+      this.scene.environment = this.roomReflections().texture;
       this.scene.environmentRotation.set(0, 0, 0);
       this.scene.environmentIntensity = Math.min(
         0.75,
         baseTodEnv * computeDaylightScales(this.curtainDimming).environment + ceilingBoost,
       );
     }
-    this.lightBase.envIntensity = this.scene.environmentIntensity;
+    this.lightBase.envIntensity = this.scene.environmentIntensity * cloudyEnv(this.cloudSun);
   }
 
   public async loadSkyboxFile(file: File): Promise<{
@@ -1652,6 +1739,8 @@ export class StudioEngine {
     for (const slot of slotKeys) {
       const nextAssetId = slots[slot] ?? null;
       if (nextAssetId === this.appliedSlotAssets[slot]) continue;
+      // Not read yet: keep what is shown, and do not count it as applied, so the next sync tries again.
+      if (nextAssetId && !this.hasModel(nextAssetId)) continue;
       this.applySlotReplacement(slot, nextAssetId);
       this.appliedSlotAssets[slot] = nextAssetId;
     }
@@ -2084,35 +2173,62 @@ export class StudioEngine {
     return null;
   }
 
-  /** Sharp distance of the cinema camera; 0 = not measured yet. */
-  private focusDistance = 0;
-  private focusGoal = 0;
-  private focusFrame = 0;
+  private readonly liveFocus = new LiveFocus();
+  /** Focus along the current camera animation; null = to be worked out (again). */
+  private focusTrack: FocusTrack | null = null;
+  private animation: CameraAnimation | null = null;
+  private readonly focusProbe = new THREE.PerspectiveCamera();
 
-  /**
-   * Follows what the cinema camera should keep sharp, easing like a focus puller. The middle
-   * of the frame is found with a ray, so only every 6th frame. A still (dt = 0) focuses at once.
-   */
+  /** Eases the cinema camera's focus (see cinemaFocus.ts). dt = 0 leaves the lens as it is. */
   private updateCinemaFocus(cinema: CinemaCamera, dt: number): void {
-    const cam = this.camera;
-    const forward = cam.getWorldDirection(_tmpVec3B);
-    const camDepth = cam.position.dot(forward);
-    const depthOf = (p: THREE.Vector3) => p.dot(forward) - camDepth;
-    const paper = this.classroom.ritualPaperRig.paperMesh.getWorldPosition(_tmpVec3A);
-    const paperDistance = depthOf(paper);
-    paper.project(cam);
-    const paperInView =
-      paperDistance > cam.near && paperDistance < 2.6 && Math.abs(paper.x) < 1 && Math.abs(paper.y) < 1;
-    if (cinema.focus === 'auto' && paperInView) {
-      this.focusGoal = Math.max(0.15, paperDistance);
-    } else if (dt === 0 || this.focusFrame++ % 6 === 0 || this.focusGoal <= 0) {
-      this.focusGoal = this.raycastSurface(cam.position, forward, 14) ?? 14;
+    let distance: number;
+    if (this.beforeAnimation && this.director && this.animation) {
+      const animation = this.animation;
+      this.focusTrack ??= new FocusTrack((time) => {
+        const probe = this.focusProbe;
+        const sample = sampleCamera(animation, time);
+        probe.copy(this.camera, false);
+        if (sample) this.poseCamera(probe, sample);
+        return this.readFocus(probe, cinema.focus);
+      });
+      const time = this.director.currentTime;
+      // Editing a paused animation starts the track over with every change: catch up over a
+      // few frames, so sliders stay responsive.
+      const canWait = !this.director.isPlaying && !this.recording;
+      if (canWait && !this.focusTrack.prepare(time, FOCUS_CATCH_UP_MS)) return;
+      const state = this.focusTrack.at(time);
+      this.liveFocus.continueFrom(state); // the camera stays there when the animation is left
+      distance = focusDistanceOf(state);
+    } else {
+      distance = this.liveFocus.update(dt, () => this.readFocus(this.camera, cinema.focus));
     }
-    this.focusDistance =
-      dt === 0 || this.focusDistance <= 0
-        ? this.focusGoal
-        : this.focusGoal + (this.focusDistance - this.focusGoal) * Math.exp(-dt * 5);
-    this.postProcess.setFocus(this.focusDistance);
+    this.postProcess.setFocus(distance);
+  }
+
+  /** What a camera should keep sharp: the ritual paper when near, else the middle of the frame. */
+  private readFocus(cam: THREE.PerspectiveCamera, mode: CinemaCamera['focus']): FocusReading {
+    cam.updateMatrixWorld();
+    const forward = cam.getWorldDirection(_tmpVec3B);
+    if (mode === 'auto') {
+      const paper = this.classroom.ritualPaperRig.paperMesh.getWorldPosition(_tmpVec3A);
+      const distance = paper.dot(forward) - cam.position.dot(forward);
+      paper.project(cam);
+      if (distance > cam.near && distance < 2.6 && Math.abs(paper.x) < 1 && Math.abs(paper.y) < 1) {
+        return { distance: Math.max(0.15, distance), paper: true };
+      }
+    }
+    const distance = this.raycastSurface(cam.position, forward, FOCUS_RANGE_M) ?? FOCUS_RANGE_M;
+    return { distance: Math.max(0.15, distance), paper: false };
+  }
+
+  private poseCamera(cam: THREE.PerspectiveCamera, sample: CameraSample): void {
+    this.clampInsideRoom(cam.position.set(...sample.position));
+    _tmpVec3A.set(...sample.target);
+    _tmpVec3B.set(...sample.up);
+    _tmpMat4.lookAt(cam.position, _tmpVec3A, _tmpVec3B);
+    cam.quaternion.setFromRotationMatrix(_tmpMat4);
+    cam.fov = sample.fov;
+    cam.updateProjectionMatrix();
   }
 
   private clampCameraInsideRoom(): void {
@@ -2120,9 +2236,13 @@ export class StudioEngine {
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
     this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -6.2, 6.2);
 
-    this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
-    this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);
-    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -6.1, 6.1);
+    this.clampInsideRoom(this.camera.position);
+  }
+
+  private clampInsideRoom(position: THREE.Vector3): void {
+    position.x = THREE.MathUtils.clamp(position.x, -4.65, 4.65);
+    position.y = THREE.MathUtils.clamp(position.y, 0.24, 3.04);
+    position.z = THREE.MathUtils.clamp(position.z, -6.1, 6.1);
   }
 
   private smokeTexture: THREE.Texture | null = null;
@@ -2141,7 +2261,7 @@ export class StudioEngine {
       );
     if (!anyWorkNeeded) return;
 
-    const { flameGain } = getCinematicLook(this.state.environment);
+    const { flameGain, candleGain } = getCinematicLook(this.state.environment);
     const speed = candlesCfg.flickerSpeed;
     const anyFlameRunning = this.classroom.candles.some(
       (c) => c.runtime.phase !== 'unlit',
@@ -2292,6 +2412,7 @@ export class StudioEngine {
         ? Math.max(
             0.0,
             baseInt *
+              candleGain *
               0.18 *
               c.baseIntensityFactor *
               (0.96 + flicker * 0.85) *
@@ -2470,9 +2591,17 @@ export class StudioEngine {
     // (no extra lights, meshes or particles). A snapshot renders with dt = 0, so it shows
     // the flash exactly as it is at that moment.
     this.stepThunderBy(dt);
+    this.shadeLightBase();
     const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
+    this.moonlight = this.exteriorSystem.getMoonlightLevel(this.state.exterior, this.moonlitSky);
     this.applyThunderLight(flashHex);
-    const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
+    let look = getCinematicLook(this.state.environment);
+    const flash = this.thunderLevel * this.weather.thunder.intensity;
+    const skyFlash = flash * this.weather.thunder.skyAmount * look.flashSkyGain;
+    if (flash > 0 && look.flashShaftGain > 0) {
+      const shafts = flash * this.weather.thunder.roomAmount * look.flashShaftGain;
+      look = { ...look, shaftGain: look.shaftGain + shafts };
+    }
 
     // Sync sun direction, color, and intensity for backlit curtain translucency
     this.classroom.curtainSunUniforms.uSunDir.value.copy(this.sunDirVec);
@@ -2482,11 +2611,10 @@ export class StudioEngine {
     // Keep infinite Skybox centered on camera so perspective/angle switches never shift or stretch it
     this.skyboxSystem.skyboxMesh.position.copy(this.camera.position);
 
-    const look = getCinematicLook(this.state.environment);
     this.exteriorSystem.update(
       dt + this.pendingExteriorDt,
       this.state.exterior,
-      this.state.environment.timeOfDay,
+      this.state.environment,
       this.sunDirVec,
       this.state.lighting.sunColor,
       sunDiscIntensity,
@@ -2494,6 +2622,7 @@ export class StudioEngine {
         ? { level: skyFlash, colorHex: flashHex, dir: thunderFlashDirection(this.thunderRt) }
         : null,
       look.skyGain,
+      this.moonlitSky,
     );
 
     this.leafCanopy.update(
@@ -2519,10 +2648,11 @@ export class StudioEngine {
     this.postProcess.setRedTint(
       this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
     );
-    this.postProcess.volumetricBoost = this.curtainShaftBoost;
+    this.postProcess.volumetricBoost = this.curtainShaftBoost * this.moonlight;
     const cinema = resolveCinemaCamera(this.state.camera);
     if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
-    else this.focusDistance = 0;
+    else this.liveFocus.reset();
+    this.postProcess.volumetricBoost *= this.cloudSun;
     this.postProcess.syncSettings(
       this.state.lighting,
       this.sunDirVec,
@@ -2545,6 +2675,7 @@ export class StudioEngine {
     const shadowPlan = shadowsActive ? this.updateSunShadowPlan() : 'none';
     this.sunShadowCache.prepare(shadowPlan, this.sunShadowMoving);
     shadowMap.needsUpdate = shadowPlan !== 'none';
+    if (shadowPlan === 'all') this.classroom.exitGlow.light.shadow.needsUpdate = true;
     try {
       this.postProcess.render();
     } finally {
@@ -2710,6 +2841,7 @@ export class StudioEngine {
       ...state,
       candles: { ...state.candles, individualLit: [...o.individualLit] },
       lighting: { ...state.lighting, ceilingLightsOn: o.ceilingOn },
+      magic: o.circleChosen ? { ...state.magic, visible: true } : state.magic,
       weather: o.scriptedThunder ? { ...resolveWeather(state.weather), type: 'thunder' } : state.weather,
     };
   }
@@ -2736,6 +2868,7 @@ export class StudioEngine {
         individualLit: lit === null ? [...user.candles.individualLit] : [lit, lit, lit, lit],
         ceilingOn: start.ceilingOn ?? user.lighting.ceilingLightsOn,
         scriptedThunder: usesThunder,
+        circleChosen: start.circleChosen,
       };
       const random = seededRandom(ANIMATION_SEED);
       this.animationRandom = random;
@@ -2798,23 +2931,18 @@ export class StudioEngine {
     },
 
     applyCamera: (sample: CameraSample) => {
-      const cam = this.camera;
-      cam.position.set(...sample.position);
       this.controls.target.set(...sample.target);
+      this.poseCamera(this.camera, sample);
       this.clampCameraInsideRoom();
-      _tmpVec3A.set(...sample.target);
-      _tmpVec3B.set(...sample.up);
-      _tmpMat4.lookAt(cam.position, _tmpVec3A, _tmpVec3B);
-      cam.quaternion.setFromRotationMatrix(_tmpMat4);
-      cam.fov = sample.fov;
       this.shownZoom = sample.zoom;
-      cam.updateProjectionMatrix();
     },
   };
 
   /** Hands over the (edited) animation. It is only shown once played or scrubbed. */
   public setAnimation(animation: CameraAnimation | null, candles: CandleSequenceSettings): void {
     if (this.recording) return;
+    this.animation = animation;
+    this.focusTrack = null;
     if (!animation) {
       this.exitAnimation();
       this.director = null;
@@ -2833,6 +2961,7 @@ export class StudioEngine {
     this.zoomSpeed = 0;
     this.walkSpeed = { x: 0, z: 0 };
     this.beforeAnimation = this.captureSceneRuntime();
+    this.focusTrack = null;
     this.shownZoom = 1;
     this.director?.invalidate();
     this.callbacks.onAnimationActiveChange?.(true);
@@ -2942,6 +3071,7 @@ export class StudioEngine {
       this.currentPixelRatio = height / view.height; // dust size
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
+      this.focusTrack = null;
       director.setCursor(0);
       director.seek(0);
       return await recordFrames(this.renderer.domElement, options, director.duration, {
@@ -3075,6 +3205,7 @@ export class StudioEngine {
     this.assetLibrary.dispose();
     this.placedEntries.clear();
     this.pmremEnv.dispose();
+    for (const env of this.tintedEnvs.values()) env.dispose();
     this.textures.dispose();
     this.smokeTexture?.dispose();
     this.classroom.dispose();

@@ -101,6 +101,8 @@ export interface WindowBayRig {
   rightSash: THREE.Group;
 }
 
+export const DESK_WOOD_ROUGHNESS = 0.88;
+
 export interface ClassroomRig {
   root: THREE.Group;
   otherDesksGroup: THREE.Group;
@@ -123,6 +125,8 @@ export interface ClassroomRig {
   curtainSunUniforms: CurtainSunUniforms;
   curtainWindUniforms: CurtainWindUniforms;
   curtainClothUniforms: CurtainClothUniforms;
+  /** Desk tops, chair seats and backrests. */
+  deskWoodMaterial: THREE.MeshStandardMaterial;
   curtainMaterial: THREE.MeshPhysicalMaterial;
   /**
    * Rebuilds the default curtain panels for a new count / gaps (1-8 panels on the 4 windows).
@@ -292,7 +296,7 @@ export function buildClassroomScene(
       normalMap: textures.deskNormalMap,
       normalScale: new THREE.Vector2(0.35, 0.35),
       roughnessMap: textures.deskRoughnessMap,
-      roughness: 0.88,
+      roughness: DESK_WOOD_ROUGHNESS,
       metalness: 0.03,
       envMapIntensity: 0.72,
     }),
@@ -1409,6 +1413,7 @@ export function buildClassroomScene(
     curtainSunUniforms: curtainMats.sunUniforms,
     curtainWindUniforms: curtainMats.windUniforms,
     curtainClothUniforms: curtainMats.clothUniforms,
+    deskWoodMaterial: deskWoodMat,
     curtainMaterial: curtainMats.material,
     rebuildCurtainPanels: buildCurtainPanels,
     curtainLayout,
