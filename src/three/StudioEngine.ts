@@ -1360,6 +1360,10 @@ export class StudioEngine {
     return this.assetLibrary.importFiles(files, options);
   }
 
+  public hasModel(assetId: string): boolean {
+    return this.assetLibrary.getRecord(assetId) !== undefined;
+  }
+
   private syncSkyboxAndEnvironment(): void {
     const activeAssetId = resolveActiveSkyboxAssetId(
       this.state.skybox,
@@ -1688,6 +1692,8 @@ export class StudioEngine {
     for (const slot of slotKeys) {
       const nextAssetId = slots[slot] ?? null;
       if (nextAssetId === this.appliedSlotAssets[slot]) continue;
+      // Not read yet: keep what is shown, and do not count it as applied, so the next sync tries again.
+      if (nextAssetId && !this.hasModel(nextAssetId)) continue;
       this.applySlotReplacement(slot, nextAssetId);
       this.appliedSlotAssets[slot] = nextAssetId;
     }

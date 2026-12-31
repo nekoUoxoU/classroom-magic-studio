@@ -64,6 +64,8 @@ export interface StudioEngineApi {
     files: FileList | File[],
     options?: LoadModelOptions,
   ) => Promise<ImportedAssetMeta>;
+  /** Whether this engine has the model in memory. */
+  hasModel: (assetId: string) => boolean;
   updateAssetMaterial: (assetId: string, override: AssetMaterialOverride) => void;
   removeImportedAsset: (assetId: string) => void;
   focusOnInstance: (instanceId: string) => void;
@@ -210,6 +212,7 @@ export const StudioViewport: React.FC<StudioViewportProps> = ({
         engine.exportMagicAnimation(config, onProgress),
       cancelMagicExport: () => engine.cancelMagicExport(),
       importModelFiles: (files, options) => engine.importModelFiles(files, options),
+      hasModel: (assetId) => engine.hasModel(assetId),
       updateAssetMaterial: (assetId, override) =>
         engine.updateAssetMaterial(assetId, override),
       removeImportedAsset: (assetId) => engine.removeImportedAsset(assetId),
