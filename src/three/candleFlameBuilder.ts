@@ -7,6 +7,7 @@ import {
   TURBULENCE_RIPPLE_MAX,
   resampleProfile,
 } from '../studio/flameShape';
+import { createCandleSmokeGeometry, createCandleSmokeMaterial } from './candleSmoke';
 import { FLAME_NOISE_GLSL, FLAME_SIMPLEX3_GLSL, glslFloat } from './flameNoiseGlsl';
 
 export interface CandleFlameMeshBundle {
@@ -53,16 +54,6 @@ function createOrganicFlameProfileGeometry(): THREE.BufferGeometry {
  */
 function createInnerCoreProfileGeometry(): THREE.BufferGeometry {
   return latheFromProfile(INNER_CORE_PROFILE, 28);
-}
-
-/**
- * Builds a subdivided vertical ribbon geometry for a silky, continuous curling candle smoke wisp.
- * Mesh remains hidden (visible = false) when inactive so GPU draws zero vertices.
- */
-function createSmokeRibbonGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.PlaneGeometry(1, 1, 2, 56);
-  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.12, 0), 0.3);
-  return geo;
 }
 
 /**
@@ -441,171 +432,6 @@ void main() {
 }
 `;
 
-const SMOKE_VERTEX_SHADER = /* glsl */ `
-uniform float uSmokeAge;       // 0.0 .. 1.0 across smokeDurationSec
-uniform float uPhase;
-uniform float uWindSign;
-uniform float uWindStrength;
-
-varying vec2 vUv;
-varying float vLocalAge;
-varying float vSMin;
-varying float vSMax;
-varying float vActive;
-varying vec2 vPlume;          // (across in metres, emission time of this parcel)
-varying float vWidth;
-varying float vFacing;        // how squarely the ribbon faces the camera (0 = edge-on)
-
-// Each ribbon vertex is a parcel of smoke emitted at time (uSmokeAge - age); it rises
-// straight up for the whole smoke life (no parcel ever stops at a fixed height), slowing a
-// little as it rises. A slow, very small air current sways the column, growing with
-// height; a finer meander keeps the edges alive.
-vec3 smokeCenter(float age) {
-  float a = max(0.0, age);
-  float rise = 0.36 * pow(a, 0.8);
-  float T = uSmokeAge;
-
-  float swayAmp = (0.0015 + 0.045 * rise) * smoothstep(0.0, 0.04, rise);
-  float sx = (sin(rise * 11.0 + T * 2.2 + uPhase) * 0.7 + sin(rise * 6.5 - T * 1.4 + uPhase * 1.7) * 0.3) * swayAmp;
-  float sz = (cos(rise * 9.0 + T * 1.8 + uPhase * 0.6) * 0.7 + sin(rise * 5.0 + T * 1.1 + 2.1) * 0.3) * swayAmp * 0.8;
-
-  float meanderEnv = smoothstep(0.02, 0.3, a) * (0.35 + 0.65 * min(a * 1.7, 1.0));
-  float wavePhase = rise * 30.0 - T * 3.2 + uPhase;
-  float mx = (sin(wavePhase) * 0.0026 + sin(wavePhase * 2.3 + 1.3) * 0.0010) * meanderEnv * uWindSign;
-  float mz = (cos(wavePhase * 0.9 + 0.7) * 0.0021 + cos(wavePhase * 2.1) * 0.0008) * meanderEnv;
-
-  float driftX = uWindSign * uWindStrength * 0.005 * pow(min(a * 1.7, 1.0), 1.35);
-  return vec3(sx + mx + driftX, rise, sz + mz);
-}
-
-void main() {
-  vUv = uv;
-
-  // Parcels are emitted during the first emitWindow of the smoke life; the column keeps
-  // rising afterwards while it thins and disperses as a whole.
-  float emitWindow = 0.42;
-  float sMax = clamp(uSmokeAge, 0.0, 1.0);
-  float sMin = max(0.0, uSmokeAge - emitWindow);
-  vSMin = sMin;
-  vSMax = sMax;
-
-  if (sMax - sMin <= 0.002 || uSmokeAge >= 0.999) {
-    vLocalAge = 0.0;
-    vActive = 0.0;
-    vPlume = vec2(0.0);
-    vWidth = 0.0;
-    vFacing = 0.0;
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-
-  vActive = 1.0;
-  float localAge = mix(sMin, sMax, uv.y);
-  vLocalAge = localAge;
-
-  vec3 p0 = smokeCenter(localAge);
-  float eps = 0.004;
-  vec3 pNext = smokeCenter(min(1.0, localAge + eps));
-  vec3 pPrev = smokeCenter(max(0.0, localAge - eps));
-  vec3 tangentObj = normalize(pNext - pPrev + vec3(0.0, 0.0001, 0.0));
-
-  vec3 posView = (modelViewMatrix * vec4(p0, 1.0)).xyz;
-  vec3 tanView = normalize((modelViewMatrix * vec4(tangentObj, 0.0)).xyz);
-  vec3 viewDir = normalize(-posView);
-  vec3 crossVec = cross(tanView, viewDir);
-  float crossLen = length(crossVec);
-  vec3 rightView = crossLen > 0.001 ? (crossVec / crossLen) : vec3(1.0, 0.0, 0.0);
-  vFacing = crossLen;
-
-  // ~5.8mm at the wick, widening as it rises, and spreading further as the whole plume
-  // diffuses into the air toward the end.
-  float widthMeters = 0.0058 + 0.06 * pow(localAge, 1.15);
-  widthMeters *= 1.0 + 0.9 * smoothstep(0.4, 1.0, uSmokeAge) * smoothstep(0.05, 0.6, localAge);
-  widthMeters *= 1.0 + 0.08 * sin(localAge * 24.0 + uPhase);
-  vWidth = widthMeters;
-
-  float across = (uv.x - 0.5) * widthMeters;
-  vPlume = vec2(across, uSmokeAge - localAge);
-  posView += rightView * across;
-  gl_Position = projectionMatrix * vec4(posView, 1.0);
-}
-`;
-
-const SMOKE_FRAGMENT_SHADER = /* glsl */ `
-${FLAME_SIMPLEX3_GLSL}
-
-uniform float uSmokeDensity;
-uniform float uSmokeAge;
-uniform float uPhase;
-
-varying vec2 vUv;
-varying float vLocalAge;
-varying float vSMin;
-varying float vSMax;
-varying float vActive;
-varying vec2 vPlume;
-varying float vWidth;
-varying float vFacing;
-
-void main() {
-  if (vActive < 0.5 || uSmokeDensity <= 0.005) discard;
-  float a = vLocalAge;
-  float T = uSmokeAge;
-
-  // Noise attached to each parcel (follows it up) and evolving slowly
-  vec3 np = vec3(vPlume.x * 42.0, vPlume.y * 16.0, T * 1.1 + uPhase);
-  float n1 = flameSimplex3(np);
-  float n2 = flameSimplex3(np * vec3(2.3, 2.1, 1.7) + vec3(5.2, 1.7, 3.1));
-  float n = n1 * 0.65 + n2 * 0.35;
-
-  // Cross-section: tight near the wick, soft and blurred as it widens; the edge wobbles
-  float curlShift =
-    sin(a * 32.0 - T * 4.0 + uPhase) * 0.035 * smoothstep(0.05, 0.65, a) + n * 0.12 * smoothstep(0.03, 0.4, a);
-  float xDist = clamp(abs((vUv.x - 0.5 + curlShift) * 2.0), 0.0, 1.0);
-  float edgeSoft = mix(2.15, 1.25, smoothstep(0.05, 0.7, a));
-  float across = pow(1.0 - xDist * xDist, edgeSoft);
-
-  // Internal filaments
-  float filament = 0.80 + 0.20 * sin(a * 28.0 + (vUv.x - 0.5) * 7.5 + uPhase * 1.7) * cos(a * 13.0 - T * 5.0);
-  filament *= 0.85 + 0.25 * n;
-
-  // Emerges just above the wick; after emission stops the bottom lifts off softly
-  float bottomFade =
-    smoothstep(0.0, 0.03, a) *
-    mix(1.0, smoothstep(vSMin, vSMin + 0.14, a), smoothstep(0.0, 0.06, vSMin));
-  // Soft, puffy head (in age units, so it stays soft however long the column is)
-  float headLen = max(0.02, min(0.16, vSMax * 0.35));
-  float headFade = smoothstep(0.0, headLen, vSMax - a);
-
-  // Dilution: thinner as it rises and spreads (continuous, no cut-off height)
-  float dilution = 1.0 / (1.0 + pow(a / 0.42, 1.4));
-  // The whole plume thins together toward the end
-  float globalFade = 1.0 - smoothstep(0.42, 1.0, T);
-
-  // Dispersal: the plume breaks into wisps that dissolve at different heights, more so
-  // higher up and later in its life, instead of vanishing in order from the top.
-  float disperse = smoothstep(0.12, 1.0, a) * 0.35 + smoothstep(0.45, 1.0, T) * 0.45;
-  float n01 = (n1 * 0.85 + n2 * 0.15) * 0.5 + 0.5;
-  float wisps = mix(1.0, smoothstep(disperse - 0.3, disperse + 0.25, n01), smoothstep(0.0, 0.3, disperse));
-
-  // Where the column points at the camera (seen from above) the flat ribbon would twist
-  // into thin streaks; let it thin out there instead.
-  float facing = mix(0.35, 1.0, smoothstep(0.15, 0.55, vFacing));
-
-  float fade = bottomFade * headFade * dilution * globalFade * wisps * facing;
-  float alpha = across * filament * fade * clamp(uSmokeDensity, 0.0, 2.0) * 0.46;
-  if (alpha <= 0.002) discard;
-
-  // Translucent pale silver-gray wisp with faint warm ember tint right near wick tip
-  vec3 coolSmoke = vec3(0.84, 0.87, 0.91);
-  vec3 warmRoot = vec3(0.92, 0.86, 0.80);
-  float earlyEmberCatch = (1.0 - smoothstep(0.0, 0.14, a)) * (1.0 - smoothstep(0.0, 0.34, T));
-  vec3 col = mix(coolSmoke, warmRoot, earlyEmberCatch * 0.45);
-
-  gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.62));
-}
-`;
-
 /**
  * Draws the same flame as `outer` (shared uniforms), but writes (coverage, coverage x
  * distance): flames write no depth, so passes that need to know where they are use this.
@@ -765,27 +591,9 @@ export function buildRealisticCandleFlame(
   haloSprite.userData.excludeFromAO = true;
   flameContent.add(haloSprite);
 
-  // 5. Extinguish Smoke Ribbon (starts hidden, lives independently from flameScale at wick tip)
-  const smokeGeo = track(createSmokeRibbonGeometry());
-  const smokeMaterial = track(
-    new THREE.ShaderMaterial({
-      uniforms: {
-        uSmokeAge: { value: 0.0 },
-        uSmokeDensity: { value: 1.0 },
-        uPhase: { value: candleIndex * 2.13 + 0.7 },
-        uViewportHeight: { value: 900.0 },
-        uWindSign: { value: dirSign },
-        uWindStrength: { value: 1.0 },
-      },
-      vertexShader: SMOKE_VERTEX_SHADER,
-      fragmentShader: SMOKE_FRAGMENT_SHADER,
-      transparent: true,
-      blending: THREE.NormalBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      toneMapped: false,
-    }),
-  );
+  // 5. Extinguish smoke (starts hidden, lives independently from flameScale at wick tip)
+  const smokeGeo = track(createCandleSmokeGeometry());
+  const smokeMaterial = track(createCandleSmokeMaterial(candleIndex));
   const smokePoints = new THREE.Mesh(smokeGeo, smokeMaterial);
   smokePoints.name = `CandleSmoke_${candleIndex}`;
   smokePoints.position.copy(wickTipPos);
