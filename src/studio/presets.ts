@@ -509,7 +509,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     glowIntensity: 0.12,
     glowColor: '#ffb347',
     animationEnabled: true,
-    spinAfterAppear: 'continue',
+    spinAfterAppear: 'stop',
     spinSpeedDegPerSec: 45,
     spinEaseInSec: 0.8,
     spinEaseOutSec: 0.8,
