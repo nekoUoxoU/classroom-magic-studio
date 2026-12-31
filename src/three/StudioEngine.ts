@@ -40,6 +40,7 @@ import {
 } from '../studio/presets';
 import { syncCandleSunPenumbra } from './candleSunPenumbra';
 import { floorSunUniforms } from './floorSunSheen';
+import { candleSmokeFrame, candleSmokeLook } from '../studio/candleSmokeLook';
 import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
@@ -149,6 +150,7 @@ import { LeafShadowCanopy } from './LeafShadowCanopy';
 import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
+import { loadCandleSmokeTexture } from './candleSmoke';
 import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
@@ -592,6 +594,16 @@ export class StudioEngine {
     );
     this.scene.add(this.deskMirror.root);
     this.updateDeskMirror();
+
+    loadCandleSmokeTexture((texture) => {
+      if (this.disposed) {
+        texture.dispose();
+        return;
+      }
+      this.renderer.initTexture(texture); // upload now, not on the first blow-out
+      for (const c of this.classroom.candles) c.smokeMaterial.uniforms.uFrames.value = texture;
+      this.smokeTexture = texture;
+    });
 
     // Pre-compile shaders on GPU, hidden effects (smoke, embers, flash) included, so nothing
     // stutters on the first frame or when an effect first appears
@@ -2101,6 +2113,8 @@ export class StudioEngine {
     this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -6.1, 6.1);
   }
 
+  private smokeTexture: THREE.Texture | null = null;
+
   private updateCandleFlicker(dt: number): void {
     const candlesCfg = this.state.candles;
 
@@ -2128,9 +2142,7 @@ export class StudioEngine {
     const baseInt = candlesCfg.intensity;
     const warmth = candlesCfg.warmth;
     const alphaLag = dt > 0 ? 1.0 - Math.exp(-6.0 * dt) : 1.0;
-    const viewportHeight =
-      this.renderer.domElement.height ||
-      Math.max(1, this.container.clientHeight * this.currentPixelRatio);
+    const smokeLook = candleSmokeLook(this.state.environment.timeOfDay, this.state.lighting.ceilingLightsOn);
 
     for (const [candleIdx, c] of this.classroom.candles.entries()) {
       const wasActive =
@@ -2148,16 +2160,19 @@ export class StudioEngine {
         c.wickMaterial.uniforms.uEmberGlow.value = visuals.wickEmberGlow;
       }
 
-      // Update independent smoke ribbon (drifts toward extinguish wind direction; stops completely once dissipated)
-      if (visuals.smokeVisible) {
-        c.smokePoints.visible = true;
-        c.smokeMaterial.uniforms.uSmokeAge.value = visuals.smokeNormalizedAge;
-        c.smokeMaterial.uniforms.uSmokeDensity.value = candlesCfg.smokeDensity;
-        c.smokeMaterial.uniforms.uViewportHeight.value = viewportHeight;
-        c.smokeMaterial.uniforms.uWindSign.value = visuals.smokeWindSign;
-        c.smokeMaterial.uniforms.uWindStrength.value = visuals.smokeWindStrength;
-      } else {
-        c.smokePoints.visible = false;
+      // Independent smoke (hidden once dissolved, and until its picture has loaded)
+      const smokeFrame =
+        visuals.smokeVisible && this.smokeTexture ? candleSmokeFrame(visuals.smokeNormalizedAge, candleIdx) : null;
+      c.smokePoints.visible = smokeFrame !== null;
+      if (smokeFrame !== null) {
+        const u = c.smokeMaterial.uniforms;
+        u.uFrame.value = smokeFrame;
+        u.uDensity.value = candlesCfg.smokeDensity;
+        u.uEmber.value = 0.16 + 0.84 * Math.exp(-c.runtime.smokeElapsedSec * 0.55);
+        u.uLight.value.set(...smokeLook.light);
+        u.uShade.value.set(...smokeLook.shade);
+        u.uGlow.value.set(...smokeLook.glow);
+        u.uLightDir.value.subVectors(this.sunLight.position, this.sunLight.target.position).setY(0).normalize();
       }
 
       // Skip flame & light math when flame is completely unlit
@@ -3033,6 +3048,7 @@ export class StudioEngine {
     this.placedEntries.clear();
     this.pmremEnv.dispose();
     this.textures.dispose();
+    this.smokeTexture?.dispose();
     this.classroom.dispose();
     this.renderer.dispose();
 

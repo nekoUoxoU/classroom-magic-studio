@@ -29,8 +29,6 @@ export interface CandleLifecycleRuntime {
   smokeActive: boolean;
   smokeElapsedSec: number;
   smokeDurationSec: number;
-  smokeWindSign: 1 | -1;
-  smokeWindStrength: number;
 }
 
 export interface CandleFrameVisualParams {
@@ -54,8 +52,6 @@ export interface CandleFrameVisualParams {
   lightOffsetZ: number;
   smokeVisible: boolean;
   smokeNormalizedAge: number;
-  smokeWindSign: 1 | -1;
-  smokeWindStrength: number;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -81,9 +77,7 @@ export function createInitialCandleRuntime(
     smokeTriggeredInExtinguish: false,
     smokeActive: false,
     smokeElapsedSec: 0,
-    smokeDurationSec: 2.5,
-    smokeWindSign: defaultSign,
-    smokeWindStrength: 1.0,
+    smokeDurationSec: 5.6,
   };
 }
 
@@ -132,7 +126,7 @@ export function clampCandleSettings(
     smokeDurationSec: clamp(
       patch.smokeDurationSec ?? prev.smokeDurationSec,
       1.0,
-      5.0,
+      10.0,
     ),
   };
 }
@@ -206,8 +200,6 @@ export function applyCandleTargetLit(
           next.smokeActive = true;
           next.smokeElapsedSec = 0;
           next.smokeDurationSec = settings.smokeDurationSec;
-          next.smokeWindSign = windSign;
-          next.smokeWindStrength = windStrength;
         }
       }
     }
@@ -244,8 +236,6 @@ export function stepCandleLifecycle(
         next.smokeActive = true;
         next.smokeElapsedSec = 0;
         next.smokeDurationSec = settings.smokeDurationSec;
-        next.smokeWindSign = next.windSign;
-        next.smokeWindStrength = next.windStrength;
       }
     }
 
@@ -259,8 +249,6 @@ export function stepCandleLifecycle(
         next.smokeActive = true;
         next.smokeElapsedSec = 0;
         next.smokeDurationSec = settings.smokeDurationSec;
-        next.smokeWindSign = next.windSign;
-        next.smokeWindStrength = next.windStrength;
       }
     }
   }
@@ -341,8 +329,6 @@ export function evaluateCandleVisuals(
       lightOffsetZ: 0,
       smokeVisible,
       smokeNormalizedAge,
-      smokeWindSign: runtime.smokeWindSign,
-      smokeWindStrength: runtime.smokeWindStrength,
     };
   }
 
@@ -375,8 +361,6 @@ export function evaluateCandleVisuals(
       lightOffsetZ: 0,
       smokeVisible,
       smokeNormalizedAge,
-      smokeWindSign: runtime.smokeWindSign,
-      smokeWindStrength: runtime.smokeWindStrength,
     };
   }
 
@@ -440,8 +424,6 @@ export function evaluateCandleVisuals(
       lightOffsetZ,
       smokeVisible: false,
       smokeNormalizedAge: 0,
-      smokeWindSign: runtime.smokeWindSign,
-      smokeWindStrength: runtime.smokeWindStrength,
     };
   }
 
@@ -508,7 +490,5 @@ export function evaluateCandleVisuals(
     lightOffsetZ,
     smokeVisible,
     smokeNormalizedAge,
-    smokeWindSign: runtime.smokeWindSign,
-    smokeWindStrength: runtime.smokeWindStrength,
   };
 }
