@@ -4,6 +4,7 @@ import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
 import { SMALL_PROP_MAX_PLACED_SIZE, SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
 import { receiveFlowerLight, setFlowerLight } from './flowerLight';
+import { applyFlowerWind, createFlowerWindUniforms, flowerDepthMaterial, setFlowerSway } from './flowerWind';
 import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
@@ -263,8 +264,11 @@ export class StudioEngine {
       flowerLight: number;
       /** The light meshes have geometries of their own instead of the shared upright ones. */
       ownGeometry: boolean;
+      /** The light meshes that sway in the wind (the flower, not its vase). */
+      swaying: Set<THREE.Mesh>;
     }
   >();
+  private readonly flowerWind = createFlowerWindUniforms();
   /** Lighter copy and vase rim of each small prop, shared by everything placed from that model. */
   private smallProps = new Map<string, { light: LightProp | null; rim: VaseRim | null }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
@@ -1546,6 +1550,7 @@ export class StudioEngine {
           droopDeg: 0,
           flowerLight: 0,
           ownGeometry: false,
+          swaying: new Set(),
         };
         this.placedEntries.set(inst.id, entry);
       }
@@ -1564,24 +1569,31 @@ export class StudioEngine {
       const flowerLight = inst.transform.flowerLight ?? 0;
       const prop = this.smallProps.get(inst.assetId);
       if (
-        (droopDeg !== entry.droopDeg || flowerLight !== entry.flowerLight) &&
+        (!entry.ownGeometry || droopDeg !== entry.droopDeg || flowerLight !== entry.flowerLight) &&
         prop?.light &&
         prop.rim &&
         entry.lightMeshes.length > 0
       ) {
         const { light, rim } = prop;
-        const { ownGeometry } = entry;
+        const { ownGeometry, swaying } = entry;
         const reshape = droopDeg !== entry.droopDeg || !ownGeometry;
         entry.lightMeshes.forEach((mesh, i) => {
           const upright = light.parts[i].geometry;
           if (reshape) {
             if (ownGeometry) mesh.geometry.dispose();
             mesh.geometry = droopGeometry(upright, rim, droopDeg);
+            if (setFlowerSway(mesh.geometry, upright, rim)) {
+              const { material } = light.parts[i];
+              applyFlowerWind(material, this.flowerWind);
+              mesh.customDepthMaterial = flowerDepthMaterial(material, this.flowerWind);
+              swaying.add(mesh);
+            }
           }
           setFlowerLight(mesh.geometry, upright, rim, flowerLight);
           receiveFlowerLight(light.parts[i].material);
         });
-        if (droopDeg !== entry.droopDeg) this.sunShadowDirty = true;
+        if (reshape) this.sunShadowDirty = true;
+        if (!ownGeometry) setSmallPropAo(entry.root, entry.smallAo, swaying, this.flowerWind);
         entry.ownGeometry = true;
         entry.droopDeg = droopDeg;
         entry.flowerLight = flowerLight;
@@ -1592,7 +1604,7 @@ export class StudioEngine {
         entry.size * inst.transform.scale <= SMALL_PROP_MAX_PLACED_SIZE;
       if (smallAo !== entry.smallAo) {
         entry.smallAo = smallAo;
-        setSmallPropAo(entry.root, smallAo);
+        setSmallPropAo(entry.root, smallAo, entry.swaying, this.flowerWind);
       }
       if (zone === 'exterior') {
         // Keep the building's nearest point outside the window wall whatever the
@@ -2318,6 +2330,11 @@ export class StudioEngine {
       }
     }
 
+    if (dt > 0 && this.curtainWindEnvelope > 0.002) {
+      this.curtainWindElapsedSec += dt * curtainWind.speed;
+    }
+    this.updateFlowerWind();
+
     const windUniforms = this.classroom.curtainWindUniforms;
     const isWindVisible =
       scene.showCurtains &&
@@ -2330,10 +2347,6 @@ export class StudioEngine {
       windUniforms.uWindActive.value = 0;
       windUniforms.uWindStrength.value = 0;
       return;
-    }
-
-    if (dt > 0) {
-      this.curtainWindElapsedSec += dt * curtainWind.speed;
     }
 
     const weights = windUniforms.uPanelWindWeights.value;
@@ -2352,6 +2365,17 @@ export class StudioEngine {
       curtainWind.directionDeg,
     );
     windUniforms.uCurtainWidthScale.value = computeCurtainWidthScale(scene.curtainOpenness);
+  }
+
+  /** The wind of the curtains on flowers in the room: through the open windows, whether or not curtains hang there. */
+  private updateFlowerWind(): void {
+    const { uFlowerWindTime, uFlowerWindStrength, uFlowerWindDir } = this.flowerWind;
+    const bays = this.bayCurrentOpenness;
+    const reach = bays.reduce((sum, open) => sum + computeWindowWindCoupling(open), 0) / Math.max(1, bays.length);
+    uFlowerWindTime.value = this.curtainWindElapsedSec;
+    uFlowerWindStrength.value = this.curtainWindEnvelope > 0.002 ? this.curtainWindEnvelope * reach : 0;
+    const dir = THREE.MathUtils.degToRad(this.state.curtainWind.directionDeg);
+    uFlowerWindDir.value.set(Math.cos(dir), Math.sin(dir));
   }
 
   /**
@@ -2531,7 +2555,7 @@ export class StudioEngine {
    * What of the sun shadow map must be redrawn this frame. Everything: after any state change,
    * when a shadow caster moved / appeared / disappeared, or when the sun or its shadow settings
    * changed (cheap checksum of their world matrices). Only the swaying casters: every 3rd frame
-   * while wind moves the curtains or trees (vertex animation the checksum cannot see).
+   * while wind moves the curtains, trees or flowers (vertex animation the checksum cannot see).
    */
   private updateSunShadowPlan(): SunShadowPlan {
     this.sunShadowAcc = 0;
@@ -2564,9 +2588,12 @@ export class StudioEngine {
       this.state.exterior.wind.enabled &&
       this.state.exterior.wind.strength > 0 &&
       this.state.exterior.trees.count > 0;
+    const flowerWind =
+      this.flowerWind.uFlowerWindStrength.value > 0 &&
+      Array.from(this.placedEntries.values()).some((e) => e.root.visible && e.swaying.size > 0);
     if (all) return 'all';
     // Every frame of a recording gets its own shadows.
-    return (curtainWind || treeWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';
+    return (curtainWind || treeWind || flowerWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';
   }
 
   /** On-screen performance meter: frames per second and average frame time (ms). */

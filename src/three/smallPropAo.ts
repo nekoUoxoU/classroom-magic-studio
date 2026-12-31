@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { registerCurtainAoNormalMaterial, unregisterCurtainAoNormalMaterial } from './curtainAoNormalPass';
+import { applyFlowerWind, type FlowerWindUniforms } from './flowerWind';
 
 /**
  * Ambient occlusion for small, thin props (a flower in a vase).
@@ -18,13 +19,26 @@ export const SMALL_PROP_MAX_PLACED_SIZE = 1.2;
 const REACH = { near: 0.06, far: 0.12 };
 
 // NoBlending writes the opacity to the buffer as is.
-const markedNormalMaterial = new THREE.MeshNormalMaterial({ opacity: 0, blending: THREE.NoBlending, side: THREE.DoubleSide });
+const normalMaterial = (small: boolean) =>
+  new THREE.MeshNormalMaterial({ opacity: small ? 0 : 1, blending: THREE.NoBlending, side: THREE.DoubleSide });
+const markedNormalMaterial = normalMaterial(true);
+// Swaying flowers: AO must see them where the wind has moved them, whatever their size.
+const swayingNormalMaterials = { small: normalMaterial(true), large: normalMaterial(false) };
 
-export function setSmallPropAo(root: THREE.Object3D, small: boolean): void {
+export function setSmallPropAo(
+  root: THREE.Object3D,
+  small: boolean,
+  swaying: ReadonlySet<THREE.Object3D>,
+  wind: FlowerWindUniforms,
+): void {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    if (small) registerCurtainAoNormalMaterial(mesh, markedNormalMaterial);
+    if (swaying.has(mesh)) {
+      const material = small ? swayingNormalMaterials.small : swayingNormalMaterials.large;
+      applyFlowerWind(material, wind);
+      registerCurtainAoNormalMaterial(mesh, material);
+    } else if (small) registerCurtainAoNormalMaterial(mesh, markedNormalMaterial);
     else unregisterCurtainAoNormalMaterial(mesh);
   });
 }
