@@ -1,4 +1,5 @@
 import { EVENING_STYLES, resolveEveningStyle } from './evening';
+import { MIDNIGHT_STYLES, resolveMidnightStyle } from './midnight';
 import type { CameraSettings, EnvironmentSettings, MorningSwitches, NightSwitches, SceneSettings, TimeOfDay } from './types';
 
 /**
@@ -57,6 +58,12 @@ export interface CinematicLook {
   highlightTint: [number, number, number];
   /** Darkening towards the corners of the frame. */
   vignette: number;
+  /** 0 - 1: how grey dull colours turn. Strong ones (candlelight, magic) keep their colour. */
+  desaturate: number;
+  /** Lightning: extra shafts at full flash, and multipliers of its light in the room and in the sky. */
+  flashShaftGain: number;
+  flashRoomGain: number;
+  flashSkyGain: number;
 }
 
 export const NEUTRAL_LOOK: CinematicLook = {
@@ -84,10 +91,15 @@ export const NEUTRAL_LOOK: CinematicLook = {
   shadowTint: [1, 1, 1],
   highlightTint: [1, 1, 1],
   vignette: 0,
+  desaturate: 0,
+  flashShaftGain: 0,
+  flashRoomGain: 1,
+  flashSkyGain: 1,
 };
 
 /** 朝日の光芒: a low sun through half-drawn curtains, bright windows, the far side in shade. */
 const SOFT_SUNBEAM_LOOK: CinematicLook = {
+  ...NEUTRAL_LOOK,
   sunGain: 2.1,
   skyGain: [2.6, 2.45, 2.3],
   exposureGain: 1.25,
@@ -185,15 +197,15 @@ const MORNING_LOOKS = {
   },
 } satisfies Record<string, { soft: CinematicLook; rays: CinematicLook }>;
 
-const EVENING_LOOKS = new Map(
-  Object.values(EVENING_STYLES).map((style) => [
+const STYLE_LOOKS = new Map(
+  [...Object.values(EVENING_STYLES), ...Object.values(MIDNIGHT_STYLES)].map((style) => [
     style,
     style.look ? { ...NEUTRAL_LOOK, ...style.look } : NEUTRAL_LOOK,
   ]),
 );
 
-/** What decides the light: the time of day and the switches of 朝 / the style of 夕方. */
-export type LightEnvironment = Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle'> & MorningSwitches & NightSwitches;
+/** What decides the light: the time of day, the switches of 朝 and 夜, the styles of 夕方 and 深夜. */
+export type LightEnvironment = Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle' | 'midnightStyle'> & MorningSwitches & NightSwitches;
 /** 月光の筋: pale blue beams from a full moon into a dark, blue room. */
 const MOONBEAM_LOOK: CinematicLook = {
   ...NEUTRAL_LOOK,
@@ -327,7 +339,8 @@ export function resolveMorningStyle(environment: LightEnvironment): MorningStyle
 /** With dawn and leaves both on, the colours are the dawn's and the leaves split its beams. */
 export function getCinematicLook(environment: LightEnvironment): CinematicLook {
   if (environment.timeOfDay === 'night') return getNightLook(environment);
-  if (environment.timeOfDay !== 'morning') return EVENING_LOOKS.get(resolveEveningStyle(environment)) ?? NEUTRAL_LOOK;
+  if (environment.timeOfDay === 'midnight') return STYLE_LOOKS.get(resolveMidnightStyle(environment)) ?? NEUTRAL_LOOK;
+  if (environment.timeOfDay !== 'morning') return STYLE_LOOKS.get(resolveEveningStyle(environment)) ?? NEUTRAL_LOOK;
   const style = resolveMorningStyle(environment);
   const look = MORNING_LOOKS[style.dawn ? 'dawn' : style.leaves ? 'leafy' : 'sunbeam'];
   const rays =
@@ -379,17 +392,17 @@ const sameCurtains = (scene: CurtainPair, c: typeof STANDARD_CURTAINS) =>
   Math.abs(scene.curtainOpenness - c.curtainOpenness) < 1e-6 &&
   Math.abs((scene.curtainBlackout ?? STANDARD_CURTAINS.curtainBlackout) - c.curtainBlackout) < 1e-6;
 
-type CurtainEnvironment = Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle'>;
+type CurtainEnvironment = Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle' | 'midnightStyle'>;
 
 const curtainsOf = (environment: CurtainEnvironment) =>
   environment.timeOfDay === 'morning'
     ? MORNING_CURTAINS
     : environment.timeOfDay === 'night'
       ? NIGHT_CURTAINS
-      : (resolveEveningStyle(environment).curtains ?? STANDARD_CURTAINS);
+      : (resolveEveningStyle(environment).curtains ?? resolveMidnightStyle(environment).curtains ?? STANDARD_CURTAINS);
 
 /**
- * Curtains when the time of day or the style of the 夕方 changes: each has its standard ones.
+ * Curtains when the time of day or the style of the 夕方 / 深夜 changes: each has its standard ones.
  * Curtains the user has set to anything else are never touched.
  */
 export function curtainsForEnvironment<T extends CurtainPair>(

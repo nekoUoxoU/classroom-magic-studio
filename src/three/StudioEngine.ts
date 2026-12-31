@@ -41,6 +41,7 @@ import { syncCandleSunPenumbra } from './candleSunPenumbra';
 import { moonElevationDeg, type MoonlitSky } from '../studio/nightSky';
 import { createRoomReflections } from './roomReflections';
 import { floorSunUniforms } from './floorSunSheen';
+import { resolveMidnightStyle } from '../studio/midnight';
 import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, resolveNightStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
@@ -818,7 +819,7 @@ export class StudioEngine {
             hemiIntensity: base.hemiIntensity * (0.6 + 0.4 * moon),
           };
     const t = this.weather.thunder;
-    const f = this.thunderLevel * t.intensity * t.roomAmount;
+    const f = this.thunderLevel * t.intensity * t.roomAmount * getCinematicLook(this.state.environment).flashRoomGain;
     if (f <= 0) {
       this.sunLight.intensity = lb.sunIntensity;
       this.sunLight.color.copy(lb.sunColor);
@@ -1065,13 +1066,22 @@ export class StudioEngine {
       .normalize();
 
     const night = resolveNightStyle(nextState.environment);
-    if (night.moonlit) {
+    const midnight = resolveMidnightStyle(nextState.environment);
+    if (midnight.moon) {
+      const { sunElevationDeg, sunAzimuthDeg } = nextState.lighting;
+      const { heightShare, radius, tint, stars } = midnight.moon;
+      const [x, y, z] = computeSunPosition(sunElevationDeg * (heightShare ?? 1), sunAzimuthDeg, [0, 0, 0], 1);
+      const direction = { x, y: heightShare === null ? -1 : y, z };
+      this.moonlitSky = { direction, clouds: false, stars: false, radius, tint, starGain: stars };
+    } else if (night.moonlit) {
       const { sunElevationDeg, sunAzimuthDeg } = nextState.lighting;
       const [x, y, z] = computeSunPosition(moonElevationDeg(sunElevationDeg), sunAzimuthDeg, [0, 0, 0], 1);
       this.moonlitSky = { direction: { x, y, z }, clouds: night.clouds, stars: night.stars };
     } else {
       this.moonlitSky = null;
     }
+
+    this.classroom.exitGlow.group.visible = midnight.exitLight === true;
 
     this.fog.color.set(
       nextState.exterior.atmosphere.hazeColorOverride ?? preset.fogColor,
@@ -2468,7 +2478,13 @@ export class StudioEngine {
     const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
     this.moonlight = this.exteriorSystem.getMoonlightLevel(this.state.exterior, this.moonlitSky);
     this.applyThunderLight(flashHex);
-    const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
+    let look = getCinematicLook(this.state.environment);
+    const flash = this.thunderLevel * this.weather.thunder.intensity;
+    const skyFlash = flash * this.weather.thunder.skyAmount * look.flashSkyGain;
+    if (flash > 0 && look.flashShaftGain > 0) {
+      const shafts = flash * this.weather.thunder.roomAmount * look.flashShaftGain;
+      look = { ...look, shaftGain: look.shaftGain + shafts };
+    }
 
     // Sync sun direction, color, and intensity for backlit curtain translucency
     this.classroom.curtainSunUniforms.uSunDir.value.copy(this.sunDirVec);
@@ -2478,7 +2494,6 @@ export class StudioEngine {
     // Keep infinite Skybox centered on camera so perspective/angle switches never shift or stretch it
     this.skyboxSystem.skyboxMesh.position.copy(this.camera.position);
 
-    const look = getCinematicLook(this.state.environment);
     this.exteriorSystem.update(
       dt + this.pendingExteriorDt,
       this.state.exterior,
@@ -2542,6 +2557,7 @@ export class StudioEngine {
     const shadowPlan = shadowsActive ? this.updateSunShadowPlan() : 'none';
     this.sunShadowCache.prepare(shadowPlan, this.sunShadowMoving);
     shadowMap.needsUpdate = shadowPlan !== 'none';
+    if (shadowPlan === 'all') this.classroom.exitGlow.light.shadow.needsUpdate = true;
     try {
       this.postProcess.render();
     } finally {

@@ -1,6 +1,7 @@
 import { curtainsForEnvironment } from './cinematic';
 import { getTimeOfDayExteriorPatch } from './exterior';
 import { clampLightingPatch, getTimeOfDayLightingPatch } from './lighting';
+import { weatherForEnvironment } from './midnight';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_PRESETS } from './presets';
 import type { EnvironmentSettings, NightSwitches, StudioState } from './types';
 
@@ -9,7 +10,7 @@ import type { EnvironmentSettings, NightSwitches, StudioState } from './types';
  * follow the time of day (sun, fog, ...) as they are right after choosing the current one.
  */
 export function getInitialSettings(
-  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves' | 'eveningStyle' | keyof NightSwitches>,
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'morningDawn' | 'morningLeaves' | 'eveningStyle' | 'midnightStyle' | keyof NightSwitches>,
 ): StudioState {
   const base = DEFAULT_STUDIO_STATE;
   // Switches not given are the standard ones, so the light matches the switches it is shown with.
@@ -21,6 +22,7 @@ export function getInitialSettings(
     nightCandles: base.environment.nightCandles,
     nightStars: base.environment.nightStars,
     eveningStyle: base.environment.eveningStyle,
+    midnightStyle: base.environment.midnightStyle,
     ...environment,
   };
   const { timeOfDay } = env;
@@ -38,8 +40,10 @@ export function getInitialSettings(
       nightCandles: env.nightCandles,
       nightStars: env.nightStars,
       eveningStyle: env.eveningStyle,
+      midnightStyle: env.midnightStyle,
       fogDensity: TIME_OF_DAY_PRESETS[timeOfDay].fogDensity,
     },
     exterior: getTimeOfDayExteriorPatch(timeOfDay, base.exterior),
+    weather: weatherForEnvironment(base.weather, base.environment, env),
   };
 }

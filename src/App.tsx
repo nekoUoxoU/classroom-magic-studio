@@ -89,6 +89,7 @@ import {
 import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
 import type { MakaiSkyPatch } from './studio/makaiSky';
 import { curtainsForEnvironment } from './studio/cinematic';
+import { weatherForEnvironment } from './studio/midnight';
 import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
@@ -168,6 +169,7 @@ import type {
   SlotReplacementMap,
   StudioState,
   EveningStyle,
+  MidnightStyle,
   MorningSwitches,
   NightSwitches,
   TimeOfDay,
@@ -605,6 +607,7 @@ export default function App() {
         fogDensity: preset.fogDensity,
       },
       exterior: getTimeOfDayExteriorPatch(tod, prev.exterior),
+      weather: weatherForEnvironment(prev.weather, prev.environment, { ...prev.environment, timeOfDay: tod }),
     }));
   }, []);
 
@@ -653,6 +656,23 @@ export default function App() {
           environment.timeOfDay === 'evening'
             ? clampLightingPatch(prev.lighting, getTimeOfDayLightingPatch(environment))
             : prev.lighting,
+      };
+    });
+  }, []);
+
+  /** 深夜の雰囲気, with the curtains, sun sliders and weather it sets. */
+  const handleSelectMidnightStyle = useCallback((midnightStyle: MidnightStyle) => {
+    setState((prev) => {
+      const environment = { ...prev.environment, midnightStyle };
+      return {
+        ...prev,
+        environment,
+        scene: curtainsForEnvironment(prev.scene, prev.environment, environment),
+        lighting:
+          environment.timeOfDay === 'midnight'
+            ? clampLightingPatch(prev.lighting, getTimeOfDayLightingPatch(environment))
+            : prev.lighting,
+        weather: weatherForEnvironment(prev.weather, prev.environment, environment),
       };
     });
   }, []);
@@ -1684,6 +1704,7 @@ export default function App() {
         onUpdateMorningStyle={handleUpdateMorningStyle}
         onUpdateNightStyle={handleUpdateNightStyle}
         onSelectEveningStyle={handleSelectEveningStyle}
+        onSelectMidnightStyle={handleSelectMidnightStyle}
         onUpdateEnvironment={(patch) =>
           setState((prev) => ({
             ...prev,

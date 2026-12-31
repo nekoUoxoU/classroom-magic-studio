@@ -2,6 +2,7 @@ import { DEFAULT_CINEMA, MORNING_CURTAINS, resolveMorningStyle, resolveNightStyl
 import { EVENING_STYLES, resolveEveningStyle, type EveningStyleSpec } from './evening';
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
+import { MIDNIGHT_STYLES, resolveMidnightStyle } from './midnight';
 import { DEFAULT_WEATHER_SETTINGS } from './weather';
 import { DEFAULT_MAKAI_SKY } from './makaiSky';
 import type {
@@ -417,6 +418,12 @@ const CANDLE_NIGHT_PRESET: Partial<TimeOfDayPreset> = {
   environmentLight: 0.025,
   shadowDarknessNote: '深い青に沈んだ教室と、蝋燭の暖かい灯り',
 };
+const MIDNIGHT_PRESETS = new Map<EveningStyleSpec, TimeOfDayPreset>(
+  Object.values(MIDNIGHT_STYLES).map((style) => [
+    style,
+    style.look ? { ...TIME_OF_DAY_PRESETS.midnight, ...style.preset } : TIME_OF_DAY_PRESETS.midnight,
+  ]),
+);
 const EVENING_PRESETS = new Map<EveningStyleSpec, TimeOfDayPreset>(
   Object.values(EVENING_STYLES).map((style) => [
     style,
@@ -596,6 +603,8 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     nightStars: false,
     // 朱の光芒; shown when 夕方 is picked.
     eveningStyle: 'beams',
+    // 色の消えた月夜; shown when 深夜 is picked.
+    midnightStyle: 'silver',
     sunIntensityMultiplier: 1.0,
     fogDensity: START.fogDensity,
     windowReflection: 0.65,
@@ -646,7 +655,7 @@ export function normalizeFov(fov: number): number {
 }
 
 /** Colours and strength only: the direction of the light has its own switch (DAWN_SUN). */
-/** The light of an environment, including the switches of 朝 and the style of 夕方 (see getCinematicLook). */
+/** The light of an environment, including the switches of 朝 and the styles of 夕方 and 深夜 (see getCinematicLook). */
 export function getEnvironmentPreset(
   environment: LightEnvironment,
 ): TimeOfDayPreset {
@@ -654,6 +663,7 @@ export function getEnvironmentPreset(
   const night = resolveNightStyle(environment);
   if (night.moonlit) return { ...base, ...MOONLIT_NIGHT_PRESET, ...(night.candles && CANDLE_NIGHT_PRESET) };
   const { dawn, leaves, dawnSun } = resolveMorningStyle(environment);
+  if (environment.timeOfDay === 'midnight') return MIDNIGHT_PRESETS.get(resolveMidnightStyle(environment)) ?? base;
   if (environment.timeOfDay === 'evening') return EVENING_PRESETS.get(resolveEveningStyle(environment)) ?? base;
   const style = leaves ? { ...base, ...LEAFY_MORNING_PRESET } : base;
   if (!dawn) return style;
