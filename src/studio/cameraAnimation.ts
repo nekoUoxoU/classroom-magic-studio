@@ -692,6 +692,8 @@ export function expandCues(cues: AnimationCue[], candles: CandleSequenceSettings
 export interface ResolvedStart {
   candlesLit: boolean | null;
   circleShown: boolean | null;
+  /** The route itself says so: then it also counts while the circle is switched off in its tab. */
+  circleChosen: boolean;
   ceilingOn: boolean | null;
 }
 
@@ -705,6 +707,7 @@ export function resolveStart(animation: Pick<CameraAnimation, 'cues' | 'start'>)
   return {
     candlesLit: pick(start.candles, 'candlesIgnite', 'candlesExtinguish'),
     circleShown: pick(start.circle, 'magicAppear', 'magicDisappear'),
+    circleChosen: start.circle !== 'auto',
     ceilingOn: pick(start.ceiling, 'ceilingOn', 'ceilingOff'),
   };
 }
