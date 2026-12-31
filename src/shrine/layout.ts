@@ -125,3 +125,6 @@ export function onSurface(u: number, v: number, lift: number): Vec3 | null {
   }
   return null;
 }
+
+/** How wide a fern frond is for its length; its texture is drawn stretched by as much. */
+export const FROND_WIDTH = 0.42;

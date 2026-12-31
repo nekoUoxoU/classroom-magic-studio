@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { boulder, HeightGrid, LeafCards, merge, tint } from './build';
 import { buildHokora } from './hokora';
 import { FOOT, STEPS, fromPicture, groundHeight, onSurface, seeded, surfaceHeight, type Rnd } from './layout';
-import { earthMaterial, fallenMaterial, foliageMaterial, ironMaterial, timberMaterial } from './materials';
+import { earthMaterial, fallenMaterial, fallingMaterial, foliageMaterial, ironMaterial, timberMaterial } from './materials';
 import { LEAF } from './paint';
+import { SHRUBS, frond, type Shrub } from './plants';
 import type { SurfaceBaker } from './surfaces';
 
 const pick = <T,>(list: readonly T[], rnd: Rnd): T => list[Math.floor(rnd() * list.length)];
@@ -245,7 +246,15 @@ const SUNLIT: Array<[number, number, number, number, number?]> = [
   [1040, 1480, 66, 0.05],
 ];
 
-function plantSunlit(cards: LeafCards, rnd: Rnd): void {
+/** Plants by the way, each kind collected on its own. `dense` below 1 thins them out for phones. */
+interface Undergrowth {
+  shrubs: Record<Shrub, LeafCards>;
+  ferns: LeafCards;
+  far: LeafCards;
+  dense: number;
+}
+
+function plantSunlit({ shrubs, dense }: Undergrowth, rnd: Rnd): void {
   const normal = new THREE.Vector3(0, 0.8, 0.6);
   const colour = new THREE.Color();
   for (const [px, py, r, sun, distance] of SUNLIT) {
@@ -254,7 +263,8 @@ function plantSunlit(cards: LeafCards, rnd: Rnd): void {
     if (!spot) continue;
     const centre = new THREE.Vector3(...spot);
     const radius = (r / 2000) * 0.9326 * Math.max(3, 12 - centre.z);
-    const count = Math.round(7 + radius * 40);
+    const count = Math.round((9 + radius * 48) * dense);
+    const plant = pick<Shrub>(distance ? ['evergreen', 'fine'] : ['wheel', 'fine', 'sasa'], rnd);
     for (let i = 0; i < count; i++) {
       const a = rnd() * Math.PI * 2;
       const d = Math.sqrt(rnd());
@@ -264,32 +274,73 @@ function plantSunlit(cards: LeafCards, rnd: Rnd): void {
       colour.setRGB(0.92, 1.0, 0.8).multiplyScalar(0.8 + rnd() * 0.4);
       const grow = new THREE.Vector3((rnd() - 0.5) * 1.6, 0.9, rnd() * 1.1 - 0.1);
       const size = distance ? 0.24 + rnd() * 0.16 : 0.15 + rnd() * 0.16;
-      cards.add(p, grow, size, rnd() < 0.75 ? LEAF.broad : LEAF.shrub, sun * (0.45 + rnd() * 0.55), normal, colour, rnd);
+      shrubs[plant].add(p, grow, size, LEAF.blades, sun * (0.45 + rnd() * 0.55), normal, colour, rnd);
     }
   }
 }
 
-function plantBushes(cards: LeafCards, rnd: Rnd): void {
+/** A shrub: shoots rise from one root and spread, the outer ones lower and in more light. */
+function shrub(cards: LeafCards, x: number, z: number, r: number, lift: number, shoot: number, count: number, colour: THREE.Color, rnd: Rnd): void {
+  const at = new THREE.Vector3();
+  const grow = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const c = new THREE.Color();
+  const ground = groundHeight(x, z) + lift;
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.4 + rnd();
+    const d = Math.sqrt((i + rnd()) / count);
+    // Tips lie on a dome; some shoots stay inside it and fill the shade.
+    const deep = rnd() < 0.3 ? 0.55 + rnd() * 0.3 : 1;
+    const top = r * (0.35 + 0.95 * Math.sqrt(Math.max(0, 1 - d * d * 0.92))) * deep;
+    at.set(x + Math.cos(a) * d * r, ground + top - shoot * 0.55, z + Math.sin(a) * d * r);
+    grow.set(Math.cos(a) * d * 0.95 + (rnd() - 0.5) * 0.4, 1.05 - d * 0.45, Math.sin(a) * d * 0.95 + (rnd() - 0.5) * 0.4);
+    n.set(Math.cos(a) * d, 0.75, Math.sin(a) * d).normalize();
+    c.copy(colour).multiplyScalar((deep < 1 ? 0.42 : 0.72 + 0.28 * (1 - d)) * (0.8 + rnd() * 0.4));
+    cards.add(at, grow, shoot * (0.8 + rnd() * 0.4), LEAF.blades, 0, n, c, rnd);
+  }
+}
+
+/** A fern: a ring of fronds from one crown, the young ones upright in its middle. */
+function fern(cards: LeafCards, x: number, y: number, z: number, size: number, fronds: number, colour: THREE.Color, rnd: Rnd): void {
+  const at = new THREE.Vector3();
+  const c = new THREE.Color();
+  for (let i = 0; i < fronds; i++) {
+    const young = i / fronds;
+    const a = i * 2.4 + rnd() * 0.5;
+    at.set(x + Math.sin(a) * 0.02, y - 0.02, z + Math.cos(a) * 0.02);
+    c.copy(colour).multiplyScalar(0.72 + young * 0.45 + rnd() * 0.15);
+    // Now and then last year's frond, brown and lying low.
+    const old = i < 2 && rnd() < 0.4;
+    if (old) c.setRGB(1.15, 0.62, 0.42).multiplyScalar(0.6 + rnd() * 0.3);
+    cards.frond(at, a, old ? 0.75 : 0.5 - young * 0.75 + rnd() * 0.15, size * (0.75 + rnd() * 0.35) * (1 - young * 0.25), LEAF.fern, c);
+  }
+}
+
+function plantBushes({ shrubs, ferns, far, dense }: Undergrowth, rnd: Rnd): void {
   const at = new THREE.Vector3();
   const size = new THREE.Vector3();
   const colour = new THREE.Color();
   // Tints over the leaf texture, which is already green.
-  const greens: Array<[number, number, number]> = [[0.62, 0.8, 0.72], [0.55, 0.78, 0.78], [0.72, 0.84, 0.6], [0.5, 0.68, 0.62], [0.8, 0.9, 0.62]];
-  const bush = (x: number, z: number, r: number, lift: number, far: boolean) => {
-    at.set(x, groundHeight(x, z) + r * 0.3 + lift, z);
-    size.set(r * 1.15, r * 0.9, r);
-    colour.setRGB(...pick(greens, rnd));
-    const plant = rnd() < 0.42 ? LEAF.broad : LEAF.shrub;
-    const card = (plant === LEAF.broad ? 0.42 : 0.36) * (far ? 1.7 : 1);
-    cards.clump(at, size, Math.round((far ? 14 : 22) + r * (far ? 26 : 70)), card, plant, colour, rnd);
-  };
-  // Dense banks right beside the steps.
+  const greens: Array<[number, number, number]> = [[0.72, 0.88, 0.76], [0.62, 0.84, 0.8], [0.84, 0.94, 0.66], [0.58, 0.76, 0.66], [0.92, 1, 0.68]];
+  const shoots: Record<Shrub, number> = { evergreen: 0.34, wheel: 0.4, sasa: 0.46, fine: 0.32 };
+  // Dense banks right beside the steps: neighbours are mostly of one kind, as plants grow.
   for (const side of [-1, 1]) {
-    for (let z = -0.6; z < 8.6; z += 0.42) {
+    for (let z = -0.6; z < 8.6; z += 0.46) {
       const s = STEPS.find((step) => z <= step.front) ?? FOOT;
       for (let row = 0; row < 4; row++) {
-        const r = 0.32 + row * 0.13 + rnd() * 0.22;
-        bush(side * (s.half + 0.5 + r * 0.5 + row * 0.75 + rnd() * 0.25), z + rnd() * 0.36, r, row * 0.08, false);
+        const r = 0.3 + row * 0.13 + rnd() * 0.2;
+        const x = side * (s.half + 0.55 + r * 0.5 + row * 0.75 + rnd() * 0.25);
+        const here = z + rnd() * 0.36;
+        const patch = Math.sin(x * 1.3 + here * 0.9 + side) + Math.sin(here * 1.7 - x * 0.6) + (rnd() - 0.5) * 0.9;
+        const kind: Shrub = patch > 0.8 ? 'wheel' : patch > 0 ? 'fine' : patch > -0.8 ? 'evergreen' : 'sasa';
+        colour.setRGB(...pick(greens, rnd));
+        const count = Math.round((20 + r * 72) * dense * (kind === 'sasa' ? 0.75 : 1));
+        shrub(shrubs[kind], x, here, r, row * 0.08, shoots[kind] * (dense < 1 ? 1.2 : 1), count, colour, rnd);
+        if (row < 3 && rnd() < 0.5) {
+          const fx = x - side * (r + 0.1);
+          colour.setRGB(0.86, 1, 0.72);
+          fern(ferns, fx, Math.max(groundHeight(fx, here), surfaceHeight(fx, here)), here, 0.5 + rnd() * 0.3, 12, colour, rnd);
+        }
       }
     }
   }
@@ -298,22 +349,22 @@ function plantBushes(cards: LeafCards, rnd: Rnd): void {
     const x = (rnd() - 0.5) * 34;
     const z = 20 - rnd() * 36;
     if (Math.abs(x) < 3.9 && z > -2.5) continue;
-    bush(x, z, 0.5 + rnd() * 0.7, 0, true);
+    const r = 0.5 + rnd() * 0.7;
+    at.set(x, groundHeight(x, z) + r * 0.3, z);
+    size.set(r * 1.15, r * 0.9, r);
+    colour.setRGB(...pick(greens, rnd)).multiplyScalar(0.88);
+    far.clump(at, size, Math.round(14 + r * 26), 0.62, LEAF.shrub, colour, rnd);
   }
-  // Ferns along both edges of the way, and a few in its joints.
-  const n = new THREE.Vector3(0, 0.95, 0.3);
+  // Ferns along both edges of the way, and small ones in its joints.
   for (let i = 0; i < 120; i++) {
     const s = pick(STEPS, rnd);
     const side = rnd() < 0.5 ? -1 : 1;
-    const x = side * (s.half + (rnd() - 0.25) * 0.5);
-    const z = s.front - rnd() * 0.35;
+    const joint = rnd() < 0.3;
+    const x = side * (s.half + (joint ? -rnd() * 0.5 : 0.02 + rnd() * 0.35));
+    const z = s.front - (joint ? 0.42 : rnd() * 0.35);
     const y = Math.max(surfaceHeight(x, z), groundHeight(x, z));
-    colour.setRGB(0.75, 0.95, 0.6).multiplyScalar(0.6 + rnd() * 0.5);
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * 6.28 + rnd();
-      at.set(x, y - 0.02, z);
-      cards.add(at, new THREE.Vector3(Math.cos(a) * 0.9, 0.75, Math.sin(a) * 0.9), 0.3 + rnd() * 0.24, LEAF.fern, 0, n, colour, rnd);
-    }
+    colour.setRGB(0.92, 1.05, 0.72).multiplyScalar(0.75 + rnd() * 0.35);
+    fern(ferns, x, y, z, joint ? 0.17 + rnd() * 0.12 : 0.36 + rnd() * 0.3, joint ? 7 : 12, colour, rnd);
   }
 }
 
@@ -369,8 +420,8 @@ function plantCanopy(cards: LeafCards, boughs: Bough[], dense: { count: number; 
   }
 }
 
-/** Single fallen leaves on the steps. */
-function buildFallen(rnd: Rnd, grid: HeightGrid, material: THREE.Material): THREE.InstancedMesh {
+/** One small leaf, 1 long, slightly curled. */
+function leafShape(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   shape.moveTo(0, -0.5);
   shape.bezierCurveTo(0.32, -0.2, 0.26, 0.24, 0, 0.5);
@@ -379,6 +430,12 @@ function buildFallen(rnd: Rnd, grid: HeightGrid, material: THREE.Material): THRE
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) p.setY(i, Math.abs(p.getX(i)) * 0.45 + p.getZ(i) ** 2 * 0.3);
   g.computeVertexNormals();
+  return g;
+}
+
+/** Single fallen leaves on the steps. */
+function buildFallen(rnd: Rnd, grid: HeightGrid, material: THREE.Material): THREE.InstancedMesh {
+  const g = leafShape();
   const count = 900;
   const mesh = new THREE.InstancedMesh(g, material, count);
   const m = new THREE.Matrix4();
@@ -395,6 +452,39 @@ function buildFallen(rnd: Rnd, grid: HeightGrid, material: THREE.Material): THRE
     colour.setHSL(0.06 + rnd() * 0.07, 0.35 + rnd() * 0.3, 0.1 + rnd() * 0.17);
     mesh.setColorAt(i, colour);
   }
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/**
+ * Leaves that let go in the wind and flutter down. Where each one is depends on the time alone
+ * (see fallingMaterial), so a recorded film shows the same leaves every time.
+ */
+function buildFalling(rnd: Rnd, grid: HeightGrid, count: number): THREE.InstancedMesh {
+  const g = leafShape();
+  const mesh = new THREE.InstancedMesh(g, fallingMaterial(), count);
+  const landing = new Float32Array(count * 4);
+  const nature = new Float32Array(count * 4);
+  const colour = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    // Most come down over the way, where one looks.
+    const wide = rnd() < 0.7;
+    const x = (rnd() - 0.5) * (wide ? 5 : 11);
+    const z = wide ? 0.6 + rnd() * 10 : -3 + rnd() * 15;
+    const onGrid = Math.abs(x) < 4.9 && z > -2.9 && z < 13.9;
+    const floor = Math.max(onGrid ? grid.height(x, z) : -99, surfaceHeight(x, z)) + 0.015;
+    // Half of them let go together, when a gust goes through the trees.
+    landing.set([x, floor, z, rnd() < 0.5 ? 0.02 + rnd() * 0.16 : rnd()], i * 4);
+    nature.set([0.045 + rnd() * 0.035, 5 + rnd() * 3.5, rnd() * 6.283, rnd()], i * 4);
+    const kind = rnd();
+    if (kind < 0.45) colour.setHSL(0.21 + rnd() * 0.05, 0.55, 0.2 + rnd() * 0.08);
+    else if (kind < 0.85) colour.setHSL(0.11 + rnd() * 0.04, 0.75, 0.28 + rnd() * 0.1);
+    else colour.setHSL(0.03 + rnd() * 0.03, 0.7, 0.2 + rnd() * 0.08);
+    mesh.setColorAt(i, colour);
+    mesh.setMatrixAt(i, new THREE.Matrix4());
+  }
+  g.setAttribute('aLanding', new THREE.InstancedBufferAttribute(landing, 4));
+  g.setAttribute('aNature', new THREE.InstancedBufferAttribute(nature, 4));
   mesh.frustumCulled = false;
   return mesh;
 }
@@ -430,14 +520,23 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: bo
   add(new THREE.Mesh(shadeTrunks(merge(shapes.flatMap((s) => s.limbs))), bark), false);
 
   const look = foliageMaterial(atlas);
-  const low = new LeafCards();
+  const near = foliageMaterial(atlas, true);
+  const low: Undergrowth = {
+    shrubs: { evergreen: new LeafCards(), wheel: new LeafCards(), sasa: new LeafCards(), fine: new LeafCards() },
+    ferns: new LeafCards(),
+    far: new LeafCards(),
+    dense: phone ? 0.5 : 1,
+  };
   plantBushes(low, rnd);
   plantSunlit(low, rnd);
-  add(low.build(look));
+  for (const kind of Object.keys(SHRUBS) as Shrub[]) add(low.shrubs[kind].build(near, SHRUBS[kind]()));
+  add(low.ferns.build(near, frond()));
+  add(low.far.build(look));
   // The canopy's shade is already in the sun flecks.
   const high = new LeafCards();
   plantCanopy(high, boughs, phone ? { count: 0.6, size: 1.25 } : { count: 1, size: 1 }, rnd);
   add(high.build(look), false);
   add(buildFallen(rnd, grid, fallenMaterial()), false);
+  add(buildFalling(rnd, grid, phone ? 60 : 110), false);
   return group;
 }

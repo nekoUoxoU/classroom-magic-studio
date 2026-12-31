@@ -169,6 +169,15 @@ export class HeightGrid {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** A card, slightly arched, so that none is ever a plain flat sheet. */
+function arched(): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(1, 1, 2, 3).translate(0, 0.5, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, 0.16 * p.getY(i) ** 2 - 0.35 * p.getX(i) ** 2);
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Cards of foliage, collected first and drawn in one call. */
 export class LeafCards {
   private readonly matrices: THREE.Matrix4[] = [];
@@ -184,6 +193,14 @@ export class LeafCards {
     this.matrices.push(m);
     this.colours.push(colour.clone());
     this.leaf.push(plant, own, normal.x, normal.z);
+  }
+
+  /** A fern frond that arches over towards `heading` (radians, 0 = +z); `lean` tips it outwards. */
+  frond(at: THREE.Vector3, heading: number, lean: number, size: number, plant: number, colour: THREE.Color): void {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(lean, heading, 0, 'YXZ'));
+    this.matrices.push(new THREE.Matrix4().compose(at, q, new THREE.Vector3(size, size, size)));
+    this.colours.push(colour.clone());
+    this.leaf.push(plant, 0, Math.sin(heading) * 0.3, Math.cos(heading) * 0.3);
   }
 
   /** A leafy twig that spreads flat towards the light, as leaves on a branch do. */
@@ -217,12 +234,7 @@ export class LeafCards {
     }
   }
 
-  build(look: { material: THREE.Material; depth: THREE.Material }): THREE.InstancedMesh {
-    // Slightly arched, so that no card is ever a plain flat sheet.
-    const g = new THREE.PlaneGeometry(1, 1, 2, 3).translate(0, 0.5, 0);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setZ(i, 0.16 * p.getY(i) ** 2 - 0.35 * p.getX(i) ** 2);
-    g.computeVertexNormals();
+  build(look: { material: THREE.Material; depth: THREE.Material }, g: THREE.BufferGeometry = arched()): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(g, look.material, this.matrices.length);
     this.matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
     this.colours.forEach((c, i) => mesh.setColorAt(i, c));

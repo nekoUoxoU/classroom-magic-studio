@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { seeded, type Rnd } from './layout';
+import { FROND_WIDTH, seeded, type Rnd } from './layout';
 
 /** Pictures drawn at start-up: leaves, out-of-focus leaves and the far forest. */
 
@@ -58,7 +58,94 @@ function drawLeaf(g: CanvasRenderingContext2D, x: number, y: number, angle: numb
 }
 
 /** What each quarter of the leaf texture shows. Every plant grows up from the bottom middle. */
-export const LEAF = { broad: 0, shrub: 1, fern: 2, canopy: 3 } as const;
+export const LEAF = { blades: 0, shrub: 1, fern: 2, canopy: 3 } as const;
+/** The first quarter holds four single leaves, for the plants modelled leaf by leaf. */
+export const BLADE = { oval: 0, toothed: 1, long: 2, small: 3 } as const;
+
+/**
+ * One leaf seen close, from (0, 0) up to (0, -h) and as wide as its place allows (the shapes
+ * in plants.ts give it its real width): veins, blotches, a worn rim.
+ */
+function drawBlade(g: CanvasRenderingContext2D, h: number, colour: Rgb, kind: number, rnd: Rnd): void {
+  const wide = h * 0.46;
+  const parallel = kind === BLADE.long;
+  const outline = (t: number) => {
+    const body =
+      kind === BLADE.small ? Math.sin(Math.PI * t ** 1.05) ** 0.62
+      : parallel ? Math.min(1, Math.sin(Math.PI * Math.min(1, t * 1.6 + 0.08)) + (t > 0.27 ? 9 : 0)) * (1 - t ** 3.2) ** 0.8
+      : Math.sin(Math.PI * t ** 0.82) ** 0.85;
+    const teeth = kind === BLADE.toothed && t > 0.22 ? 0.075 * (1 - ((t * 15) % 1)) : 0;
+    return wide * (body * (1 - teeth) + (kind === BLADE.toothed ? 0.02 : 0));
+  };
+  const n = 90;
+  const side = (s: number) => {
+    g.beginPath();
+    g.moveTo(0, 0);
+    for (let i = 0; i <= n; i++) g.lineTo(s * outline(i / n), (-h * i) / n);
+    g.lineTo(0, -h);
+    g.closePath();
+  };
+  for (const s of [-1, 1]) {
+    g.save();
+    side(s);
+    g.clip();
+    const light = s < 0 ? 1.06 : 0.9;
+    const base = g.createLinearGradient(0, 0, s * wide, 0);
+    base.addColorStop(0, css(colour, light * 1.05));
+    base.addColorStop(0.5, css(colour, light));
+    base.addColorStop(1, css(colour, light * 0.8));
+    g.fillStyle = base;
+    g.fillRect(-wide, -h, wide * 2, h);
+    // Uneven green, and the bulge between two veins.
+    for (let i = 0; i < 90; i++) {
+      g.globalAlpha = 0.1;
+      g.fillStyle = rnd() < 0.5 ? css(colour, 1.35) : css(colour, 0.55);
+      g.beginPath();
+      g.ellipse(s * rnd() * wide, -rnd() * h, h * (0.01 + rnd() * 0.05), h * (0.01 + rnd() * 0.03), rnd() * 3, 0, 6.3);
+      g.fill();
+    }
+    const veins = parallel ? 9 : kind === BLADE.small ? 6 : 10;
+    for (let i = 0; i < veins; i++) {
+      const line = (shift: number) => {
+        g.beginPath();
+        if (parallel) {
+          const x = (s * wide * (i + 0.5)) / veins;
+          g.moveTo(x * 0.5 + shift, 0);
+          g.quadraticCurveTo(x * 1.25 + shift, -h * 0.45, x * 0.2 + shift, -h);
+        } else {
+          const y = -h * (0.05 + (0.82 * i) / veins);
+          g.moveTo(0, y + shift);
+          g.quadraticCurveTo(s * wide * 0.55, y - h * 0.05 + shift, s * wide, y - h * 0.2 + shift);
+        }
+        g.stroke();
+      };
+      g.lineWidth = h * (parallel ? 0.012 : 0.03);
+      g.globalAlpha = 0.28;
+      g.strokeStyle = css(colour, 0.6);
+      line(h * 0.016);
+      g.lineWidth = h * (parallel ? 0.004 : 0.007);
+      g.globalAlpha = 0.6;
+      g.strokeStyle = css([colour[0] * 1.3 + 24, colour[1] * 1.2 + 22, colour[2] * 1.2 + 12]);
+      line(0);
+    }
+    g.globalAlpha = 1;
+    g.restore();
+    side(s);
+    g.strokeStyle = css([colour[0] * 1.15 + 12, colour[1] * 0.98, colour[2] * 0.8]);
+    g.lineWidth = h * 0.007;
+    g.globalAlpha = 0.7;
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+  g.strokeStyle = css([colour[0] * 1.35 + 36, colour[1] * 1.2 + 32, colour[2] * 1.3 + 18]);
+  for (const [w, to] of [[0.024, 0.45], [0.013, 0.93]]) {
+    g.lineWidth = h * w * (parallel ? 1.6 : 1);
+    g.beginPath();
+    g.moveTo(0, h * 0.01);
+    g.lineTo(0, -h * to);
+    g.stroke();
+  }
+}
 
 export function leafAtlas(tile: number): THREE.DataTexture {
   const size = tile * 2;
@@ -106,9 +193,19 @@ export function leafAtlas(tile: number): THREE.DataTexture {
       drawLeaf(g, px, py, last ? a : a + side * (0.65 + rnd() * 0.65), l, s.wide * (0.6 + rnd() * 0.5), green(s.spread), s.veins);
     }
   };
-  inTile(LEAF.broad, () => {
-    const s: Style = { len: 215, wide: 62, gap: 74, spread: 0.4, veins: 7, twig: '#4b4a2c' };
-    for (const [a, l] of [[-2.65, 430], [-0.5, 430], [-2.2, 560], [-0.95, 560], [-1.8, 690], [-1.32, 700], [-1.57, 560]]) twig(0, -30, a, l, s);
+  const blades: Array<[number, Rgb]> = [
+    [BLADE.oval, [66, 98, 44]],
+    [BLADE.toothed, [92, 128, 52]],
+    [BLADE.long, [104, 132, 58]],
+    [BLADE.small, [98, 124, 54]],
+  ];
+  inTile(LEAF.blades, () => {
+    for (const [kind, colour] of blades) {
+      g.save();
+      g.translate((kind % 2) * 512 - 256, -Math.floor(kind / 2) * 512 - 12);
+      drawBlade(g, 488, colour, kind, rnd);
+      g.restore();
+    }
   });
   inTile(LEAF.shrub, () => {
     const s: Style = { len: 98, wide: 30, gap: 27, spread: 0.55, veins: 4, twig: '#51442f' };
@@ -122,31 +219,70 @@ export function leafAtlas(tile: number): THREE.DataTexture {
     }
   });
   inTile(LEAF.fern, () => {
-    // One frond; several of them make a plant.
-    const stem = (t: number): [number, number] => [70 * Math.sin(t * 2.2), -10 - 960 * t];
-    g.strokeStyle = '#5c6a30';
-    g.lineWidth = 9;
-    g.beginPath();
-    g.moveTo(0, -10);
-    for (let i = 1; i <= 20; i++) g.lineTo(...stem(i / 20));
-    g.stroke();
-    const pairs = 21;
-    for (let i = 0; i < pairs; i++) {
-      const t = 0.14 + (0.85 * i) / pairs;
-      const [x, y] = stem(t);
-      const len = 400 * Math.sin(Math.PI * (0.24 + t * 0.76)) + 14;
-      for (const side of [-1, 1]) {
-        const c = green(0.25);
-        const a = -Math.PI / 2 + side * (1.22 - t * 0.25);
-        // Each pinna is a narrow blade with a row of small lobes on both sides.
-        drawLeaf(g, x, y, a, len * 0.97, 9 * (1 - t * 0.45), c, 0);
-        const lobes = Math.max(4, Math.round(len / 17));
-        for (let j = 0; j < lobes; j++) {
-          const d = (len * j) / lobes;
-          const lobe = 25 * (1 - (0.8 * j) / lobes) * (1 - t * 0.45) + 4;
-          for (const s2 of [-1, 1]) drawLeaf(g, x + Math.cos(a) * d, y + Math.sin(a) * d, a + s2 * 1.05, lobe * 1.15, lobe * 0.38, c, 0);
+    // One frond in its real proportions, stretched to use the whole width of its place. Feathery:
+    // each side blade is itself cut into rounded lobes that join at its midrib.
+    g.scale(1 / FROND_WIDTH, 1);
+    const half = 512 * FROND_WIDTH * 0.95;
+    const pairs = 25;
+    const pinna = (x: number, y: number, a: number, len: number, room: number) => {
+      const v = 0.86 + rnd() * 0.28;
+      const colour: Rgb = [94 * v + rnd() * 12, 132 * v, 48 * v];
+      g.save();
+      g.translate(x, y);
+      g.rotate(a);
+      const lobes = Math.max(4, Math.round(len / 11));
+      for (let j = 0; j <= lobes; j++) {
+        const t = j / (lobes + 0.4);
+        const w = room * 0.6 * (1 - t ** 1.7) ** 0.8 + 1.5;
+        const px = len * t;
+        for (const s of [-1, 1]) {
+          // Each lobe leans towards the tip; its far edge is in shade.
+          const shape = () => {
+            g.beginPath();
+            g.moveTo(px - 5.6, 0);
+            g.quadraticCurveTo(px - 4.6, s * w * 1.05, px + 3.4, s * w);
+            g.quadraticCurveTo(px + 8.4, s * w * 0.72, px + 5.8, 0);
+            g.closePath();
+          };
+          const grad = g.createLinearGradient(0, 0, 0, s * w);
+          grad.addColorStop(0, css(colour, 0.74));
+          grad.addColorStop(0.5, css(colour, s < 0 ? 1.14 : 0.98));
+          grad.addColorStop(1, css(colour, 0.9));
+          shape();
+          g.fillStyle = grad;
+          g.fill();
+          g.strokeStyle = css(colour, 0.6);
+          g.globalAlpha = 0.6;
+          g.lineWidth = 0.8;
+          g.stroke();
+          g.globalAlpha = 1;
         }
       }
+      g.strokeStyle = css([134, 150, 74]);
+      g.lineWidth = 1.7;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(len * 0.96, 0);
+      g.stroke();
+      g.restore();
+    };
+    for (let i = 0; i < pairs; i++) {
+      const t = 0.13 + (0.86 * i) / pairs;
+      const y = -1000 * t;
+      // Widest a third of the way up, then a long even taper.
+      const len = half * Math.min(1, 0.5 + (t - 0.13) * 2.6) * (1 - t ** 2.1) ** 0.75;
+      for (const side of [-1, 1]) {
+        pinna(0, y - side * 5, -Math.PI / 2 + side * (1.32 - t * 0.35), Math.max(9, len / Math.sin(1.32 - t * 0.35)) * (0.94 + rnd() * 0.08), 37 * (1 - t * 0.35));
+      }
+    }
+    g.strokeStyle = '#7c6f3a';
+    g.lineWidth = 7;
+    for (const [from, to, w] of [[0, 0.35, 7], [0.3, 0.7, 4.5], [0.65, 0.97, 2.6]]) {
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(0, -1000 * from);
+      g.lineTo(0, -1000 * to);
+      g.stroke();
     }
   });
   inTile(LEAF.canopy, () => {
