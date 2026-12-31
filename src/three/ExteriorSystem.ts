@@ -847,6 +847,8 @@ export class ExteriorSystem {
     tNightMoon: { value: THREE.Texture | null };
     // 夜の雰囲気 (uMoonlit 0 = the plain night, drawn as before)
     uMoonlit: { value: number };
+    uMoonTint: { value: THREE.Vector3 };
+    uMoonlitStars: { value: number };
     uMoonlitDir: { value: THREE.Vector3 };
     uMoonlitRadius: { value: number };
     uMilkyWay: { value: number };
@@ -936,6 +938,8 @@ export class ExteriorSystem {
       uNightMoon: { value: 0.0 },
       tNightMoon: { value: this.track(loadNightMoonTexture(maxAnisotropy)) },
       uMoonlit: { value: 0.0 },
+      uMoonTint: { value: new THREE.Vector3(1, 1, 1) },
+      uMoonlitStars: { value: 0.9 },
       uMoonlitDir: { value: new THREE.Vector3(-1, 0.16, -0.5).normalize() },
       uMoonlitRadius: { value: MOON_RADIUS.standard },
       uMilkyWay: { value: 0.0 },
@@ -1000,6 +1004,8 @@ export class ExteriorSystem {
           uniform float uNightMoon;
           uniform sampler2D tNightMoon;
           uniform float uMoonlit;
+          uniform vec3 uMoonTint;
+          uniform float uMoonlitStars;
           uniform vec3 uMoonlitDir;
           uniform float uMoonlitRadius;
           uniform float uMilkyWay;
@@ -1165,7 +1171,7 @@ export class ExteriorSystem {
               vec3 moonTint = mix(vec3(1.0), uSunColor / max(max(uSunColor.r, uSunColor.g), max(uSunColor.b, 1e-3)), 0.08);
               nightMoonCol.rgb *= moonTint * (0.35 + 1.0 * uSunIntensity);
               if (uMoonlit > 0.5) {
-                nightMoonCol.rgb *= 1.25;
+                nightMoonCol.rgb *= 1.25 * uMoonTint;
                 nightMoonCol.a *= 1.0 - 0.9 * moonHidden;
                 float off = max(0.0, moonAngle - uMoonlitRadius);
                 col += uSunColor * (0.55 * exp(-off * 26.0) + 0.22 * exp(-off * 7.0) + 0.08 * exp(-off * 2.2)) * mix(0.44, 0.22, step(0.001, uMilkyWay)) * (1.0 - 0.7 * moonHidden);
@@ -1179,7 +1185,7 @@ export class ExteriorSystem {
 
             // Subtle twinkling night stars
             if (uMoonlit > 0.5) {
-              if (h > 0.0) col += moonlitStars(dir, h) * (uMilkyWay > 0.001 ? 2.2 : 0.9);
+              if (h > 0.0) col += moonlitStars(dir, h) * uMoonlitStars;
             } else if (uStarAmount > 0.01 && h > 0.02) {
               vec2 starUv = floor(dir.xz / (h + 0.25) * 145.0);
               float rnd = hash21(starUv);
@@ -2084,7 +2090,7 @@ export class ExteriorSystem {
     for (const layer of this.ridgeLayers) placeRidgeLayerMesh(layer.mesh, layer.maxHeight, scale);
   }
 
-  /** 夜の雰囲気; null = the plain night and every other time of day, drawn as before. */
+  /** 夜 / 深夜の雰囲気; null = the plain nights and every other time of day, drawn as before. */
   private applyMoonlitSky(moonlit: MoonlitSky | null): void {
     const u = this.skyUniforms;
     u.uMoonlit.value = moonlit ? 1 : 0;
@@ -2092,7 +2098,9 @@ export class ExteriorSystem {
     u.uMilkyWay.value = moonlit?.stars ? 0.45 : 0;
     if (!moonlit) return;
     u.uMoonlitDir.value.copy(moonlit.direction);
-    u.uMoonlitRadius.value = moonlit.stars ? MOON_RADIUS.stars : MOON_RADIUS.standard;
+    u.uMoonlitRadius.value = moonlit.radius ?? (moonlit.stars ? MOON_RADIUS.stars : MOON_RADIUS.standard);
+    u.uMoonTint.value.set(...(moonlit.tint ?? [1, 1, 1]));
+    u.uMoonlitStars.value = (moonlit.stars ? 2.2 : 0.9) * (moonlit.starGain ?? 1);
     u.uMoonBankShift.value = moonBankShift(this.cloudClockSec);
     if (moonlit.clouds) {
       u.uCloudBaseColor.value.set(MOON_CLOUDS.baseColor);

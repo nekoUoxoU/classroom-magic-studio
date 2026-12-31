@@ -404,10 +404,15 @@ export interface MagicSettings {
 /** 夕方の雰囲気 (see EVENING_STYLES). */
 export type EveningStyle = 'beams' | 'silhouette' | 'afterglow' | 'clouds' | 'plain';
 
+/** 深夜の雰囲気 (see MIDNIGHT_STYLES). */
+export type MidnightStyle = 'candlelight' | 'coppermoon' | 'silver' | 'exitlight' | 'thunder' | 'plain';
+
 export interface EnvironmentSettings {
   timeOfDay: TimeOfDay;
   /** 夕方 only. Undefined = plain. */
   eveningStyle?: EveningStyle;
+  /** 深夜 only. Undefined = plain. */
+  midnightStyle?: MidnightStyle;
   sunIntensityMultiplier: number; // 0.2 - 2.0
   fogDensity: number; // 0 - 0.06
   windowReflection: number; // 0.1 - 1.0

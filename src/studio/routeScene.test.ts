@@ -122,3 +122,11 @@ test('a route keeps the evening style; without one or with an unknown one it is 
   assert.equal(saved({}), 'plain');
   assert.equal(saved({ eveningStyle: 'storm' }), 'plain');
 });
+
+test('a route keeps the midnight style; older routes keep the plain midnight', () => {
+  const saved = (environment: object) =>
+    sanitizeRouteScene({ environment: { timeOfDay: 'midnight', ...environment } })!.environment.midnightStyle;
+  assert.equal(saved({ midnightStyle: 'silver' }), 'silver');
+  assert.equal(saved({}), 'plain');
+  assert.equal(saved({ midnightStyle: 'storm' }), 'plain');
+});

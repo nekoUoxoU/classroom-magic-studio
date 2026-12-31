@@ -5,6 +5,7 @@ import {
   clamp,
 } from './presets';
 import { resolveEveningStyle } from './evening';
+import { resolveMidnightStyle } from './midnight';
 import { patchMakaiSky, type MakaiSkyPatch } from './makaiSky';
 import type {
   EnvironmentSettings,
@@ -138,11 +139,15 @@ export const EXTERIOR_TIME_MOODS: Record<TimeOfDay, ExteriorTimeMood> = {
 export const DEFAULT_EXTERIOR_SETTINGS: ExteriorSettings =
   DEFAULT_STUDIO_STATE.exterior;
 
-/** Sky and landscape of an environment, including the style of the 夕方. */
+/** Sky and landscape of an environment, including the style of the 夕方 / 深夜. */
 export function getExteriorMood(
-  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle'>,
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle' | 'midnightStyle'>,
 ): ExteriorTimeMood {
-  return { ...EXTERIOR_TIME_MOODS[environment.timeOfDay], ...resolveEveningStyle(environment).mood };
+  return {
+    ...EXTERIOR_TIME_MOODS[environment.timeOfDay],
+    ...resolveEveningStyle(environment).mood,
+    ...resolveMidnightStyle(environment).mood,
+  };
 }
 
 export function getTimeOfDayExteriorPatch(
