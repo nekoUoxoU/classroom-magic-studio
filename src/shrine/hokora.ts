@@ -124,24 +124,23 @@ export function buildHokora(materials: { wood: THREE.Material; copper: THREE.Mat
       }
     }
   }
-  // The carved pendant under the peak.
+  // The carved board in the peak: it tucks in under the edge boards, its lower side a shallow curve.
   const pendant = new THREE.Shape();
-  pendant.moveTo(-0.15, 0.03);
-  pendant.quadraticCurveTo(-0.18, -0.05, -0.1, -0.07);
-  pendant.quadraticCurveTo(-0.04, -0.075, 0, -0.13);
-  pendant.quadraticCurveTo(0.04, -0.075, 0.1, -0.07);
-  pendant.quadraticCurveTo(0.18, -0.05, 0.15, 0.03);
-  pendant.quadraticCurveTo(0, 0.075, -0.15, 0.03);
+  pendant.moveTo(0, 1.19);
+  pendant.lineTo(-0.17, 1.1);
+  pendant.bezierCurveTo(-0.2, 1.068, -0.13, 1.03, 0, 1.03);
+  pendant.bezierCurveTo(0.13, 1.03, 0.2, 1.068, 0.17, 1.1);
+  pendant.lineTo(0, 1.19);
   // Three oval openings, the outer two leaning towards the middle.
-  const ovals: Array<[number, number, number, number, number]> = [[-0.083, -0.008, 0.025, 0.041, -0.75], [0, -0.01, 0.023, 0.031, 0], [0.083, -0.008, 0.025, 0.041, 0.75]];
+  const ovals: Array<[number, number, number, number, number]> = [[-0.083, 1.08, 0.024, 0.04, -0.88], [0, 1.085, 0.022, 0.032, 0], [0.083, 1.08, 0.024, 0.04, 0.88]];
   for (const [x, y, w, h, turn] of ovals) {
     pendant.holes.push(new THREE.Path().absellipse(x, y, w, h, 0, Math.PI * 2, true, turn));
     // It is dark inside.
     const inside = new THREE.ShapeGeometry(new THREE.Shape().absellipse(x, y, w + 0.004, h + 0.004, 0, Math.PI * 2, false, turn), 24).toNonIndexed();
-    wood.push(tint(grainUv(inside.translate(0, 1.16, front + 0.238), 0), '#1c1917'));
+    wood.push(tint(grainUv(inside.translate(0, 0, front + 0.203), 0), '#1c1917'));
   }
-  const carved = new THREE.ExtrudeGeometry(pendant, { depth: 0.022, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 16 });
-  wood.push(tint(grainUv(carved.translate(0, 1.16, front + 0.235), 0), BARGE));
+  const carved = new THREE.ExtrudeGeometry(pendant, { depth: 0.022, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 24 });
+  wood.push(tint(grainUv(carved.translate(0, 0, front + 0.2), 0), '#a88c78'));
   // Ridge and its scalloped end tile.
   copper.push(board(0.13, 0.075, front - back + 0.44, 0, PEAK_Y + 0.03, (front + back) / 2, '#dddddd'));
   copper.push(board(0.17, 0.02, front - back + 0.47, 0, PEAK_Y + 0.075, (front + back) / 2, '#ffffff'));
