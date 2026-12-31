@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Backdrop, NearLeaves, buildMotes } from './atmosphere';
+import { effectUniforms, effectsFrom, type Effects } from './effects';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -9,6 +10,7 @@ import { HOME, fovFor } from './layout';
 import { readFocus } from './focus';
 import { CINEMA_START, GradePass, LensPass, cinemaFrom } from './lens';
 import { setMood, shared } from './materials';
+import { MistPass } from './mist';
 import type { Moment, Stage } from './stage';
 import { LiveFocus } from '../studio/cinemaFocus';
 import type { CinemaCamera } from '../studio/cinematic';
@@ -29,12 +31,17 @@ const FILM_CLOCK = 96;
 
 const CINEMA_KEY = 'kofune-shrine-cinema';
 
+const closers: Array<() => void> = [];
+
 /** Opens and closes a panel with its button; Escape closes it too. */
 function panelButton(button: HTMLElement, panel: HTMLElement): void {
   const open = (on: boolean) => {
+    // One at a time.
+    if (on) for (const close of closers) close();
     panel.hidden = !on;
     button.setAttribute('aria-expanded', String(on));
   };
+  closers.push(() => open(false));
   button.addEventListener('click', () => open(panel.hidden === true));
   window.addEventListener('keydown', (e) => e.key === 'Escape' && open(false));
 }
@@ -80,6 +87,36 @@ function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void 
   });
   show();
   return cinema;
+}
+
+const EFFECTS_KEY = 'kofune-shrine-effects';
+
+/** The four switches under 「演出」. */
+function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): Effects {
+  let saved: unknown = null;
+  try {
+    saved = JSON.parse(window.localStorage.getItem(EFFECTS_KEY) ?? 'null');
+  } catch {
+    // Unreadable: starts afresh.
+  }
+  // Mist costs the most: phones start without it.
+  const effects = effectsFrom(saved, { lanterns: true, mist: !phone, clouds: true, rain: false });
+  const panel = byId('effects-panel');
+  panelButton(byId('effects'), panel);
+  for (const field of panel.querySelectorAll('input')) {
+    const key = field.name as keyof Effects;
+    field.checked = effects[key];
+    field.addEventListener('change', () => {
+      effects[key] = field.checked;
+      onChange(effects);
+      try {
+        window.localStorage.setItem(EFFECTS_KEY, JSON.stringify(effects));
+      } catch {
+        // Works all the same, it is just not remembered.
+      }
+    });
+  }
+  return effects;
 }
 
 const TIME_KEY = 'kofune-shrine-time';
@@ -136,6 +173,8 @@ function start(): void {
   const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1) });
   const composer = new EffectComposer(renderer, buffer);
   composer.addPass(new RenderPass(scene, camera));
+  const mist = new MistPass(camera);
+  composer.addPass(mist);
   const shafts = new ShaftPass(camera);
   composer.addPass(shafts);
   const lens = new LensPass(camera, () => shafts.depth!);
@@ -150,6 +189,17 @@ function start(): void {
 
   const surroundings = new THREE.PMREMGenerator(renderer);
   let around: THREE.WebGLRenderTarget | null = null;
+  const showEffects = (effects: Effects) => {
+    forest.lanterns.visible = effects.lanterns;
+    effectUniforms.uLampPower.value = effects.lanterns ? TIMES[time].lamps : 0;
+    mist.enabled = effects.mist;
+    effectUniforms.uClouds.value = Number(effects.clouds);
+    forest.drips.visible = effects.rain;
+    effectUniforms.uWet.value = Number(effects.rain);
+    // Lanterns cast shadows.
+    renderer.shadowMap.needsUpdate = true;
+  };
+  const effects = effectSwitches(phone, showEffects);
   const showTime = (id: TimeId) => {
     const mood = TIMES[id];
     setMood(mood);
@@ -157,6 +207,8 @@ function start(): void {
     motes.setMood(mood);
     nearLeaves.setMood(mood);
     shafts.setMood(mood);
+    mist.setMood(mood);
+    effectUniforms.uLampPower.value = effects.lanterns ? mood.lamps : 0;
     renderer.toneMappingExposure = mood.exposure;
     grade.setMood(mood);
     sun.color.set(mood.sunColour);
@@ -169,7 +221,11 @@ function start(): void {
     sky.intensity = mood.sky[2];
     // Light from all around is the far forest itself.
     const before = around;
+    // Clouds pass over it, so it is taken without them.
+    const clouds = effectUniforms.uClouds.value;
+    effectUniforms.uClouds.value = 0;
     around = surroundings.fromScene(backdrop.surroundings, 0.03);
+    effectUniforms.uClouds.value = clouds;
     scene.environment = around.texture;
     scene.environmentIntensity = mood.ambient;
     before?.dispose();
@@ -203,6 +259,7 @@ function start(): void {
     byId('times').appendChild(button);
   }
   showTime(time);
+  showEffects(effects);
 
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   const steering = new Steering(renderer.domElement, camera, forest.pillars, () => calm.matches);

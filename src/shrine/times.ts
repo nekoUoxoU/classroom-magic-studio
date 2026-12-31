@@ -21,6 +21,10 @@ export interface Mood {
   air: { from: number; density: number; low: Vec3; high: Vec3; glow: Vec3 };
   /** Colour and strength of the shafts of light. */
   shafts: Vec3;
+  /** Mist on the ground: its own colour, and what the sun adds to it. */
+  mist: { shade: Vec3; sunny: Vec3 };
+  /** How brightly the stone lanterns seem to burn against the light of the time. */
+  lamps: number;
   /** Floating dust, or fireflies. */
   motes: { colour: Vec3; fireflies: boolean };
   /** Tint of the out-of-focus leaves close to the eye. */
@@ -46,6 +50,8 @@ export const TIMES: Record<TimeId, Mood> = {
     far: { colour: 0.55, tint: [0.3, 0.45, 0.68], glow: [0.75, 0.4, 0.14], overhead: [0.7, 0.8, 1.2] },
     air: { from: 7.5, density: 0.085, low: [0.075, 0.13, 0.215], high: [0.15, 0.235, 0.34], glow: [0.44, 0.25, 0.09] },
     shafts: [0.2, 0.128, 0.052],
+    mist: { shade: [0.17, 0.25, 0.37], sunny: [0.16, 0.1, 0.045] },
+    lamps: 0.45,
     motes: { colour: [1, 0.94, 0.78], fireflies: false },
     nearLeaves: '#dfe9e6',
     film: { shade: [0.88, 0.99, 1.14], light: [1.05, 1, 0.93] },
@@ -64,6 +70,8 @@ export const TIMES: Record<TimeId, Mood> = {
     far: { colour: 1, tint: [1, 1, 1], glow: [0, 0, 0], overhead: [0.9, 0.95, 1.5] },
     air: { from: 12, density: 0.06, low: [0.1, 0.165, 0.15], high: [0.24, 0.36, 0.26], glow: [0.17, 0.27, 0.36] },
     shafts: [0.15, 0.135, 0.099],
+    mist: { shade: [0.24, 0.31, 0.29], sunny: [0.13, 0.12, 0.085] },
+    lamps: 0.2,
     motes: { colour: [0.95, 1, 0.78], fireflies: false },
     nearLeaves: '#ffffff',
     film: { shade: [0.92, 1.01, 1.04], light: [1.03, 1.01, 0.95] },
@@ -83,6 +91,8 @@ export const TIMES: Record<TimeId, Mood> = {
     far: { colour: 0.35, tint: [0.62, 0.34, 0.27], glow: [1.25, 0.36, 0.06], overhead: [0.7, 0.35, 0.35] },
     air: { from: 8, density: 0.06, low: [0.085, 0.055, 0.085], high: [0.25, 0.115, 0.09], glow: [0.6, 0.19, 0.03] },
     shafts: [0.2, 0.082, 0.024],
+    mist: { shade: [0.15, 0.09, 0.12], sunny: [0.24, 0.09, 0.025] },
+    lamps: 0.85,
     motes: { colour: [1, 0.68, 0.35], fireflies: false },
     nearLeaves: '#d8a888',
     film: { shade: [0.95, 0.92, 1.12], light: [1.06, 0.99, 0.9] },
@@ -102,6 +112,8 @@ export const TIMES: Record<TimeId, Mood> = {
     far: { colour: 0.25, tint: [0.022, 0.04, 0.085], glow: [0.075, 0.13, 0.26], overhead: [0.6, 0.9, 1.6] },
     air: { from: 8, density: 0.06, low: [0.007, 0.014, 0.03], high: [0.018, 0.034, 0.068], glow: [0.055, 0.1, 0.2] },
     shafts: [0.02, 0.034, 0.066],
+    mist: { shade: [0.02, 0.036, 0.07], sunny: [0.018, 0.03, 0.055] },
+    lamps: 0.8,
     motes: { colour: [0.85, 1.25, 0.25], fireflies: true },
     nearLeaves: '#26344e',
     film: { shade: [0.88, 0.97, 1.16], light: [0.98, 1.01, 1.03] },

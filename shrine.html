@@ -57,11 +57,11 @@
       }
       #tools > * { pointer-events: auto; }
       #tools button[aria-pressed='true'], #tools button[aria-expanded='true'] { border-color: #dcebac; }
-      #cinema-panel {
+      :is(#cinema-panel, #effects-panel) {
         width: min(300px, 100%); margin-left: max(0px, calc(100% - 300px)); box-sizing: border-box; order: 9; display: grid; gap: 4px; padding: 10px 14px; border: 1px solid #ffffff2e;
         border-radius: 6px; background: #0e1c2bee;
       }
-      #cinema-panel[hidden], #help-panel[hidden] { display: none; }
+      #cinema-panel[hidden], #effects-panel[hidden], #help-panel[hidden] { display: none; }
       #help-panel {
         width: min(420px, 100%); margin-left: max(0px, calc(100% - 420px)); box-sizing: border-box; order: 9; padding: 12px 16px;
         border: 1px solid #ffffff2e; border-radius: 6px; background: #0e1c2bee;
@@ -89,10 +89,10 @@
         #lift { display: flex; }
         #view { user-select: none; -webkit-user-select: none; }
       }
-      #cinema-panel label { display: grid; grid-template-columns: 7.5em 1fr 3em; align-items: center; min-height: 36px; }
-      #cinema-panel label.switch { grid-template-columns: 1fr auto; }
-      #cinema-panel input { accent-color: #dcebac; margin: 0; min-width: 0; }
-      #cinema-panel input[type='checkbox'] { width: 20px; height: 20px; }
+      :is(#cinema-panel, #effects-panel) label { display: grid; grid-template-columns: 7.5em 1fr 3em; align-items: center; min-height: 36px; }
+      :is(#cinema-panel, #effects-panel) label.switch { grid-template-columns: 1fr auto; }
+      :is(#cinema-panel, #effects-panel) input { accent-color: #dcebac; margin: 0; min-width: 0; }
+      :is(#cinema-panel, #effects-panel) input[type='checkbox'] { width: 20px; height: 20px; }
       #cinema-panel output { text-align: right; font-variant-numeric: tabular-nums; }
       #tools button:hover { background: #1b3245; }
       #tools button:focus-visible { outline: 2px solid #dcebac; outline-offset: 2px; }
@@ -113,6 +113,7 @@
         <button type="button" id="reset">最初の構図</button>
         <button type="button" id="save">静止画を保存</button>
         <button type="button" id="cinema" aria-expanded="false" aria-controls="cinema-panel">シネマカメラ</button>
+        <button type="button" id="effects" aria-expanded="false" aria-controls="effects-panel">演出</button>
         <button type="button" id="film" aria-pressed="false">カメラ動画</button>
         <button type="button" id="fly" aria-pressed="false">飛ぶ</button>
         <button type="button" id="help" aria-expanded="false" aria-controls="help-panel">操作方法</button>
@@ -134,6 +135,12 @@
             <dt>ダブルタップ</dt><dd>その場所へ近づく</dd>
             <dt>「飛ぶ」</dt><dd>もう一度押すと歩きに戻る</dd>
           </dl>
+        </div>
+        <div id="effects-panel" hidden>
+          <label class="switch">石灯籠の灯り<input type="checkbox" name="lanterns" /></label>
+          <label class="switch">地を這う霧<input type="checkbox" name="mist" /></label>
+          <label class="switch">雲間の光<input type="checkbox" name="clouds" /></label>
+          <label class="switch">雨上がり<input type="checkbox" name="rain" /></label>
         </div>
         <div id="cinema-panel" hidden>
           <label class="switch">シネマカメラを使う<input type="checkbox" name="enabled" /></label>

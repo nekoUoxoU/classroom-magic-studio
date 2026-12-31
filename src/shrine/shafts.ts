@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { EFFECTS_GLSL, effectUniforms } from './effects';
 import { seeded } from './layout';
 import { shared } from './materials';
 import type { Mood } from './times';
@@ -30,6 +31,7 @@ export class ShaftPass extends Pass {
     );
     this.uniforms = {
       ...shared,
+      ...effectUniforms,
       uScene: { value: null as THREE.Texture | null },
       uDepth: { value: null as THREE.Texture | null },
       uToWorld: { value: new THREE.Matrix4() },
@@ -54,6 +56,7 @@ export class ShaftPass extends Pass {
           uniform vec4 uShafts[SHAFTS];
           uniform vec3 uColour;
           varying vec2 vUv;
+          ${EFFECTS_GLSL}
           void main() {
             vec4 w = uToWorld * vec4(vec3(vUv, texture2D(uDepth, vUv).r) * 2.0 - 1.0, 1.0);
             vec3 ray = w.xyz / w.w - uEye;
@@ -79,7 +82,7 @@ export class ShaftPass extends Pass {
               float y = up * uSunDir.y;
               float seen = smoothstep(0.6, 3.0, t) * smoothstep(-0.6 * thick, 2.0 * thick, solid - t) * (1.0 - smoothstep(5.5, 11.0, y)) * (1.0 - smoothstep(12.0, 26.0, up));
               float breath = 0.72 + 0.28 * sin(uTime * (0.21 + 0.03 * s.w) + s.w * 3.0);
-              sum += core * seen * breath * (0.45 + s.z) / deep;
+              sum += core * seen * breath * sunThrough(vec3(s.x, 0.0, s.y)) * (0.45 + s.z) / deep;
             }
             // Seen against the sun the air shines most.
             vec3 light = uColour * sum * (0.73 + max(0.0, b));
