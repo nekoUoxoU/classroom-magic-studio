@@ -1,3 +1,6 @@
+import { EVENING_STYLES, EVENING_STYLE_ORDER } from '../studio/evening';
+import { MIDNIGHT_STYLES, MIDNIGHT_STYLE_ORDER } from '../studio/midnight';
+import { StyleList } from './StyleList';
 import React, { useRef, useState } from 'react';
 import { MobileSheetHeader, useSheetSliders } from './MobileControls';
 import type { MobileLayout } from '../studio/mobileLayout';
@@ -106,6 +109,8 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  EveningStyle,
+  MidnightStyle,
   MorningSwitches,
   NightSwitches,
   TimeOfDay,
@@ -165,6 +170,8 @@ interface StudioInspectorProps {
   onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
+  onSelectEveningStyle: (style: EveningStyle) => void;
+  onSelectMidnightStyle: (style: MidnightStyle) => void;
   onUpdateMorningStyle: (
     patch: MorningSwitches,
   ) => void;
@@ -390,6 +397,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onUpdateEnvironment,
   onUpdateMorningStyle,
   onUpdateNightStyle,
+  onSelectEveningStyle,
+  onSelectMidnightStyle,
   onSelectTimeOfDay,
   onUpdateWeather,
   onTriggerThunder,
@@ -2488,6 +2497,45 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </div>
             )}
 
+            {state.environment.timeOfDay === 'evening' && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <h3 className="text-xs font-semibold text-zinc-200">夕方の雰囲気</h3>
+                <StyleList
+                  name="evening"
+                  label="夕方の雰囲気"
+                  order={EVENING_STYLE_ORDER}
+                  styles={EVENING_STYLES}
+                  selected={state.environment.eveningStyle ?? 'plain'}
+                  swatchOf={(id) => {
+                    const sky = getEnvironmentPreset({ timeOfDay: 'evening', eveningStyle: id });
+                    return [sky.skyTopColor, sky.skyHorizonColor];
+                  }}
+                  onSelect={onSelectEveningStyle}
+                />
+                <p className="text-[11px] text-zinc-400 px-1">
+                  切り替えると、太陽の強さ・色・向きは選んだ雰囲気の標準になります。カーテンは、手で変えていなければ一緒に変わります。
+                </p>
+              </div>
+            )}
+
+            {state.environment.timeOfDay === 'midnight' && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <h3 className="text-xs font-semibold text-zinc-200">深夜の雰囲気</h3>
+                <StyleList
+                  name="midnight"
+                  label="深夜の雰囲気"
+                  order={MIDNIGHT_STYLE_ORDER}
+                  styles={MIDNIGHT_STYLES}
+                  selected={state.environment.midnightStyle ?? 'plain'}
+                  swatchOf={(id) => MIDNIGHT_STYLES[id].swatch}
+                  onSelect={onSelectMidnightStyle}
+                />
+                <p className="text-[11px] text-zinc-400 px-1">
+                  切り替えると、月の光の強さ・色・向きは選んだ雰囲気の標準になります。カーテンは、手で変えていなければ一緒に変わります。「遠雷」を選ぶと下の天気が「雷」になり、ほかの雰囲気に変えると「なし」に戻ります。
+                </p>
+              </div>
+            )}
+
             <WeatherPanel
               timeOfDay={state.environment.timeOfDay}
               weather={state.weather}
@@ -2548,7 +2596,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
         {activeTab === 'EXTERIOR' && (
           <ExteriorPanel
-            timeOfDay={state.environment.timeOfDay}
+            environment={state.environment}
             exterior={state.exterior}
             treeModelName={
               assets.find((a) => a.id === (loadingSlots?.exteriorTree ?? slotReplacements.exteriorTree))?.name ?? null

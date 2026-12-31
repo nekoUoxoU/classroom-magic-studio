@@ -3,15 +3,18 @@ import test from 'node:test';
 import {
   MORNING_CURTAINS,
   NEUTRAL_LOOK,
-  curtainsForTimeOfDay,
+  curtainsForEnvironment,
   getCinematicLook,
   resolveCinemaCamera,
   resolveMorningStyle,
 } from './cinematic';
-import { getTimeOfDayExteriorPatch } from './exterior';
+import { EVENING_STYLES, EVENING_STYLE_ORDER } from './evening';
+import { EXTERIOR_TIME_MOODS, getExteriorMood, getTimeOfDayExteriorPatch } from './exterior';
 import { clampLightingPatch, getMorningStyleLightingPatch, getNightStyleLightingPatch, getTimeOfDayLightingPatch } from './lighting';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from './presets';
-import type { MorningSwitches } from './types';
+import { MIDNIGHT_STYLES, MIDNIGHT_STYLE_ORDER, weatherForEnvironment } from './midnight';
+import type { EveningStyle, MidnightStyle, MorningSwitches } from './types';
+import { DEFAULT_WEATHER_SETTINGS, patchWeather } from './weather';
 
 test('only the morning has a cinematic look', () => {
   for (const tod of TIME_OF_DAY_ORDER) {
@@ -20,21 +23,21 @@ test('only the morning has a cinematic look', () => {
 });
 
 test('morning draws the standard curtains and puts them back afterwards', () => {
-  const scene = curtainsForTimeOfDay(DEFAULT_STUDIO_STATE.scene, 'morning', 'evening');
-  const morning = curtainsForTimeOfDay(scene, 'evening', 'morning');
+  const scene = curtainsForEnvironment(DEFAULT_STUDIO_STATE.scene, { timeOfDay: 'morning' }, { timeOfDay: 'evening' });
+  const morning = curtainsForEnvironment(scene, { timeOfDay: 'evening' }, { timeOfDay: 'morning' });
   assert.equal(morning.curtainOpenness, MORNING_CURTAINS.curtainOpenness);
   assert.equal(morning.curtainBlackout, MORNING_CURTAINS.curtainBlackout);
-  assert.deepEqual(curtainsForTimeOfDay(morning, 'morning', 'day'), scene);
+  assert.deepEqual(curtainsForEnvironment(morning, { timeOfDay: 'morning' }, { timeOfDay: 'day' }), scene);
 });
 
 test('curtains the user has set are left alone', () => {
   const scene = { ...DEFAULT_STUDIO_STATE.scene, curtainOpenness: 0.9 };
-  assert.equal(curtainsForTimeOfDay(scene, 'evening', 'morning'), scene);
-  assert.equal(curtainsForTimeOfDay(scene, 'morning', 'day'), scene);
+  assert.equal(curtainsForEnvironment(scene, { timeOfDay: 'evening' }, { timeOfDay: 'morning' }), scene);
+  assert.equal(curtainsForEnvironment(scene, { timeOfDay: 'morning' }, { timeOfDay: 'day' }), scene);
   const reopened = { ...scene, ...MORNING_CURTAINS, curtainOpenness: 1 };
-  assert.equal(curtainsForTimeOfDay(reopened, 'morning', 'day'), reopened);
+  assert.equal(curtainsForEnvironment(reopened, { timeOfDay: 'morning' }, { timeOfDay: 'day' }), reopened);
   // Pressing 朝 again keeps curtains that were opened by hand during the morning
-  assert.equal(curtainsForTimeOfDay(DEFAULT_STUDIO_STATE.scene, 'morning', 'morning'), DEFAULT_STUDIO_STATE.scene);
+  assert.equal(curtainsForEnvironment(DEFAULT_STUDIO_STATE.scene, { timeOfDay: 'morning' }, { timeOfDay: 'morning' }), DEFAULT_STUDIO_STATE.scene);
 });
 
 test('the cinema camera is off by default and old / broken settings are safe', () => {
@@ -68,12 +71,12 @@ test('the studio opens in the morning, just as if 朝 had been picked', () => {
   const start = DEFAULT_STUDIO_STATE;
   assert.equal(start.environment.timeOfDay, 'morning');
   const evening = {
-    scene: curtainsForTimeOfDay(start.scene, 'morning', 'evening'),
+    scene: curtainsForEnvironment(start.scene, { timeOfDay: 'morning' }, { timeOfDay: 'evening' }),
     lighting: clampLightingPatch(start.lighting, getTimeOfDayLightingPatch({ timeOfDay: 'evening' })),
     exterior: getTimeOfDayExteriorPatch('evening', start.exterior),
   };
   assert.notDeepEqual(evening.scene, start.scene);
-  assert.deepEqual(curtainsForTimeOfDay(evening.scene, 'evening', 'morning'), start.scene);
+  assert.deepEqual(curtainsForEnvironment(evening.scene, { timeOfDay: 'evening' }, { timeOfDay: 'morning' }), start.scene);
   assert.deepEqual(clampLightingPatch(evening.lighting, getTimeOfDayLightingPatch(start.environment)), start.lighting);
   assert.deepEqual(getTimeOfDayExteriorPatch('morning', evening.exterior), start.exterior);
   assert.equal(start.environment.fogDensity, TIME_OF_DAY_PRESETS.morning.fogDensity);
@@ -228,4 +231,84 @@ test('夜: switching between the moods keeps a moon placed with the sliders', ()
   assert.equal('sunAzimuthDeg' in getNightStyleLightingPatch(a, { ...a, nightStars: true }, { nightStars: true }), false);
   assert.equal(getNightStyleLightingPatch(a, none, { nightMoonbeams: false }).sunElevationDeg, TIME_OF_DAY_PRESETS.night.sunElevationDeg);
   assert.deepEqual(getNightStyleLightingPatch(a, a, { nightMoonbeamsAmount: 0.5 }), {});
+});
+
+test('each evening style has its own light, sky and look; the plain one is the old evening', () => {
+  const evening = { timeOfDay: 'evening' } as const;
+  const presets = new Set<string>();
+  for (const eveningStyle of EVENING_STYLE_ORDER) {
+    const env = { ...evening, eveningStyle };
+    presets.add(JSON.stringify([getEnvironmentPreset(env), getExteriorMood(env)]));
+    assert.equal(getCinematicLook(env) === NEUTRAL_LOOK, eveningStyle === 'plain', eveningStyle);
+    // The sliders hold what the style asks for, unclamped
+    const patch = getTimeOfDayLightingPatch(env);
+    assert.deepEqual(clampLightingPatch(DEFAULT_STUDIO_STATE.lighting, patch), { ...DEFAULT_STUDIO_STATE.lighting, ...patch });
+  }
+  assert.equal(presets.size, EVENING_STYLE_ORDER.length);
+  // Older settings have no style
+  assert.equal(getEnvironmentPreset(evening), TIME_OF_DAY_PRESETS.evening);
+  assert.deepEqual(getExteriorMood(evening), EXTERIOR_TIME_MOODS.evening);
+  assert.equal(getEnvironmentPreset({ timeOfDay: 'night', eveningStyle: 'beams' }), TIME_OF_DAY_PRESETS.night);
+});
+
+test('evening styles change standard curtains only, and other times of day put them back', () => {
+  const start = DEFAULT_STUDIO_STATE;
+  const env = (eveningStyle: EveningStyle) => ({ ...start.environment, timeOfDay: 'evening', eveningStyle }) as const;
+  const day = { ...start.environment, timeOfDay: 'day' } as const;
+  const standard = curtainsForEnvironment(start.scene, start.environment, day);
+  let scene = standard;
+  let from: Parameters<typeof curtainsForEnvironment>[1] = day;
+  for (const id of EVENING_STYLE_ORDER) {
+    scene = curtainsForEnvironment(scene, from, env(id));
+    from = env(id);
+    assert.equal(scene.curtainOpenness, EVENING_STYLES[id].curtains?.curtainOpenness ?? standard.curtainOpenness, id);
+  }
+  assert.deepEqual(curtainsForEnvironment(scene, from, day), standard);
+  const own = { ...standard, curtainOpenness: 0.3 };
+  assert.equal(curtainsForEnvironment(own, day, env('beams')), own);
+});
+
+test('each midnight style has its own light, sky and look; the plain one is the old midnight', () => {
+  const midnight = { timeOfDay: 'midnight' } as const;
+  const presets = new Set<string>();
+  for (const midnightStyle of MIDNIGHT_STYLE_ORDER) {
+    const env = { ...midnight, midnightStyle };
+    presets.add(JSON.stringify([getEnvironmentPreset(env), getExteriorMood(env)]));
+    assert.equal(getCinematicLook(env) === NEUTRAL_LOOK, midnightStyle === 'plain', midnightStyle);
+    const patch = getTimeOfDayLightingPatch(env);
+    assert.deepEqual(clampLightingPatch(DEFAULT_STUDIO_STATE.lighting, patch), { ...DEFAULT_STUDIO_STATE.lighting, ...patch });
+  }
+  assert.equal(presets.size, MIDNIGHT_STYLE_ORDER.length);
+  assert.equal(getEnvironmentPreset(midnight), TIME_OF_DAY_PRESETS.midnight);
+  assert.deepEqual(getExteriorMood(midnight), EXTERIOR_TIME_MOODS.midnight);
+  assert.equal(getEnvironmentPreset({ timeOfDay: 'night', midnightStyle: 'silver' }), TIME_OF_DAY_PRESETS.night);
+  assert.equal(getCinematicLook({ timeOfDay: 'evening', midnightStyle: 'silver' }), NEUTRAL_LOOK);
+});
+
+test('midnight styles change standard curtains only, and the day puts them back', () => {
+  const start = DEFAULT_STUDIO_STATE;
+  const env = (midnightStyle: MidnightStyle) => ({ ...start.environment, timeOfDay: 'midnight', midnightStyle }) as const;
+  const day = { ...start.environment, timeOfDay: 'day' } as const;
+  const standard = curtainsForEnvironment(start.scene, start.environment, day);
+  let scene = standard;
+  let from: Parameters<typeof curtainsForEnvironment>[1] = day;
+  for (const id of MIDNIGHT_STYLE_ORDER) {
+    scene = curtainsForEnvironment(scene, from, env(id));
+    from = env(id);
+    assert.equal(scene.curtainOpenness, MIDNIGHT_STYLES[id].curtains?.curtainOpenness ?? standard.curtainOpenness, id);
+  }
+  assert.deepEqual(curtainsForEnvironment(scene, from, day), standard);
+});
+
+test('遠雷 switches the lightning on and off again; other changes leave the weather alone', () => {
+  const thunder = { timeOfDay: 'midnight', midnightStyle: 'thunder' } as const;
+  const silver = { timeOfDay: 'midnight', midnightStyle: 'silver' } as const;
+  const own = patchWeather(DEFAULT_WEATHER_SETTINGS, { thunder: { intervalMinSec: 7 } });
+  const on = weatherForEnvironment(own, silver, thunder);
+  assert.equal(on.type, 'thunder');
+  assert.equal(on.thunder.intervalMinSec, 7);
+  assert.equal(weatherForEnvironment(on, thunder, silver).type, 'clear');
+  assert.equal(weatherForEnvironment(on, thunder, { ...thunder, timeOfDay: 'day' }).type, 'clear');
+  assert.equal(weatherForEnvironment(on, silver, { ...silver, timeOfDay: 'makai' }).type, 'thunder');
+  assert.equal(weatherForEnvironment(own, { ...thunder, timeOfDay: 'day' }, thunder).type, 'thunder');
 });

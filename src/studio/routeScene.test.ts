@@ -114,3 +114,19 @@ test('the route that was open last opens again', () => {
   assert.equal(startHistory(routes, 'gone').currentId, routes[0].id);
   assert.equal(startHistory(routes).currentId, routes[0].id);
 });
+
+test('a route keeps the evening style; without one or with an unknown one it is the plain evening', () => {
+  const saved = (environment: object) =>
+    sanitizeRouteScene({ environment: { timeOfDay: 'evening', ...environment } })!.environment.eveningStyle;
+  assert.equal(saved({ eveningStyle: 'clouds' }), 'clouds');
+  assert.equal(saved({}), 'plain');
+  assert.equal(saved({ eveningStyle: 'storm' }), 'plain');
+});
+
+test('a route keeps the midnight style; older routes keep the plain midnight', () => {
+  const saved = (environment: object) =>
+    sanitizeRouteScene({ environment: { timeOfDay: 'midnight', ...environment } })!.environment.midnightStyle;
+  assert.equal(saved({ midnightStyle: 'silver' }), 'silver');
+  assert.equal(saved({}), 'plain');
+  assert.equal(saved({ midnightStyle: 'storm' }), 'plain');
+});
