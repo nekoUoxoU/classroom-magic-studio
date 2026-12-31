@@ -1,3 +1,4 @@
+import { EVENING_STYLES, resolveEveningStyle } from './evening';
 import type { CameraSettings, EnvironmentSettings, MorningSwitches, SceneSettings, TimeOfDay } from './types';
 
 /**
@@ -172,7 +173,15 @@ const MORNING_LOOKS = {
   },
 } satisfies Record<string, { soft: CinematicLook; rays: CinematicLook }>;
 
-export type MorningEnvironment = Pick<EnvironmentSettings, 'timeOfDay'> & MorningSwitches;
+const EVENING_LOOKS = new Map(
+  Object.values(EVENING_STYLES).map((style) => [
+    style,
+    style.look ? { ...NEUTRAL_LOOK, ...style.look } : NEUTRAL_LOOK,
+  ]),
+);
+
+/** What decides the light: the time of day and the switches of 朝 / the style of 夕方. */
+export type LightEnvironment = Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle'> & MorningSwitches;
 
 export interface MorningStyle {
   dawn: boolean;
@@ -193,7 +202,7 @@ export function resolveAmount(value: number | undefined, range: { min: number; m
   return Math.min(range.max, Math.max(range.min, value));
 }
 
-export function resolveMorningStyle(environment: MorningEnvironment): MorningStyle {
+export function resolveMorningStyle(environment: LightEnvironment): MorningStyle {
   const morning = environment.timeOfDay === 'morning';
   const dawn = morning && environment.morningDawn === true;
   return {
@@ -211,8 +220,8 @@ export function resolveMorningStyle(environment: MorningEnvironment): MorningSty
 }
 
 /** With dawn and leaves both on, the colours are the dawn's and the leaves split its beams. */
-export function getCinematicLook(environment: MorningEnvironment): CinematicLook {
-  if (environment.timeOfDay !== 'morning') return NEUTRAL_LOOK;
+export function getCinematicLook(environment: LightEnvironment): CinematicLook {
+  if (environment.timeOfDay !== 'morning') return EVENING_LOOKS.get(resolveEveningStyle(environment)) ?? NEUTRAL_LOOK;
   const style = resolveMorningStyle(environment);
   const look = MORNING_LOOKS[style.dawn ? 'dawn' : style.leaves ? 'leafy' : 'sunbeam'];
   const rays =
@@ -261,18 +270,25 @@ const sameCurtains = (scene: CurtainPair, c: typeof STANDARD_CURTAINS) =>
   Math.abs(scene.curtainOpenness - c.curtainOpenness) < 1e-6 &&
   Math.abs((scene.curtainBlackout ?? STANDARD_CURTAINS.curtainBlackout) - c.curtainBlackout) < 1e-6;
 
+type CurtainEnvironment = Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle'>;
+
+const curtainsOf = (environment: CurtainEnvironment) =>
+  environment.timeOfDay === 'morning'
+    ? MORNING_CURTAINS
+    : (resolveEveningStyle(environment).curtains ?? STANDARD_CURTAINS);
+
 /**
- * Curtains when the time of day changes: morning draws them halfway, leaving morning puts
- * them back. Curtains the user has set to anything else are never touched.
+ * Curtains when the time of day or the style of the 夕方 changes: each has its standard ones.
+ * Curtains the user has set to anything else are never touched.
  */
-export function curtainsForTimeOfDay<T extends CurtainPair>(scene: T, from: TimeOfDay, to: TimeOfDay): T {
-  if (to === 'morning' && from !== 'morning' && sameCurtains(scene, STANDARD_CURTAINS)) {
-    return { ...scene, ...MORNING_CURTAINS };
-  }
-  if (from === 'morning' && to !== 'morning' && sameCurtains(scene, MORNING_CURTAINS)) {
-    return { ...scene, ...STANDARD_CURTAINS };
-  }
-  return scene;
+export function curtainsForEnvironment<T extends CurtainPair>(
+  scene: T,
+  from: CurtainEnvironment,
+  to: CurtainEnvironment,
+): T {
+  const before = curtainsOf(from);
+  const after = curtainsOf(to);
+  return !sameCurtains(after, before) && sameCurtains(scene, before) ? { ...scene, ...after } : scene;
 }
 
 export interface CinemaCamera {

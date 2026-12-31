@@ -88,7 +88,7 @@ import {
 } from './studio/presets';
 import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
 import type { MakaiSkyPatch } from './studio/makaiSky';
-import { curtainsForTimeOfDay } from './studio/cinematic';
+import { curtainsForEnvironment } from './studio/cinematic';
 import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
@@ -166,6 +166,7 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  EveningStyle,
   MorningSwitches,
   TimeOfDay,
   WindowSettings,
@@ -591,7 +592,7 @@ export default function App() {
     const preset = TIME_OF_DAY_PRESETS[tod];
     setState((prev) => ({
       ...prev,
-      scene: curtainsForTimeOfDay(prev.scene, prev.environment.timeOfDay, tod),
+      scene: curtainsForEnvironment(prev.scene, prev.environment, { ...prev.environment, timeOfDay: tod }),
       lighting: clampLightingPatch(
         prev.lighting,
         getTimeOfDayLightingPatch({ ...prev.environment, timeOfDay: tod }),
@@ -622,6 +623,22 @@ export default function App() {
     },
     [],
   );
+
+  /** 夕方の雰囲気, with the curtains and sun sliders it sets. */
+  const handleSelectEveningStyle = useCallback((eveningStyle: EveningStyle) => {
+    setState((prev) => {
+      const environment = { ...prev.environment, eveningStyle };
+      return {
+        ...prev,
+        environment,
+        scene: curtainsForEnvironment(prev.scene, prev.environment, environment),
+        lighting:
+          environment.timeOfDay === 'evening'
+            ? clampLightingPatch(prev.lighting, getTimeOfDayLightingPatch(environment))
+            : prev.lighting,
+      };
+    });
+  }, []);
 
   const handleUpdateExterior = useCallback(
     (patch: {
@@ -1648,6 +1665,7 @@ export default function App() {
         onCancelMagicExport={handleCancelMagicExport}
         onErrorNotice={(msg) => setNotice(msg)}
         onUpdateMorningStyle={handleUpdateMorningStyle}
+        onSelectEveningStyle={handleSelectEveningStyle}
         onUpdateEnvironment={(patch) =>
           setState((prev) => ({
             ...prev,

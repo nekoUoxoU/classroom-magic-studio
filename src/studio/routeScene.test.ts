@@ -96,3 +96,11 @@ test('optional settings without a default are kept', () => {
     true,
   );
 });
+
+test('a route keeps the evening style; without one or with an unknown one it is the plain evening', () => {
+  const saved = (environment: object) =>
+    sanitizeRouteScene({ environment: { timeOfDay: 'evening', ...environment } })!.environment.eveningStyle;
+  assert.equal(saved({ eveningStyle: 'clouds' }), 'clouds');
+  assert.equal(saved({}), 'plain');
+  assert.equal(saved({ eveningStyle: 'storm' }), 'plain');
+});

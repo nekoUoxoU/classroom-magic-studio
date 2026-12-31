@@ -1,3 +1,4 @@
+import { EVENING_STYLES, EVENING_STYLE_ORDER } from '../studio/evening';
 import React, { useRef, useState } from 'react';
 import { MobileSheetHeader, useSheetSliders } from './MobileControls';
 import type { MobileLayout } from '../studio/mobileLayout';
@@ -105,6 +106,7 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  EveningStyle,
   MorningSwitches,
   TimeOfDay,
   WindStrengthPreset,
@@ -163,6 +165,7 @@ interface StudioInspectorProps {
   onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
+  onSelectEveningStyle: (style: EveningStyle) => void;
   onUpdateMorningStyle: (
     patch: MorningSwitches,
   ) => void;
@@ -386,6 +389,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onErrorNotice,
   onUpdateEnvironment,
   onUpdateMorningStyle,
+  onSelectEveningStyle,
   onSelectTimeOfDay,
   onUpdateWeather,
   onTriggerThunder,
@@ -2415,6 +2419,48 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </div>
             )}
 
+            {state.environment.timeOfDay === 'evening' && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <h3 className="text-xs font-semibold text-zinc-200">夕方の雰囲気</h3>
+                <div className="grid gap-1.5" role="radiogroup" aria-label="夕方の雰囲気">
+                  {EVENING_STYLE_ORDER.map((id) => {
+                    const style = EVENING_STYLES[id];
+                    const colors = getEnvironmentPreset({ timeOfDay: 'evening', eveningStyle: id });
+                    const active = (state.environment.eveningStyle ?? 'plain') === id;
+                    return (
+                      <button
+                        key={id}
+                        id={`evening-style-${id}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => onSelectEveningStyle(id)}
+                        className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#e5a93c]/16 border-[#e5a93c] text-white'
+                            : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="w-5 h-5 rounded-md border border-white/20 shrink-0"
+                          style={{
+                            background: `linear-gradient(180deg, ${colors.skyTopColor} 0%, ${colors.skyHorizonColor} 100%)`,
+                          }}
+                        />
+                        <span>
+                          <span className="block text-xs font-semibold">{style.labelJa}</span>
+                          <span className="block text-[11px] text-zinc-400">{style.description}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-zinc-400 px-1">
+                  切り替えると、太陽の強さ・色・向きは選んだ雰囲気の標準になります。カーテンは、手で変えていなければ一緒に変わります。
+                </p>
+              </div>
+            )}
+
             <WeatherPanel
               timeOfDay={state.environment.timeOfDay}
               weather={state.weather}
@@ -2475,7 +2521,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
         {activeTab === 'EXTERIOR' && (
           <ExteriorPanel
-            timeOfDay={state.environment.timeOfDay}
+            environment={state.environment}
             exterior={state.exterior}
             treeModelName={
               assets.find((a) => a.id === (loadingSlots?.exteriorTree ?? slotReplacements.exteriorTree))?.name ?? null

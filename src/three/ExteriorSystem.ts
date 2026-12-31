@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   BUILTIN_TREE_SPECIES,
-  EXTERIOR_TIME_MOODS,
+  getExteriorMood,
   type TreeInstancePlacement,
   generateTreePlacements,
   resolveExteriorMountains,
@@ -10,10 +10,10 @@ import {
 } from '../studio/exterior';
 import { makaiMoonDirection, resolveMakaiSky, type MakaiSkySettings } from '../studio/makaiSky';
 import { cutLeafBackground, neutralizeLeafColor } from '../studio/leafTexture';
-import { TIME_OF_DAY_PRESETS } from '../studio/presets';
+import type { LightEnvironment } from '../studio/cinematic';
+import { getEnvironmentPreset } from '../studio/presets';
 import type {
   ExteriorSettings,
-  TimeOfDay,
 } from '../studio/types';
 
 interface WindUniformSet {
@@ -1949,15 +1949,16 @@ export class ExteriorSystem {
   public update(
     dt: number,
     settings: ExteriorSettings,
-    timeOfDay: TimeOfDay,
+    environment: LightEnvironment,
     sunDirVec: THREE.Vector3,
     sunColorHex: string,
     sunDiscIntensity: number,
     flash: ExteriorFlashState | null = null,
     skyGain: readonly [number, number, number] = [1, 1, 1],
   ): void {
-    const preset = TIME_OF_DAY_PRESETS[timeOfDay];
-    const mood = EXTERIOR_TIME_MOODS[timeOfDay];
+    const { timeOfDay } = environment;
+    const preset = getEnvironmentPreset(environment);
+    const mood = getExteriorMood(environment);
     const makai = timeOfDay === 'makai' ? resolveMakaiSky(settings.makai) : null;
 
     // 1. Ensure InstancedMesh trees match current count/species/spacing/color
@@ -2019,6 +2020,7 @@ export class ExteriorSystem {
     this.skyUniforms.uTime.value = this.skyClockSec;
     this.skyUniforms.uCloudTime.value = this.cloudClockSec;
     this.applyMakaiSky(makai);
+    if (!makai) this.skyUniforms.uCloudCover.value = mood.cloudCover ?? 0;
     this.applyFlash(flash);
 
     // 4. Courtyard ground, opposite wing lights & mountain ridges

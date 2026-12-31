@@ -400,8 +400,13 @@ export interface MagicSettings {
   bloomEmberShare: number; // 0 - 5 (default 1, share capped at 100%): multiplier on the automatic bloom-ember share
 }
 
+/** 夕方の雰囲気 (see EVENING_STYLES). */
+export type EveningStyle = 'beams' | 'silhouette' | 'afterglow' | 'clouds' | 'plain';
+
 export interface EnvironmentSettings {
   timeOfDay: TimeOfDay;
+  /** 夕方 only. Undefined = plain. */
+  eveningStyle?: EveningStyle;
   sunIntensityMultiplier: number; // 0.2 - 2.0
   fogDensity: number; // 0 - 0.06
   windowReflection: number; // 0.1 - 1.0
@@ -644,6 +649,8 @@ export interface TimeOfDayPreset {
   defaultCeilingLightsOn: boolean;
   /** Strength of the reflected environment light, where it differs from the time of day's. */
   environmentLight?: number;
+  /** Colour of the light that varnish and metal reflect (default: neutral white). */
+  reflectionTint?: string;
 }
 
 export interface CameraPose {

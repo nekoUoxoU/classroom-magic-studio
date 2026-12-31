@@ -1,4 +1,4 @@
-import type { MorningEnvironment } from './cinematic';
+import type { LightEnvironment } from './cinematic';
 import type { LightingSettings, MorningSwitches, QualityPreset } from './types';
 import { clamp, getEnvironmentPreset } from './presets';
 
@@ -97,7 +97,7 @@ export function computeSunPosition(
 }
 
 export function getTimeOfDayLightingPatch(
-  environment: MorningEnvironment,
+  environment: LightEnvironment,
 ): Pick<
   LightingSettings,
   | 'sunIntensity'
@@ -123,7 +123,7 @@ export function getTimeOfDayLightingPatch(
  * sun; otherwise it stays where it is, also when it was moved with the sliders.
  */
 export function getMorningStyleLightingPatch(
-  environment: MorningEnvironment,
+  environment: LightEnvironment,
   switched: MorningSwitches,
 ): Partial<LightingSettings> {
   const { sunElevationDeg, sunAzimuthDeg, ...light } = getTimeOfDayLightingPatch(environment);

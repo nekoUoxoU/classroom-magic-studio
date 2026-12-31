@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { curtainsForTimeOfDay } from './cinematic';
+import { curtainsForEnvironment } from './cinematic';
 import {
   CURTAIN_BLACKOUT_DEFAULT,
   CURTAIN_COLORS,
@@ -18,7 +18,7 @@ import { DEFAULT_STUDIO_STATE } from './presets';
 
 test('defaults reproduce the former curtain exactly (45 %, linen)', () => {
   assert.equal(CURTAIN_BLACKOUT_DEFAULT, 0.45);
-  const evening = curtainsForTimeOfDay(DEFAULT_STUDIO_STATE.scene, 'morning', 'evening');
+  const evening = curtainsForEnvironment(DEFAULT_STUDIO_STATE.scene, { timeOfDay: 'morning' }, { timeOfDay: 'evening' });
   assert.equal(evening.curtainBlackout, 0.45);
   assert.equal(DEFAULT_STUDIO_STATE.scene.curtainColor, 'linen');
   const p = computeCurtainClothParams(0.45);
