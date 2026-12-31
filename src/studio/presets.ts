@@ -1,4 +1,4 @@
-import { DEFAULT_CINEMA, MORNING_CURTAINS, resolveMorningStyle, type MorningEnvironment } from './cinematic';
+import { DEFAULT_CINEMA, MORNING_CURTAINS, resolveMorningStyle, resolveNightStyle, type MorningEnvironment } from './cinematic';
 import { DEFAULT_SKYBOX_SETTINGS } from './skybox';
 import { DEFAULT_SCHOOL_PROPS_SETTINGS } from './schoolProps';
 import { DEFAULT_WEATHER_SETTINGS } from './weather';
@@ -384,6 +384,39 @@ const LEAFY_MORNING_PRESET: Partial<TimeOfDayPreset> = {
   shadowDarknessNote: '葉の間から差す細い光の筋と、明るい木漏れ日',
 };
 
+/** 夜 with 月光の筋 or 雲間の月. The light comes in steeper than the moon is drawn (see moonElevationDeg). */
+const MOONLIT_NIGHT_PRESET: Partial<TimeOfDayPreset> = {
+  sunColor: '#b4cbf2',
+  sunElevationDeg: 19,
+  sunAzimuthDeg: -29,
+  volumetricColor: '#9db8e6',
+  volumetricIntensity: 0.9,
+  hemiSkyColor: '#3a5c98',
+  hemiGroundColor: '#0e1424',
+  hemiIntensity: 0.16,
+  windowFillColor: '#5b86d0',
+  windowFillIntensity: 0.2,
+  ambientColor: '#1c2f5a',
+  ambientIntensity: 0.06,
+  environmentLight: 0.05,
+  shadowDarknessNote: '窓の満月から差す青白い光の筋と、深い青の陰',
+};
+
+/** On top of it, 蝋燭の灯りと月の青: less light besides the candles. */
+const CANDLE_NIGHT_PRESET: Partial<TimeOfDayPreset> = {
+  sunColor: '#86aef5',
+  volumetricColor: '#7fa6f0',
+  hemiSkyColor: '#2c4f8c',
+  hemiGroundColor: '#0a0e1a',
+  hemiIntensity: 0.09,
+  windowFillColor: '#4673c4',
+  windowFillIntensity: 0.14,
+  ambientColor: '#16264c',
+  ambientIntensity: 0.04,
+  environmentLight: 0.025,
+  shadowDarknessNote: '深い青に沈んだ教室と、蝋燭の暖かい灯り',
+};
+
 /** The studio opens in the morning, set up just as when 朝 is picked. */
 const START = getEnvironmentPreset({ timeOfDay: 'morning', morningDawn: true, morningLeaves: true });
 
@@ -549,6 +582,11 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     // The standard morning: 夜明けの青と金 with 木漏れ日. Settings saved without them stay as they were.
     morningDawn: true,
     morningLeaves: true,
+    // The standard night: 月光の筋 with 雲間の月.
+    nightMoonbeams: true,
+    nightClouds: true,
+    nightCandles: false,
+    nightStars: false,
     sunIntensityMultiplier: 1.0,
     fogDensity: START.fogDensity,
     windowReflection: 0.65,
@@ -604,6 +642,8 @@ export function getEnvironmentPreset(
   environment: MorningEnvironment,
 ): TimeOfDayPreset {
   const base = TIME_OF_DAY_PRESETS[environment.timeOfDay] ?? TIME_OF_DAY_PRESETS.evening;
+  const night = resolveNightStyle(environment);
+  if (night.moonlit) return { ...base, ...MOONLIT_NIGHT_PRESET, ...(night.candles && CANDLE_NIGHT_PRESET) };
   const { dawn, leaves, dawnSun } = resolveMorningStyle(environment);
   const style = leaves ? { ...base, ...LEAFY_MORNING_PRESET } : base;
   if (!dawn) return style;

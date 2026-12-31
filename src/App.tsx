@@ -94,6 +94,7 @@ import {
   applyQualityPresetPatch,
   clampLightingPatch,
   getMorningStyleLightingPatch,
+  getNightStyleLightingPatch,
   getTimeOfDayLightingPatch,
 } from './studio/lighting';
 import {
@@ -167,6 +168,7 @@ import type {
   SlotReplacementMap,
   StudioState,
   MorningSwitches,
+  NightSwitches,
   TimeOfDay,
   WindowSettings,
 } from './studio/types';
@@ -622,6 +624,21 @@ export default function App() {
     },
     [],
   );
+
+  /** Switches of 夜の雰囲気, with the light each of them sets. */
+  const handleUpdateNightStyle = useCallback((patch: NightSwitches) => {
+    setState((prev) => {
+      const environment = { ...prev.environment, ...patch };
+      return {
+        ...prev,
+        environment,
+        lighting:
+          environment.timeOfDay === 'night'
+            ? clampLightingPatch(prev.lighting, getNightStyleLightingPatch(prev.environment, environment, patch))
+            : prev.lighting,
+      };
+    });
+  }, []);
 
   const handleUpdateExterior = useCallback(
     (patch: {
@@ -1648,6 +1665,7 @@ export default function App() {
         onCancelMagicExport={handleCancelMagicExport}
         onErrorNotice={(msg) => setNotice(msg)}
         onUpdateMorningStyle={handleUpdateMorningStyle}
+        onUpdateNightStyle={handleUpdateNightStyle}
         onUpdateEnvironment={(patch) =>
           setState((prev) => ({
             ...prev,

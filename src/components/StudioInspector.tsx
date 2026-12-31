@@ -65,6 +65,7 @@ import {
   MORNING_DAWN_SUN_RANGE,
   MORNING_FLOOR_GLARE_RANGE,
   MORNING_RAYS_RANGE,
+  NIGHT_MOONBEAMS_RANGE,
   resolveAmount,
 } from '../studio/cinematic';
 import type { RitualPropsDeskChoice } from '../studio/types';
@@ -106,6 +107,7 @@ import type {
   SlotReplacementMap,
   StudioState,
   MorningSwitches,
+  NightSwitches,
   TimeOfDay,
   WindStrengthPreset,
   WindowSettings,
@@ -166,6 +168,7 @@ interface StudioInspectorProps {
   onUpdateMorningStyle: (
     patch: MorningSwitches,
   ) => void;
+  onUpdateNightStyle: (patch: NightSwitches) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
   onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
   onTriggerThunder: () => void;
@@ -386,6 +389,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onErrorNotice,
   onUpdateEnvironment,
   onUpdateMorningStyle,
+  onUpdateNightStyle,
   onSelectTimeOfDay,
   onUpdateWeather,
   onTriggerThunder,
@@ -2411,6 +2415,60 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 />
                 <p className="text-[11px] text-zinc-400 px-1">
                   「夜明けの青と金」と「木漏れ日」は、両方オフで「朝日の光芒」、両方オンで青と金の中に細い光の筋が差します。この2つを切り替えると、太陽の強さと色は標準に戻ります。「木漏れ日」は光の向きも変わります。
+                </p>
+              </div>
+            )}
+
+            {state.environment.timeOfDay === 'night' && (
+              <div className="pt-2 border-t border-white/10 space-y-1">
+                <h3 className="text-xs font-semibold text-zinc-200">夜の雰囲気</h3>
+                <ToggleRow
+                  id="toggle-night-moonbeams"
+                  label="月光の筋"
+                  description="窓の満月から、青白い光の筋をカーテンの間に差し込ませます"
+                  checked={state.environment.nightMoonbeams === true}
+                  onChange={(v) => onUpdateNightStyle({ nightMoonbeams: v })}
+                />
+                {state.environment.nightMoonbeams === true && (
+                  <div className="ml-3 pl-2 border-l border-white/10">
+                    <NumericSlider
+                      id="slider-night-moonbeams"
+                      label="月光の筋の強さ"
+                      decimals={0}
+                      factor={100}
+                      unit="%"
+                      defaultValue={NIGHT_MOONBEAMS_RANGE.initial}
+                      value={resolveAmount(state.environment.nightMoonbeamsAmount, NIGHT_MOONBEAMS_RANGE)}
+                      min={NIGHT_MOONBEAMS_RANGE.min}
+                      max={NIGHT_MOONBEAMS_RANGE.max}
+                      step={0.05}
+                      onChange={(v) => onUpdateNightStyle({ nightMoonbeamsAmount: v })}
+                    />
+                  </div>
+                )}
+                <ToggleRow
+                  id="toggle-night-clouds"
+                  label="雲間の月"
+                  description="雲が月を横切るたびに、教室がゆっくり暗くなり、また明るくなります"
+                  checked={state.environment.nightClouds === true}
+                  onChange={(v) => onUpdateNightStyle({ nightClouds: v })}
+                />
+                <ToggleRow
+                  id="toggle-night-candles"
+                  label="蝋燭の灯りと月の青"
+                  description="教室を深い青に沈め、蝋燭の暖かい灯りを際立たせます"
+                  checked={state.environment.nightCandles === true}
+                  onChange={(v) => onUpdateNightStyle({ nightCandles: v })}
+                />
+                <ToggleRow
+                  id="toggle-night-stars"
+                  label="星降る夜"
+                  description="天の川とたくさんの星を出し、月を少し小さくします"
+                  checked={state.environment.nightStars === true}
+                  onChange={(v) => onUpdateNightStyle({ nightStars: v })}
+                />
+                <p className="text-[11px] text-zinc-400 px-1">
+                  4つは自由に組み合わせられます。全部オフにすると、以前の夜の光に戻ります。「雲間の月」は、EXTERIORタブで雲をオフにしていると動きません。
                 </p>
               </div>
             )}

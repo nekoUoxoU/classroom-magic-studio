@@ -9,7 +9,7 @@ import {
   resolveMorningStyle,
 } from './cinematic';
 import { getTimeOfDayExteriorPatch } from './exterior';
-import { clampLightingPatch, getMorningStyleLightingPatch, getTimeOfDayLightingPatch } from './lighting';
+import { clampLightingPatch, getMorningStyleLightingPatch, getNightStyleLightingPatch, getTimeOfDayLightingPatch } from './lighting';
 import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from './presets';
 import type { MorningSwitches } from './types';
 
@@ -202,4 +202,30 @@ test('床の照り返し grades the glare on the floor and nothing else', () => 
     assert.deepEqual({ ...at(amount), floorKnee, floorSunGlare }, standard);
   }
   assert.equal(getCinematicLook({ timeOfDay: 'evening', morningFloorGlare: 2 }), NEUTRAL_LOOK);
+});
+
+test('夜: the four switches combine; all off is the plain night', () => {
+  const plain = { timeOfDay: 'night' } as const;
+  assert.equal(getCinematicLook(plain), NEUTRAL_LOOK);
+  assert.equal(getEnvironmentPreset(plain), TIME_OF_DAY_PRESETS.night);
+  for (const key of ['nightMoonbeams', 'nightClouds', 'nightCandles', 'nightStars'] as const) {
+    const on = { ...plain, [key]: true };
+    assert.notEqual(getCinematicLook(on), NEUTRAL_LOOK, key);
+    assert.equal(getEnvironmentPreset(on).sunAzimuthDeg, -29, key);
+    assert.equal(getCinematicLook({ ...on, timeOfDay: 'midnight' }), NEUTRAL_LOOK, key);
+  }
+  const beams = getCinematicLook({ ...plain, nightMoonbeams: true });
+  const strong = getCinematicLook({ ...plain, nightMoonbeams: true, nightMoonbeamsAmount: 2 });
+  const withCandles = getCinematicLook({ ...plain, nightMoonbeams: true, nightCandles: true });
+  assert.ok(strong.shaftGain > beams.shaftGain);
+  assert.ok(withCandles.candleGain > 1 && withCandles.sunGain < beams.sunGain);
+  assert.ok(withCandles.shaftRays > 0);
+});
+
+test('夜: switching between the moods keeps a moon placed with the sliders', () => {
+  const a = { timeOfDay: 'night', nightMoonbeams: true } as const;
+  const none = { timeOfDay: 'night', nightMoonbeams: false } as const;
+  assert.equal('sunAzimuthDeg' in getNightStyleLightingPatch(a, { ...a, nightStars: true }, { nightStars: true }), false);
+  assert.equal(getNightStyleLightingPatch(a, none, { nightMoonbeams: false }).sunElevationDeg, TIME_OF_DAY_PRESETS.night.sunElevationDeg);
+  assert.deepEqual(getNightStyleLightingPatch(a, a, { nightMoonbeamsAmount: 0.5 }), {});
 });

@@ -1,5 +1,5 @@
-import type { MorningEnvironment } from './cinematic';
-import type { LightingSettings, MorningSwitches, QualityPreset } from './types';
+import { resolveNightStyle, type MorningEnvironment } from './cinematic';
+import type { LightingSettings, MorningSwitches, NightSwitches, QualityPreset } from './types';
 import { clamp, getEnvironmentPreset } from './presets';
 
 export interface QualityTierConfig {
@@ -137,6 +137,21 @@ export function getMorningStyleLightingPatch(
     ...(has('morningDawn') || has('morningLeaves') ? light : {}),
     ...(movesSun ? { sunElevationDeg, sunAzimuthDeg } : {}),
   };
+}
+
+/**
+ * Lighting after a switch of 夜の雰囲気 was changed. The moon only moves when the first switch goes
+ * on or the last one off, so a moon placed with the sliders otherwise stays.
+ */
+export function getNightStyleLightingPatch(
+  before: MorningEnvironment,
+  after: MorningEnvironment,
+  switched: NightSwitches,
+): Partial<LightingSettings> {
+  if (Object.keys(switched).every((key) => key === 'nightMoonbeamsAmount')) return {};
+  const { sunElevationDeg, sunAzimuthDeg, ...light } = getTimeOfDayLightingPatch(after);
+  const moves = resolveNightStyle(before).moonlit !== resolveNightStyle(after).moonlit;
+  return moves ? { ...light, sunElevationDeg, sunAzimuthDeg } : light;
 }
 
 export function applyQualityPresetPatch(preset: QualityPreset): Partial<LightingSettings> {
