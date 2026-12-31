@@ -5,6 +5,7 @@ import {
   type CandleSequenceSettings,
 } from './candleSequence';
 import { CURTAIN_COLOR_IDS } from './curtainLight';
+import { EVENING_STYLE_ORDER } from './evening';
 import { clampExteriorSettings } from './exterior';
 import { clampLightingPatch } from './lighting';
 import { clampMagicSettings } from './magic';
@@ -16,6 +17,7 @@ import { clampSchoolPropsSettings } from './schoolProps';
 import { clampSkyboxSettings } from './skybox';
 import type {
   CameraSettings,
+  EveningStyle,
   LightingSettings,
   PlacedPoster,
   SkyboxSettings,
@@ -76,13 +78,14 @@ export const picturesOf = ({ magic }: Pick<StudioState, 'magic'>): string[] =>
 
 const DEFAULTS = {
   ...DEFAULT_STUDIO_STATE,
-  // Routes saved before 朝 and 夜 started with their switches on keep the plain light.
+  // Routes saved before 朝 and 夜 started with their switches on, and before 夕方 had styles, keep the plain ones.
   environment: {
     ...DEFAULT_STUDIO_STATE.environment,
     morningDawn: false,
     morningLeaves: false,
     nightMoonbeams: false,
     nightClouds: false,
+    eveningStyle: 'plain' as EveningStyle,
   },
   exterior: clampExteriorSettings(DEFAULT_STUDIO_STATE.exterior, {}),
   weather: resolveWeather(undefined),
@@ -93,6 +96,7 @@ const QUALITY = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'];
 /** Settings with a fixed choice that the clamp functions let through unchecked. */
 const CHOICES: Record<string, readonly string[]> = {
   timeOfDay: Object.keys(TIME_OF_DAY_PRESETS),
+  eveningStyle: EVENING_STYLE_ORDER,
   curtainColor: CURTAIN_COLOR_IDS,
   qualityPreset: QUALITY,
   shadowQuality: QUALITY,

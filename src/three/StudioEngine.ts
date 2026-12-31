@@ -16,7 +16,6 @@ import { StudioOrbitControls } from './StudioOrbitControls';
 import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
 import { installSmoothShadowFilter } from './smoothShadowFilter';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
   ADJUSTABLE_SLOTS,
@@ -41,6 +40,7 @@ import {
 } from '../studio/presets';
 import { syncCandleSunPenumbra } from './candleSunPenumbra';
 import { moonElevationDeg, type MoonlitSky } from '../studio/nightSky';
+import { createRoomReflections } from './roomReflections';
 import { floorSunUniforms } from './floorSunSheen';
 import { candleSmokeFrame, candleSmokeLook } from '../studio/candleSmokeLook';
 import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, resolveNightStyle, type CinemaCamera } from '../studio/cinematic';
@@ -242,6 +242,8 @@ export class StudioEngine {
   private mouseOrbit: MouseOrbit;
   private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
+  /** pmremEnv in the colours of the evening styles, made when first needed. */
+  private readonly tintedEnvs = new Map<string, THREE.WebGLRenderTarget>();
   private textures: TextureBundle;
   private classroom: ClassroomRig;
   private exteriorSystem: ExteriorSystem;
@@ -442,11 +444,9 @@ export class StudioEngine {
     this.scene = new THREE.Scene();
 
     // Studio RoomEnvironment reflections (for wood floor, steel desk legs, aluminum frames & glass)
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.pmremEnv = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.pmremEnv = createRoomReflections(this.renderer);
     this.scene.environment = this.pmremEnv.texture;
     this.scene.environmentIntensity = 0.55;
-    pmremGenerator.dispose();
 
     // Fog matched to time-of-day horizon
     const envPreset = getEnvironmentPreset(initialState.environment);
@@ -1375,6 +1375,15 @@ export class StudioEngine {
     this.applySkyboxSyncImmediate();
   }
 
+  /** Lit ceiling lamps are reflected in their own colour, so they keep the plain room. */
+  private roomReflections(): THREE.WebGLRenderTarget {
+    const tint = getEnvironmentPreset(this.state.environment).reflectionTint;
+    if (!tint || this.state.lighting.ceilingLightsOn) return this.pmremEnv;
+    let env = this.tintedEnvs.get(tint);
+    if (!env) this.tintedEnvs.set(tint, (env = createRoomReflections(this.renderer, tint)));
+    return env;
+  }
+
   private applySkyboxSyncImmediate(): void {
     const activeAssetId = resolveActiveSkyboxAssetId(
       this.state.skybox,
@@ -1426,7 +1435,7 @@ export class StudioEngine {
           ceilingBoost,
       );
     } else {
-      this.scene.environment = this.pmremEnv.texture;
+      this.scene.environment = this.roomReflections().texture;
       this.scene.environmentRotation.set(0, 0, 0);
       this.scene.environmentIntensity = Math.min(
         0.75,
@@ -2513,7 +2522,7 @@ export class StudioEngine {
     this.exteriorSystem.update(
       dt + this.pendingExteriorDt,
       this.state.exterior,
-      this.state.environment.timeOfDay,
+      this.state.environment,
       this.sunDirVec,
       this.state.lighting.sunColor,
       sunDiscIntensity,
@@ -3103,6 +3112,7 @@ export class StudioEngine {
     this.assetLibrary.dispose();
     this.placedEntries.clear();
     this.pmremEnv.dispose();
+    for (const env of this.tintedEnvs.values()) env.dispose();
     this.textures.dispose();
     this.smokeTexture?.dispose();
     this.classroom.dispose();
