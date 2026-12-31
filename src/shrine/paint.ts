@@ -67,6 +67,8 @@ export function leafAtlas(tile: number): THREE.DataTexture {
   const k = tile / 1024;
   const green = (spread: number): Rgb => {
     const v = 1 + (rnd() - 0.5) * spread;
+    // Now and then a young yellowish leaf, or one that has begun to turn.
+    if (rnd() < 0.05) return [150 * v, 146 * v, 52 * v];
     return [92 * v + rnd() * 22, 128 * v, 50 * v + rnd() * 12];
   };
   const inTile = (index: number, draw: () => void) => {
@@ -136,12 +138,13 @@ export function leafAtlas(tile: number): THREE.DataTexture {
       for (const side of [-1, 1]) {
         const c = green(0.25);
         const a = -Math.PI / 2 + side * (1.22 - t * 0.25);
-        // Each pinna is itself a row of small lobes.
-        const lobes = Math.max(4, Math.round(len / 13));
+        // Each pinna is a narrow blade with a row of small lobes on both sides.
+        drawLeaf(g, x, y, a, len * 0.97, 9 * (1 - t * 0.45), c, 0);
+        const lobes = Math.max(4, Math.round(len / 17));
         for (let j = 0; j < lobes; j++) {
           const d = (len * j) / lobes;
           const lobe = 25 * (1 - (0.8 * j) / lobes) * (1 - t * 0.45) + 4;
-          for (const s2 of [-1, 1]) drawLeaf(g, x + Math.cos(a) * d, y + Math.sin(a) * d + (d * d) / 2600, a + s2 * 1.05, lobe, lobe * 0.34, c, 0);
+          for (const s2 of [-1, 1]) drawLeaf(g, x + Math.cos(a) * d, y + Math.sin(a) * d, a + s2 * 1.05, lobe * 1.15, lobe * 0.38, c, 0);
         }
       }
     }

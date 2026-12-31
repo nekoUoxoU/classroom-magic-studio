@@ -186,6 +186,17 @@ export class LeafCards {
     this.leaf.push(plant, own, normal.x, normal.z);
   }
 
+  /** A leafy twig that spreads flat towards the light, as leaves on a branch do. */
+  spray(at: THREE.Vector3, grow: THREE.Vector3, size: number, plant: number, colour: THREE.Color, rnd: Rnd): void {
+    const y = grow.clone().normalize();
+    const face = new THREE.Vector3((rnd() - 0.5) * 0.9, 1, (rnd() - 0.5) * 0.9);
+    const x = y.clone().cross(face).normalize();
+    const z = x.clone().cross(y);
+    this.matrices.push(new THREE.Matrix4().makeBasis(x, y, z).scale(new THREE.Vector3(size, size, size)).setPosition(at));
+    this.colours.push(colour.clone());
+    this.leaf.push(plant, 0, face.normalize().x, face.z);
+  }
+
   /** A round clump: sprigs grow outwards from inside it, darker the deeper they sit. */
   clump(at: THREE.Vector3, radius: THREE.Vector3, count: number, size: number, plant: number, colour: THREE.Color, rnd: Rnd): void {
     const n = new THREE.Vector3();

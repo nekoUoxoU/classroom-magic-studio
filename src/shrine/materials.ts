@@ -34,13 +34,14 @@ uniform sampler2D uCookie;
 varying vec3 vWorldP;
 varying vec3 vWorldN;
 
-/** 0..1: sunlight that finds a hole between the leaves above, moving slowly with them. */
+/** 0..1: sunlight that finds a hole between the leaves above, trembling as they move. */
 float sunFleck(vec3 p) {
   vec2 q = (p - uSunDir * (p.y / uSunDir.y)).xz;
-  vec2 sway = 0.004 * vec2(sin(uTime * 0.6), cos(uTime * 0.43));
-  float a = texture2D(uCookie, q * 0.115 + sway).r;
-  float b = texture2D(uCookie, q.yx * 0.29 - sway * 1.7).r;
-  return smoothstep(0.462, 0.52, a * 0.62 + b * 0.38);
+  vec2 sway = vec2(sin(uTime * 0.6 + q.y * 0.3), cos(uTime * 0.43 + q.x * 0.3));
+  float a = texture2D(uCookie, q * 0.115 + 0.0035 * sway).r;
+  float b = texture2D(uCookie, q.yx * 0.083 + 0.37 - 0.0045 * sway.yx).r;
+  float light = min(1.0, a * 1.5 + b * 0.8);
+  return light * light * (1.6 - 0.6 * light);
 }
 
 /** Moist air: farther things sink into the glow of the forest, most around the opening. */
@@ -62,19 +63,27 @@ const SUN_LIGHT = THREE.ShaderChunk.lights_fragment_begin
     `getDirectionalLightInfo( directionalLight, directLight );
     float fleck = sunFleck(vWorldP);
     #ifdef LEAF
+      // Looking up into the light one sees the undersides: lit through, not lit from above.
+      float below = smoothstep(0.42, 0.9, dot(normalize(vWorldP - cameraPosition), uSunDir));
+      // High leaves are the ones that catch the sun; what is left reaches the ground as flecks.
+      float crown = texture2D(uCookie, vWorldP.zx * 0.19 + vWorldP.y * 0.23).b;
+      fleck = max(fleck * 0.8, mix(0.02, 0.85, crown * crown) * smoothstep(4.5, 9.0, vWorldP.y));
       fleck = max(fleck, vOwn);
       vec3 through = directLight.color * fleck;
     #endif
-    directLight.color *= fleck;`,
+    directLight.color *= fleck;
+    #ifdef LEAF
+      directLight.color *= 1.0 - 0.85 * below;
+    #endif`,
   )
   .replace(
     /(directLight\.color \*= \( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap[^\n]*\n)/,
     `$1
     #ifdef LEAF
       // Seen against the sun, a leaf lets warm green light through.
-      through = mix(directLight.color, through, vOwn);
-      float against = 0.35 + 0.65 * saturate(-dot(geometryNormal, directLight.direction) * 0.6 + 0.4);
-      reflectedLight.directDiffuse += through * against * diffuseColor.rgb * vec3(0.27, 0.30, 0.09);
+      through = mix(directLight.color, through, max(vOwn, below));
+      float against = 0.35 + 0.65 * saturate(-dot(geometryNormal, directLight.direction) * 0.6 + 0.4) + 0.55 * below;
+      reflectedLight.directDiffuse += through * against * diffuseColor.rgb * vec3(0.17, 0.19, 0.06);
     #endif
     `,
   );

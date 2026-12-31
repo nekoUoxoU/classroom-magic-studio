@@ -7,73 +7,17 @@ export function buildBackdrop(): THREE.Mesh {
   // The painting's middle must lie towards -z, where the shrine is.
   const g = new THREE.SphereGeometry(45, 48, 32).rotateY(Math.PI / 2);
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: farForest(), side: THREE.BackSide, depthWrite: false, toneMapped: false }));
+  // Open sky overhead, between the leaves. Only for the eye: the forest's light stays the same.
+  const p = g.attributes.position;
+  const sky = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const k = THREE.MathUtils.smoothstep(p.getY(i) / 45, 0.42, 0.8);
+    sky.set([1 + k * 0.9, 1 + k * 0.95, 1 + k * 1.5], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(sky, 3));
+  (m.material as THREE.MeshBasicMaterial).vertexColors = true;
   m.renderOrder = -1;
   return m;
-}
-
-/** Soft shafts of light from the upper left and right, breathing slowly. */
-export function buildRays(): THREE.Mesh {
-  const rnd = seeded(5);
-  const position: number[] = [];
-  const uv: number[] = [];
-  const tone: number[] = [];
-  for (let i = 0; i < 11; i++) {
-    const x = (i - 5) * 0.95 + rnd() * 0.5;
-    const z = 3.5 - rnd() * 5;
-    const w = 0.35 + rnd() * 0.8;
-    const slant = -0.9 - rnd() * 0.5;
-    const top = 8.5;
-    const bottom = -1.2 + rnd() * 1.6;
-    const a = [x - w / 2 - slant, top, z];
-    const b = [x + w / 2 - slant, top, z];
-    const c = [x + w * 0.9, bottom, z];
-    const d = [x - w * 0.9, bottom, z];
-    position.push(...a, ...d, ...b, ...b, ...d, ...c);
-    uv.push(0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0);
-    for (let k = 0; k < 6; k++) tone.push(i, 0.5 + 0.5 * Math.sin(i * 2.4));
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('aTone', new THREE.Float32BufferAttribute(tone, 2));
-  const mesh = new THREE.Mesh(
-    g,
-    new THREE.ShaderMaterial({
-      uniforms: shared,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      vertexShader: /* glsl */ `
-        attribute vec2 aTone;
-        varying vec2 vUv;
-        varying vec2 vTone;
-        varying float vD;
-        void main() {
-          vUv = uv;
-          vTone = aTone;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vD = -mv.z;
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        varying vec2 vUv;
-        varying vec2 vTone;
-        varying float vD;
-        void main() {
-          float across = sin(vUv.x * 3.14159);
-          float along = smoothstep(0.0, 0.75, vUv.y);
-          float breath = 0.7 + 0.3 * sin(uTime * 0.23 + vTone.x * 1.9);
-          vec3 c = mix(vec3(0.80, 0.95, 0.72), vec3(1.0, 0.9, 0.72), vTone.y);
-          float a = across * across * along * breath * 0.075 * smoothstep(1.0, 4.0, vD);
-          gl_FragColor = vec4(c * a, 1.0);
-        }`,
-    }),
-  );
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 2;
-  return mesh;
 }
 
 /** Dust and pollen floating in the light. */
