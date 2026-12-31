@@ -436,7 +436,8 @@ export type MorningSwitches = Pick<
 export interface ExteriorSkySettings {
   skyColorOverride: string | null;
   cloudsEnabled: boolean;
-  cloudAmount: number; // 0 - 1.0
+  cloudAmount: number; // 0 - 2.0 (above 1.0 the gaps close until the sky is overcast)
+  cloudThickness: number; // 0 (thin, bright) - 1.0 (thick, dark); 0.5 = the plain clouds
 }
 
 export interface ExteriorTreeSettings {

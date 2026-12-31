@@ -558,6 +558,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
       skyColorOverride: null,
       cloudsEnabled: true,
       cloudAmount: 0.48,
+      cloudThickness: 0.5,
     },
     trees: {
       selectedTreeId: 'builtin:mixed',

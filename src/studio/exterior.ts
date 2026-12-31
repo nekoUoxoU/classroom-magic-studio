@@ -168,7 +168,8 @@ export function clampExteriorSettings(
   const nextSky: ExteriorSkySettings = {
     ...prev.sky,
     ...patch.sky,
-    cloudAmount: clamp(patch.sky?.cloudAmount ?? prev.sky.cloudAmount, 0, 1),
+    cloudAmount: clamp(patch.sky?.cloudAmount ?? prev.sky.cloudAmount, 0, 2),
+    cloudThickness: clamp(patch.sky?.cloudThickness ?? prev.sky.cloudThickness ?? 0.5, 0, 1),
   };
 
   const nextTrees: ExteriorTreeSettings = {

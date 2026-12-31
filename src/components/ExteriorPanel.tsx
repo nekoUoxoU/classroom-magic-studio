@@ -242,10 +242,26 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           defaultValue={initial.exterior.sky.cloudAmount}
           value={exterior.sky.cloudAmount}
           min={0}
-          max={1}
+          max={2}
           step={0.02}
           disabled={!exterior.sky.cloudsEnabled}
           onChange={(v) => onUpdateExterior({ sky: { cloudAmount: v } })}
+        />
+        <NumericSlider
+          id="slider-ext-cloud-thickness"
+          label="雲の厚さ（暗さ）"
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          ends={['薄く明るい', '厚く暗い']}
+          defaultValue={initial.exterior.sky.cloudThickness}
+          value={exterior.sky.cloudThickness}
+          min={0}
+          max={1}
+          step={0.02}
+          disabled={!exterior.sky.cloudsEnabled}
+          onChange={(v) => onUpdateExterior({ sky: { cloudThickness: v } })}
         />
       </div>
 
