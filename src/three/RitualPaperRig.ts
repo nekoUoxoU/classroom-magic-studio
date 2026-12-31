@@ -70,6 +70,7 @@ import {
   STREAK_SPARK_MOTION,
   EMBER_RANGE_RADII,
   computeEmberRangeM,
+  sanitizeEmberRangeCm,
   computeEmberTightness,
   sanitizeEmberCandleGlow,
   computeEmberCandleGlowLevel,
@@ -740,7 +741,7 @@ export class RitualPaperRig {
   private candleShadowDirty = true;
   private readonly candleShadowKey = new Float64Array(8 + CANDLE_SHADOW_SLOTS * 7);
   private flashGrow = 0;
-  private readonly emberField = { x: 0, z: 0, radius: 0.1, floorY: 0 };
+  private readonly emberField = { x: 0, z: 0, radius: 0.1, floorY: 0, limit: 0 };
   private readonly tmpBox = new THREE.Box3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpViewport = new THREE.Vector4();
@@ -1131,6 +1132,7 @@ export class RitualPaperRig {
     this.emberField.z = pivot.z;
     // The swarm's range: follows the circle (auto) or a set radius in cm.
     this.emberField.radius = computeEmberRangeM(settings.emberRangeCm, circleRadius) / EMBER_RANGE_RADII;
+    this.emberField.limit = sanitizeEmberRangeCm(settings.emberRangeCm) / 100;
     this.emberField.floorY = this.paperTopY(settings) + 0.0015;
     stepSparks(this.sparkPool, dt, this.emberField);
     this.fineDesk.halfWidth = this.candleShadowUniforms.uCsDeskHalf.value.x;

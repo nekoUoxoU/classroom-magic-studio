@@ -37,9 +37,13 @@ export const FINE_SPARKS_PER_BURST = 150;
 /** Fall (m/s²), well below real gravity: the scene is small and should feel slowed down. */
 export const FINE_SPARK_GRAVITY = 1.5;
 export const FINE_SPARK_DRAG = 4.2;
+/** Radius (m) that holds nine in ten sparks thrown at reach 1 (measured). */
+const DEFAULT_THROW_M = 0.224;
+
 /** How far sparks are thrown compared with the default, from the range the swarm is given. */
-export function fineSparkReach(field: Pick<EmberField, 'radius'>): number {
-  return clamp(field.radius / EMBER_REFERENCE_RADIUS_M, 0.02, 3);
+export function fineSparkReach(field: Pick<EmberField, 'radius' | 'limit'>): number {
+  const { limit = 0 } = field;
+  return clamp(limit > 0 ? limit / DEFAULT_THROW_M : field.radius / EMBER_REFERENCE_RADIUS_M, 0.008, 3);
 }
 
 /** Speed kept when a spark skips off the desk (up / along). */
@@ -170,7 +174,7 @@ export function emitFineSparks(
   reach = 1,
 ): void {
   // Height changes less than width: wide does not shoot up, narrow is a small fountain.
-  const lift = Math.sqrt(reach);
+  const lift = Math.pow(reach, reach < 1 ? 0.7 : 0.5);
   let slot = -1;
   // Every k-th spark by share (not by chance), so even a few sparks keep the set mix.
   const share = sanitizeFineSparkFloat(floatShare);
@@ -239,7 +243,7 @@ function emitFloating(
       y: origin.y + 0.001,
       z: origin.z + Math.sin(a) * r,
       vx: Math.cos(dir) * speed,
-      vy: (0.02 + random() * 0.15) * Math.min(1, Math.sqrt(reach)),
+      vy: (0.02 + random() * 0.15) * Math.min(1, Math.pow(reach, 0.7)),
       vz: Math.sin(dir) * speed,
       age: -random() * stagger,
       life: 1.8 + random() * 2,
@@ -351,11 +355,11 @@ function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDes
       // The round embers' dance: swirl round the circle, slow turbulence, a lift that fades
       // as it cools, eased back towards the circle and below the hover height.
       // Kept to a narrow range the same way too (see stepSparks).
-      const R = Math.max(0.003, field.radius);
+      const R = Math.max(0.0015, field.radius);
       const tight = computeEmberTightness(R);
       const push = FLOAT_LIVELINESS * Math.pow(tight, 0.6);
       const pullIn = EMBER_CENTRE_PULL / Math.pow(tight, 0.6);
-      const low = Math.sqrt(tight);
+      const low = Math.pow(tight, 0.7);
       const dx = x - field.x;
       const dz = z - field.z;
       const r = Math.hypot(dx, dz) || 1e-6;
@@ -383,6 +387,21 @@ function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDes
     p.vel[o] = p.vel[o] * k + ax * h;
     p.vel[o + 1] = p.vel[o + 1] * k + ay * h;
     p.vel[o + 2] = p.vel[o + 2] * k + az * h;
+    // A set range holds: near its edge only the outward part of the motion is braked, so a
+    // spark that gets there curls round or drops instead of flying on.
+    const limit = field.limit ?? 0;
+    if (limit > 0) {
+      const dx = x - field.x;
+      const dz = z - field.z;
+      const r = Math.hypot(dx, dz) || 1e-6;
+      const out = (p.vel[o] * dx + p.vel[o + 2] * dz) / r;
+      const edge = clamp((r / limit - 0.7) / 0.3, 0, 1);
+      if (out > 0 && edge > 0) {
+        const brake = out * (1 - Math.exp(-60 * edge * h));
+        p.vel[o] -= (dx / r) * brake;
+        p.vel[o + 2] -= (dz / r) * brake;
+      }
+    }
     p.pos[o] += p.vel[o] * h;
     p.pos[o + 1] += p.vel[o + 1] * h;
     p.pos[o + 2] += p.vel[o + 2] * h;
