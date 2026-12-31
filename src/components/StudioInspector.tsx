@@ -1,3 +1,4 @@
+import { EVENING_STYLES, EVENING_STYLE_ORDER } from '../studio/evening';
 import React, { useRef, useState } from 'react';
 import { MobileSheetHeader, useSheetSliders } from './MobileControls';
 import type { MobileLayout } from '../studio/mobileLayout';
@@ -65,6 +66,7 @@ import {
   MORNING_DAWN_SUN_RANGE,
   MORNING_FLOOR_GLARE_RANGE,
   MORNING_RAYS_RANGE,
+  NIGHT_MOONBEAMS_RANGE,
   resolveAmount,
 } from '../studio/cinematic';
 import type { RitualPropsDeskChoice } from '../studio/types';
@@ -105,7 +107,9 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  EveningStyle,
   MorningSwitches,
+  NightSwitches,
   TimeOfDay,
   WindStrengthPreset,
   WindowSettings,
@@ -163,9 +167,11 @@ interface StudioInspectorProps {
   onCancelMagicExport: () => void;
   onErrorNotice: (msg: string) => void;
   onUpdateEnvironment: (patch: Partial<StudioState['environment']>) => void;
+  onSelectEveningStyle: (style: EveningStyle) => void;
   onUpdateMorningStyle: (
     patch: MorningSwitches,
   ) => void;
+  onUpdateNightStyle: (patch: NightSwitches) => void;
   onSelectTimeOfDay: (tod: TimeOfDay) => void;
   onUpdateWeather: (patch: { type?: WeatherType; thunder?: Partial<ThunderSettings> }) => void;
   onTriggerThunder: () => void;
@@ -386,6 +392,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
   onErrorNotice,
   onUpdateEnvironment,
   onUpdateMorningStyle,
+  onUpdateNightStyle,
+  onSelectEveningStyle,
   onSelectTimeOfDay,
   onUpdateWeather,
   onTriggerThunder,
@@ -1187,7 +1195,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <ToggleRow
                 id="toggle-curtain-wind"
                 label="風で揺らす"
-                description="窓の開閉量に応じて揺れの強さが連動します"
+                description="窓の開閉量に応じて揺れの強さが連動します。花瓶に挿した花も一緒に揺れます"
                 checked={state.curtainWind.enabled}
                 onChange={(v) => onUpdateCurtainWind({ enabled: v })}
               />
@@ -2131,7 +2139,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <ToggleRow
                 id="toggle-candle-smoke"
                 label="煙のエフェクト"
-                description="消火時に芯の先端から細い煙が立ち上ります"
+                description="消火時に芯の先から絹の帯のような煙がゆれて昇り、薄くほどけて消えます"
                 checked={state.candles.smokeEnabled}
                 onChange={(v) => onUpdateCandles({ smokeEnabled: v })}
               />
@@ -2153,6 +2161,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               />
 
               <NumericSlider
+                id="slider-candle-smoke-rise"
+                label="煙が昇る高さ"
+                size="md"
+                decimals={0}
+                unit="cm"
+                defaultValue={initial.candles.smokeRiseCm}
+                value={state.candles.smokeRiseCm}
+                min={10}
+                max={60}
+                step={1}
+                disabled={!state.candles.smokeEnabled}
+                onChange={(v) => onUpdateCandles({ smokeRiseCm: v })}
+              />
+
+              <NumericSlider
                 id="slider-candle-smoke-duration"
                 label="煙の持続時間"
                 size="md"
@@ -2161,7 +2184,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 defaultValue={initial.candles.smokeDurationSec}
                 value={state.candles.smokeDurationSec}
                 min={1.0}
-                max={5.0}
+                max={10.0}
                 step={0.1}
                 disabled={!state.candles.smokeEnabled}
                 onChange={(v) => onUpdateCandles({ smokeDurationSec: v })}
@@ -2415,6 +2438,102 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               </div>
             )}
 
+            {state.environment.timeOfDay === 'night' && (
+              <div className="pt-2 border-t border-white/10 space-y-1">
+                <h3 className="text-xs font-semibold text-zinc-200">夜の雰囲気</h3>
+                <ToggleRow
+                  id="toggle-night-moonbeams"
+                  label="月光の筋"
+                  description="窓の満月から、青白い光の筋をカーテンの間に差し込ませます"
+                  checked={state.environment.nightMoonbeams === true}
+                  onChange={(v) => onUpdateNightStyle({ nightMoonbeams: v })}
+                />
+                {state.environment.nightMoonbeams === true && (
+                  <div className="ml-3 pl-2 border-l border-white/10">
+                    <NumericSlider
+                      id="slider-night-moonbeams"
+                      label="月光の筋の強さ"
+                      decimals={0}
+                      factor={100}
+                      unit="%"
+                      defaultValue={NIGHT_MOONBEAMS_RANGE.initial}
+                      value={resolveAmount(state.environment.nightMoonbeamsAmount, NIGHT_MOONBEAMS_RANGE)}
+                      min={NIGHT_MOONBEAMS_RANGE.min}
+                      max={NIGHT_MOONBEAMS_RANGE.max}
+                      step={0.05}
+                      onChange={(v) => onUpdateNightStyle({ nightMoonbeamsAmount: v })}
+                    />
+                  </div>
+                )}
+                <ToggleRow
+                  id="toggle-night-clouds"
+                  label="雲間の月"
+                  description="雲が月を横切るたびに、教室がゆっくり暗くなり、また明るくなります"
+                  checked={state.environment.nightClouds === true}
+                  onChange={(v) => onUpdateNightStyle({ nightClouds: v })}
+                />
+                <ToggleRow
+                  id="toggle-night-candles"
+                  label="蝋燭の灯りと月の青"
+                  description="教室を深い青に沈め、蝋燭の暖かい灯りを際立たせます"
+                  checked={state.environment.nightCandles === true}
+                  onChange={(v) => onUpdateNightStyle({ nightCandles: v })}
+                />
+                <ToggleRow
+                  id="toggle-night-stars"
+                  label="星降る夜"
+                  description="天の川とたくさんの星を出し、月を少し小さくします"
+                  checked={state.environment.nightStars === true}
+                  onChange={(v) => onUpdateNightStyle({ nightStars: v })}
+                />
+                <p className="text-[11px] text-zinc-400 px-1">
+                  4つは自由に組み合わせられます。全部オフにすると、以前の夜の光に戻ります。「雲間の月」は、EXTERIORタブで雲をオフにしていると動きません。
+                </p>
+              </div>
+            )}
+
+            {state.environment.timeOfDay === 'evening' && (
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <h3 className="text-xs font-semibold text-zinc-200">夕方の雰囲気</h3>
+                <div className="grid gap-1.5" role="radiogroup" aria-label="夕方の雰囲気">
+                  {EVENING_STYLE_ORDER.map((id) => {
+                    const style = EVENING_STYLES[id];
+                    const colors = getEnvironmentPreset({ timeOfDay: 'evening', eveningStyle: id });
+                    const active = (state.environment.eveningStyle ?? 'plain') === id;
+                    return (
+                      <button
+                        key={id}
+                        id={`evening-style-${id}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => onSelectEveningStyle(id)}
+                        className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#e5a93c]/16 border-[#e5a93c] text-white'
+                            : 'bg-[#171b24] border-white/10 text-zinc-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="w-5 h-5 rounded-md border border-white/20 shrink-0"
+                          style={{
+                            background: `linear-gradient(180deg, ${colors.skyTopColor} 0%, ${colors.skyHorizonColor} 100%)`,
+                          }}
+                        />
+                        <span>
+                          <span className="block text-xs font-semibold">{style.labelJa}</span>
+                          <span className="block text-[11px] text-zinc-400">{style.description}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-zinc-400 px-1">
+                  切り替えると、太陽の強さ・色・向きは選んだ雰囲気の標準になります。カーテンは、手で変えていなければ一緒に変わります。
+                </p>
+              </div>
+            )}
+
             <WeatherPanel
               timeOfDay={state.environment.timeOfDay}
               weather={state.weather}
@@ -2475,7 +2594,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
         {activeTab === 'EXTERIOR' && (
           <ExteriorPanel
-            timeOfDay={state.environment.timeOfDay}
+            environment={state.environment}
             exterior={state.exterior}
             treeModelName={
               assets.find((a) => a.id === (loadingSlots?.exteriorTree ?? slotReplacements.exteriorTree))?.name ?? null

@@ -4,6 +4,7 @@ import { resolvePosterTier } from '../studio/posters/catalog';
 import { POSTER_SURFACES, posterCameraPose } from '../studio/posters/layout';
 import { SMALL_PROP_MAX_PLACED_SIZE, SMALL_PROP_MAX_SIZE, setSmallPropAo } from './smallPropAo';
 import { receiveFlowerLight, setFlowerLight } from './flowerLight';
+import { applyFlowerWind, createFlowerWindUniforms, flowerDepthMaterial, setFlowerSway } from './flowerWind';
 import { buildLightProp, droopGeometry, findVaseRim, type LightProp, type VaseRim } from './smallPropMesh';
 import { placedPosterRect } from '../studio/posters/settings';
 import * as THREE from 'three';
@@ -15,7 +16,6 @@ import { StudioOrbitControls } from './StudioOrbitControls';
 import { InstancedMirror, MIRRORED_LAYER } from './InstancedMirror';
 import { installSmoothShadowFilter } from './smoothShadowFilter';
 import { SunShadowCache, type SunShadowPlan } from './SunShadowCache';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DEFAULT_SLOT_REPLACEMENTS,
   ADJUSTABLE_SLOTS,
@@ -39,8 +39,11 @@ import {
   resolveCameraVignette,
 } from '../studio/presets';
 import { syncCandleSunPenumbra } from './candleSunPenumbra';
+import { moonElevationDeg, type MoonlitSky } from '../studio/nightSky';
+import { createRoomReflections } from './roomReflections';
 import { floorSunUniforms } from './floorSunSheen';
-import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, type CinemaCamera } from '../studio/cinematic';
+import { candleSmokeFrame, candleSmokeLook } from '../studio/candleSmokeLook';
+import { getCinematicLook, resolveCinemaCamera, resolveMorningStyle, resolveNightStyle, type CinemaCamera } from '../studio/cinematic';
 import { computeEffectiveFogDensity } from '../studio/exterior';
 import { computeRitualFramingOffset } from '../studio/ritualProps';
 import { placeRitualDeskOffset, placeRitualProps } from './ritualPropsPlacement';
@@ -149,7 +152,8 @@ import { LeafShadowCanopy } from './LeafShadowCanopy';
 import { PostProcessPipeline } from './PostProcessPipeline';
 import { SkyboxSystem } from './SkyboxSystem';
 import { VolumetricRig } from './VolumetricRig';
-import { type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
+import { loadCandleSmokeTexture, setCandleSmokeRise } from './candleSmoke';
+import { DESK_WOOD_ROUGHNESS, type CandleRig, type ClassroomRig, type SlotAnchor, buildClassroomScene } from './classroomBuilder';
 import {
   type TextureBundle,
   createStudioTextures,
@@ -238,6 +242,8 @@ export class StudioEngine {
   private mouseOrbit: MouseOrbit;
   private readonly surfaceRaycaster = new THREE.Raycaster();
   private pmremEnv: THREE.WebGLRenderTarget;
+  /** pmremEnv in the colours of the evening styles, made when first needed. */
+  private readonly tintedEnvs = new Map<string, THREE.WebGLRenderTarget>();
   private textures: TextureBundle;
   private classroom: ClassroomRig;
   private exteriorSystem: ExteriorSystem;
@@ -263,8 +269,11 @@ export class StudioEngine {
       flowerLight: number;
       /** The light meshes have geometries of their own instead of the shared upright ones. */
       ownGeometry: boolean;
+      /** The light meshes that sway in the wind (the flower, not its vase). */
+      swaying: Set<THREE.Mesh>;
     }
   >();
+  private readonly flowerWind = createFlowerWindUniforms();
   /** Lighter copy and vase rim of each small prop, shared by everything placed from that model. */
   private smallProps = new Map<string, { light: LightProp | null; rim: VaseRim | null }>();
   private appliedSlotAssets: SlotReplacementMap = { ...DEFAULT_SLOT_REPLACEMENTS };
@@ -341,6 +350,9 @@ export class StudioEngine {
   private weather: WeatherSettings = resolveWeather(undefined);
   private thunderRt: ThunderRuntime | null = null;
   private thunderLevel = 0;
+  /** 夜の雰囲気: what the sky draws, and the moonlight its clouds let through (1 = all). */
+  private moonlitSky: MoonlitSky | null = null;
+  private moonlight = 1;
   private lightBaseReady = false;
   private readonly lightBase = {
     sunIntensity: 0,
@@ -432,11 +444,9 @@ export class StudioEngine {
     this.scene = new THREE.Scene();
 
     // Studio RoomEnvironment reflections (for wood floor, steel desk legs, aluminum frames & glass)
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.pmremEnv = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.pmremEnv = createRoomReflections(this.renderer);
     this.scene.environment = this.pmremEnv.texture;
     this.scene.environmentIntensity = 0.55;
-    pmremGenerator.dispose();
 
     // Fog matched to time-of-day horizon
     const envPreset = getEnvironmentPreset(initialState.environment);
@@ -592,6 +602,16 @@ export class StudioEngine {
     );
     this.scene.add(this.deskMirror.root);
     this.updateDeskMirror();
+
+    loadCandleSmokeTexture((texture) => {
+      if (this.disposed) {
+        texture.dispose();
+        return;
+      }
+      this.renderer.initTexture(texture); // upload now, not on the first blow-out
+      for (const c of this.classroom.candles) c.smokeMaterial.uniforms.uFrames.value = texture;
+      this.smokeTexture = texture;
+    });
 
     // Pre-compile shaders on GPU, hidden effects (smoke, embers, flash) included, so nothing
     // stutters on the first frame or when an effect first appears
@@ -801,7 +821,18 @@ export class StudioEngine {
    */
   private applyThunderLight(flashHex: string): void {
     if (!this.lightBaseReady) return;
-    const lb = this.lightBase;
+    const base = this.lightBase;
+    // A cloud in front of the moon takes its light away, and some of the glow of the sky with it
+    const moon = this.moonlight;
+    const lb =
+      moon === 1
+        ? base
+        : {
+            ...base,
+            sunIntensity: base.sunIntensity * moon,
+            fillIntensity: base.fillIntensity * (0.4 + 0.6 * moon),
+            hemiIntensity: base.hemiIntensity * (0.6 + 0.4 * moon),
+          };
     const t = this.weather.thunder;
     const f = this.thunderLevel * t.intensity * t.roomAmount;
     if (f <= 0) {
@@ -1049,6 +1080,15 @@ export class StudioEngine {
       )
       .normalize();
 
+    const night = resolveNightStyle(nextState.environment);
+    if (night.moonlit) {
+      const { sunElevationDeg, sunAzimuthDeg } = nextState.lighting;
+      const [x, y, z] = computeSunPosition(moonElevationDeg(sunElevationDeg), sunAzimuthDeg, [0, 0, 0], 1);
+      this.moonlitSky = { direction: { x, y, z }, clouds: night.clouds, stars: night.stars };
+    } else {
+      this.moonlitSky = null;
+    }
+
     this.fog.color.set(
       nextState.exterior.atmosphere.hazeColorOverride ?? preset.fogColor,
     );
@@ -1064,6 +1104,7 @@ export class StudioEngine {
     this.sunLight.color.set(nextState.lighting.sunColor);
     const look = getCinematicLook(nextState.environment);
     this.sunLight.intensity = nextState.lighting.sunIntensity * sunMult * look.sunGain;
+    this.classroom.deskWoodMaterial.roughness = DESK_WOOD_ROUGHNESS + look.woodMatte;
     floorSunUniforms.uFloorSunLit.value = look.floorSunLit;
     floorSunUniforms.uFloorSunGlare.value.set(...look.floorSunGlare);
     this.sunLight.position.set(...sunPos);
@@ -1334,6 +1375,15 @@ export class StudioEngine {
     this.applySkyboxSyncImmediate();
   }
 
+  /** Lit ceiling lamps are reflected in their own colour, so they keep the plain room. */
+  private roomReflections(): THREE.WebGLRenderTarget {
+    const tint = getEnvironmentPreset(this.state.environment).reflectionTint;
+    if (!tint || this.state.lighting.ceilingLightsOn) return this.pmremEnv;
+    let env = this.tintedEnvs.get(tint);
+    if (!env) this.tintedEnvs.set(tint, (env = createRoomReflections(this.renderer, tint)));
+    return env;
+  }
+
   private applySkyboxSyncImmediate(): void {
     const activeAssetId = resolveActiveSkyboxAssetId(
       this.state.skybox,
@@ -1385,7 +1435,7 @@ export class StudioEngine {
           ceilingBoost,
       );
     } else {
-      this.scene.environment = this.pmremEnv.texture;
+      this.scene.environment = this.roomReflections().texture;
       this.scene.environmentRotation.set(0, 0, 0);
       this.scene.environmentIntensity = Math.min(
         0.75,
@@ -1546,6 +1596,7 @@ export class StudioEngine {
           droopDeg: 0,
           flowerLight: 0,
           ownGeometry: false,
+          swaying: new Set(),
         };
         this.placedEntries.set(inst.id, entry);
       }
@@ -1564,24 +1615,31 @@ export class StudioEngine {
       const flowerLight = inst.transform.flowerLight ?? 0;
       const prop = this.smallProps.get(inst.assetId);
       if (
-        (droopDeg !== entry.droopDeg || flowerLight !== entry.flowerLight) &&
+        (!entry.ownGeometry || droopDeg !== entry.droopDeg || flowerLight !== entry.flowerLight) &&
         prop?.light &&
         prop.rim &&
         entry.lightMeshes.length > 0
       ) {
         const { light, rim } = prop;
-        const { ownGeometry } = entry;
+        const { ownGeometry, swaying } = entry;
         const reshape = droopDeg !== entry.droopDeg || !ownGeometry;
         entry.lightMeshes.forEach((mesh, i) => {
           const upright = light.parts[i].geometry;
           if (reshape) {
             if (ownGeometry) mesh.geometry.dispose();
             mesh.geometry = droopGeometry(upright, rim, droopDeg);
+            if (setFlowerSway(mesh.geometry, upright, rim)) {
+              const { material } = light.parts[i];
+              applyFlowerWind(material, this.flowerWind);
+              mesh.customDepthMaterial = flowerDepthMaterial(material, this.flowerWind);
+              swaying.add(mesh);
+            }
           }
           setFlowerLight(mesh.geometry, upright, rim, flowerLight);
           receiveFlowerLight(light.parts[i].material);
         });
-        if (droopDeg !== entry.droopDeg) this.sunShadowDirty = true;
+        if (reshape) this.sunShadowDirty = true;
+        if (!ownGeometry) setSmallPropAo(entry.root, entry.smallAo, swaying, this.flowerWind);
         entry.ownGeometry = true;
         entry.droopDeg = droopDeg;
         entry.flowerLight = flowerLight;
@@ -1592,7 +1650,7 @@ export class StudioEngine {
         entry.size * inst.transform.scale <= SMALL_PROP_MAX_PLACED_SIZE;
       if (smallAo !== entry.smallAo) {
         entry.smallAo = smallAo;
-        setSmallPropAo(entry.root, smallAo);
+        setSmallPropAo(entry.root, smallAo, entry.swaying, this.flowerWind);
       }
       if (zone === 'exterior') {
         // Keep the building's nearest point outside the window wall whatever the
@@ -2101,6 +2159,8 @@ export class StudioEngine {
     this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -6.1, 6.1);
   }
 
+  private smokeTexture: THREE.Texture | null = null;
+
   private updateCandleFlicker(dt: number): void {
     const candlesCfg = this.state.candles;
 
@@ -2115,7 +2175,7 @@ export class StudioEngine {
       );
     if (!anyWorkNeeded) return;
 
-    const { flameGain } = getCinematicLook(this.state.environment);
+    const { flameGain, candleGain } = getCinematicLook(this.state.environment);
     const speed = candlesCfg.flickerSpeed;
     const anyFlameRunning = this.classroom.candles.some(
       (c) => c.runtime.phase !== 'unlit',
@@ -2128,9 +2188,7 @@ export class StudioEngine {
     const baseInt = candlesCfg.intensity;
     const warmth = candlesCfg.warmth;
     const alphaLag = dt > 0 ? 1.0 - Math.exp(-6.0 * dt) : 1.0;
-    const viewportHeight =
-      this.renderer.domElement.height ||
-      Math.max(1, this.container.clientHeight * this.currentPixelRatio);
+    const smokeLook = candleSmokeLook(this.state.environment.timeOfDay, this.state.lighting.ceilingLightsOn);
 
     for (const [candleIdx, c] of this.classroom.candles.entries()) {
       const wasActive =
@@ -2148,16 +2206,20 @@ export class StudioEngine {
         c.wickMaterial.uniforms.uEmberGlow.value = visuals.wickEmberGlow;
       }
 
-      // Update independent smoke ribbon (drifts toward extinguish wind direction; stops completely once dissipated)
-      if (visuals.smokeVisible) {
-        c.smokePoints.visible = true;
-        c.smokeMaterial.uniforms.uSmokeAge.value = visuals.smokeNormalizedAge;
-        c.smokeMaterial.uniforms.uSmokeDensity.value = candlesCfg.smokeDensity;
-        c.smokeMaterial.uniforms.uViewportHeight.value = viewportHeight;
-        c.smokeMaterial.uniforms.uWindSign.value = visuals.smokeWindSign;
-        c.smokeMaterial.uniforms.uWindStrength.value = visuals.smokeWindStrength;
-      } else {
-        c.smokePoints.visible = false;
+      // Independent smoke (hidden once dissolved, and until its picture has loaded)
+      const smokeFrame =
+        visuals.smokeVisible && this.smokeTexture ? candleSmokeFrame(visuals.smokeNormalizedAge, candleIdx) : null;
+      c.smokePoints.visible = smokeFrame !== null;
+      if (smokeFrame !== null) {
+        const u = c.smokeMaterial.uniforms;
+        u.uFrame.value = smokeFrame;
+        u.uDensity.value = candlesCfg.smokeDensity;
+        setCandleSmokeRise(c.smokeMaterial, candlesCfg.smokeRiseCm);
+        u.uEmber.value = 0.16 + 0.84 * Math.exp(-c.runtime.smokeElapsedSec * 0.55);
+        u.uLight.value.set(...smokeLook.light);
+        u.uShade.value.set(...smokeLook.shade);
+        u.uGlow.value.set(...smokeLook.glow);
+        u.uLightDir.value.subVectors(this.sunLight.position, this.sunLight.target.position).setY(0).normalize();
       }
 
       // Skip flame & light math when flame is completely unlit
@@ -2264,6 +2326,7 @@ export class StudioEngine {
         ? Math.max(
             0.0,
             baseInt *
+              candleGain *
               0.18 *
               c.baseIntensityFactor *
               (0.96 + flicker * 0.85) *
@@ -2318,6 +2381,11 @@ export class StudioEngine {
       }
     }
 
+    if (dt > 0 && this.curtainWindEnvelope > 0.002) {
+      this.curtainWindElapsedSec += dt * curtainWind.speed;
+    }
+    this.updateFlowerWind();
+
     const windUniforms = this.classroom.curtainWindUniforms;
     const isWindVisible =
       scene.showCurtains &&
@@ -2330,10 +2398,6 @@ export class StudioEngine {
       windUniforms.uWindActive.value = 0;
       windUniforms.uWindStrength.value = 0;
       return;
-    }
-
-    if (dt > 0) {
-      this.curtainWindElapsedSec += dt * curtainWind.speed;
     }
 
     const weights = windUniforms.uPanelWindWeights.value;
@@ -2352,6 +2416,17 @@ export class StudioEngine {
       curtainWind.directionDeg,
     );
     windUniforms.uCurtainWidthScale.value = computeCurtainWidthScale(scene.curtainOpenness);
+  }
+
+  /** The wind of the curtains on flowers in the room: through the open windows, whether or not curtains hang there. */
+  private updateFlowerWind(): void {
+    const { uFlowerWindTime, uFlowerWindStrength, uFlowerWindDir } = this.flowerWind;
+    const bays = this.bayCurrentOpenness;
+    const reach = bays.reduce((sum, open) => sum + computeWindowWindCoupling(open), 0) / Math.max(1, bays.length);
+    uFlowerWindTime.value = this.curtainWindElapsedSec;
+    uFlowerWindStrength.value = this.curtainWindEnvelope > 0.002 ? this.curtainWindEnvelope * reach : 0;
+    const dir = THREE.MathUtils.degToRad(this.state.curtainWind.directionDeg);
+    uFlowerWindDir.value.set(Math.cos(dir), Math.sin(dir));
   }
 
   /**
@@ -2431,6 +2506,7 @@ export class StudioEngine {
     // the flash exactly as it is at that moment.
     this.stepThunderBy(dt);
     const flashHex = thunderFlashColorFor(this.state.environment.timeOfDay, this.weather.thunder);
+    this.moonlight = this.exteriorSystem.getMoonlightLevel(this.state.exterior, this.moonlitSky);
     this.applyThunderLight(flashHex);
     const skyFlash = this.thunderLevel * this.weather.thunder.intensity * this.weather.thunder.skyAmount;
 
@@ -2446,7 +2522,7 @@ export class StudioEngine {
     this.exteriorSystem.update(
       dt + this.pendingExteriorDt,
       this.state.exterior,
-      this.state.environment.timeOfDay,
+      this.state.environment,
       this.sunDirVec,
       this.state.lighting.sunColor,
       sunDiscIntensity,
@@ -2454,6 +2530,7 @@ export class StudioEngine {
         ? { level: skyFlash, colorHex: flashHex, dir: thunderFlashDirection(this.thunderRt) }
         : null,
       look.skyGain,
+      this.moonlitSky,
     );
 
     this.leafCanopy.update(
@@ -2479,7 +2556,7 @@ export class StudioEngine {
     this.postProcess.setRedTint(
       this.state.environment.timeOfDay === 'makai' ? resolveMakaiSky(this.state.exterior.makai).roomTint : 0,
     );
-    this.postProcess.volumetricBoost = this.curtainShaftBoost;
+    this.postProcess.volumetricBoost = this.curtainShaftBoost * this.moonlight;
     const cinema = resolveCinemaCamera(this.state.camera);
     if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
     else this.focusDistance = 0;
@@ -2531,7 +2608,7 @@ export class StudioEngine {
    * What of the sun shadow map must be redrawn this frame. Everything: after any state change,
    * when a shadow caster moved / appeared / disappeared, or when the sun or its shadow settings
    * changed (cheap checksum of their world matrices). Only the swaying casters: every 3rd frame
-   * while wind moves the curtains or trees (vertex animation the checksum cannot see).
+   * while wind moves the curtains, trees or flowers (vertex animation the checksum cannot see).
    */
   private updateSunShadowPlan(): SunShadowPlan {
     this.sunShadowAcc = 0;
@@ -2564,9 +2641,12 @@ export class StudioEngine {
       this.state.exterior.wind.enabled &&
       this.state.exterior.wind.strength > 0 &&
       this.state.exterior.trees.count > 0;
+    const flowerWind =
+      this.flowerWind.uFlowerWindStrength.value > 0 &&
+      Array.from(this.placedEntries.values()).some((e) => e.root.visible && e.swaying.size > 0);
     if (all) return 'all';
     // Every frame of a recording gets its own shadows.
-    return (curtainWind || treeWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';
+    return (curtainWind || treeWind || flowerWind) && (this.sunShadowFrame === 0 || this.recording) ? 'moving' : 'none';
   }
 
   /** On-screen performance meter: frames per second and average frame time (ms). */
@@ -3032,7 +3112,9 @@ export class StudioEngine {
     this.assetLibrary.dispose();
     this.placedEntries.clear();
     this.pmremEnv.dispose();
+    for (const env of this.tintedEnvs.values()) env.dispose();
     this.textures.dispose();
+    this.smokeTexture?.dispose();
     this.classroom.dispose();
     this.renderer.dispose();
 

@@ -88,12 +88,13 @@ import {
 } from './studio/presets';
 import { patchWeather, type ThunderSettings, type WeatherType } from './studio/weather';
 import type { MakaiSkyPatch } from './studio/makaiSky';
-import { curtainsForTimeOfDay } from './studio/cinematic';
+import { curtainsForEnvironment } from './studio/cinematic';
 import { getRitualOffset } from './studio/ritualPlacement';
 import {
   applyQualityPresetPatch,
   clampLightingPatch,
   getMorningStyleLightingPatch,
+  getNightStyleLightingPatch,
   getTimeOfDayLightingPatch,
 } from './studio/lighting';
 import {
@@ -166,7 +167,9 @@ import type {
   SkyboxSettings,
   SlotReplacementMap,
   StudioState,
+  EveningStyle,
   MorningSwitches,
+  NightSwitches,
   TimeOfDay,
   WindowSettings,
 } from './studio/types';
@@ -591,7 +594,7 @@ export default function App() {
     const preset = TIME_OF_DAY_PRESETS[tod];
     setState((prev) => ({
       ...prev,
-      scene: curtainsForTimeOfDay(prev.scene, prev.environment.timeOfDay, tod),
+      scene: curtainsForEnvironment(prev.scene, prev.environment, { ...prev.environment, timeOfDay: tod }),
       lighting: clampLightingPatch(
         prev.lighting,
         getTimeOfDayLightingPatch({ ...prev.environment, timeOfDay: tod }),
@@ -622,6 +625,37 @@ export default function App() {
     },
     [],
   );
+
+  /** Switches of 夜の雰囲気, with the light each of them sets. */
+  const handleUpdateNightStyle = useCallback((patch: NightSwitches) => {
+    setState((prev) => {
+      const environment = { ...prev.environment, ...patch };
+      return {
+        ...prev,
+        environment,
+        lighting:
+          environment.timeOfDay === 'night'
+            ? clampLightingPatch(prev.lighting, getNightStyleLightingPatch(prev.environment, environment, patch))
+            : prev.lighting,
+      };
+    });
+  }, []);
+
+  /** 夕方の雰囲気, with the curtains and sun sliders it sets. */
+  const handleSelectEveningStyle = useCallback((eveningStyle: EveningStyle) => {
+    setState((prev) => {
+      const environment = { ...prev.environment, eveningStyle };
+      return {
+        ...prev,
+        environment,
+        scene: curtainsForEnvironment(prev.scene, prev.environment, environment),
+        lighting:
+          environment.timeOfDay === 'evening'
+            ? clampLightingPatch(prev.lighting, getTimeOfDayLightingPatch(environment))
+            : prev.lighting,
+      };
+    });
+  }, []);
 
   const handleUpdateExterior = useCallback(
     (patch: {
@@ -1310,7 +1344,10 @@ export default function App() {
       (saved: RouteModels) => routeModels !== undefined && sameRouteModels(saved, routeModels, assets),
       [routeModels, assets],
     ),
-    onModels: setWantedModels,
+    onModels: useCallback((wanted: RouteModels | null) => {
+      modelCallUps.current++;
+      setWantedModels(wanted);
+    }, []),
     ready: engineReady && animationTabOpen && modelsRestored,
     beforeChange: useCallback(() => {
       handleStopCandleSequence();
@@ -1648,6 +1685,8 @@ export default function App() {
         onCancelMagicExport={handleCancelMagicExport}
         onErrorNotice={(msg) => setNotice(msg)}
         onUpdateMorningStyle={handleUpdateMorningStyle}
+        onUpdateNightStyle={handleUpdateNightStyle}
+        onSelectEveningStyle={handleSelectEveningStyle}
         onUpdateEnvironment={(patch) =>
           setState((prev) => ({
             ...prev,

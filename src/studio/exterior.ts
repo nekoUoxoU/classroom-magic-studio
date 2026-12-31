@@ -4,8 +4,10 @@ import {
   TIME_OF_DAY_PRESETS,
   clamp,
 } from './presets';
+import { resolveEveningStyle } from './evening';
 import { patchMakaiSky, type MakaiSkyPatch } from './makaiSky';
 import type {
+  EnvironmentSettings,
   ExteriorAtmosphereSettings,
   ExteriorBuildingSettings,
   ExteriorMountainSettings,
@@ -59,6 +61,8 @@ export const BUILTIN_TREE_SPECIES: TreeSpeciesOption[] = [
 export interface ExteriorTimeMood {
   cloudBaseColor: string;
   cloudLitColor: string;
+  /** Added to the user's amount of clouds (default 0). */
+  cloudCover?: number;
   starAmount: number;
   sunDiscSize: number;
   hazeColor: string;
@@ -133,6 +137,13 @@ export const EXTERIOR_TIME_MOODS: Record<TimeOfDay, ExteriorTimeMood> = {
 
 export const DEFAULT_EXTERIOR_SETTINGS: ExteriorSettings =
   DEFAULT_STUDIO_STATE.exterior;
+
+/** Sky and landscape of an environment, including the style of the 夕方. */
+export function getExteriorMood(
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle'>,
+): ExteriorTimeMood {
+  return { ...EXTERIOR_TIME_MOODS[environment.timeOfDay], ...resolveEveningStyle(environment).mood };
+}
 
 export function getTimeOfDayExteriorPatch(
   tod: TimeOfDay,
