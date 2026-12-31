@@ -1,27 +1,96 @@
 import * as THREE from 'three';
 import { HOME, fromPicture, seeded } from './layout';
 import { shared } from './materials';
+import type { Mood } from './times';
 import { blurredLeaves, farForest } from './paint';
 
-export function buildBackdrop(): THREE.Mesh {
-  // The painting's middle must lie towards -z, where the shrine is.
-  const g = new THREE.SphereGeometry(45, 48, 32).rotateY(Math.PI / 2);
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: farForest(), side: THREE.BackSide, depthWrite: false, toneMapped: false }));
-  // Open sky overhead, between the leaves. Only for the eye: the forest's light stays the same.
-  const p = g.attributes.position;
-  const sky = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    const k = THREE.MathUtils.smoothstep(p.getY(i) / 45, 0.42, 0.8);
-    sky.set([1 + k * 0.9, 1 + k * 0.95, 1 + k * 1.5], i * 3);
+/** The far forest all around, coloured for the time of day, and the moon in its opening. */
+export class Backdrop {
+  readonly object = new THREE.Group();
+  /** What lights the forest: the same far forest, without the bright sky straight above. */
+  readonly surroundings = new THREE.Scene();
+  private readonly uniforms = {
+    uMap: { value: farForest() },
+    uColour: { value: 1 },
+    uTint: { value: new THREE.Vector3() },
+    uGlow: { value: new THREE.Vector3() },
+  };
+  private readonly overhead = { value: new THREE.Vector3() };
+  private readonly moon: THREE.Mesh;
+
+  constructor() {
+    // The painting's middle must lie towards -z, where the shrine is.
+    const g = new THREE.SphereGeometry(45, 48, 32).rotateY(Math.PI / 2);
+    const paint = (overhead: THREE.IUniform) =>
+      new THREE.ShaderMaterial({
+        uniforms: { ...this.uniforms, uOverhead: overhead },
+        side: THREE.BackSide,
+        depthWrite: false,
+        vertexShader: `varying vec2 vUv; varying vec3 vDir;
+          void main() { vUv = uv; vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D uMap;
+          uniform float uColour;
+          uniform vec3 uTint;
+          uniform vec3 uGlow;
+          uniform vec3 uOverhead;
+          varying vec2 vUv;
+          varying vec3 vDir;
+          void main() {
+            vec3 dir = normalize(vDir);
+            vec3 c = texture2D(uMap, vUv).rgb;
+            float grey = dot(c, vec3(0.3, 0.6, 0.1));
+            c = mix(vec3(grey), c, uColour) * uTint;
+            // Low light spills around the opening, through the leaves that frame it.
+            float near = max(0.0, dot(dir, normalize(vec3(0.0, 0.1, -1.0))));
+            c += uGlow * (pow(near, 60.0) * 0.8 + pow(near, 9.0) * 0.25) * (0.45 + 0.9 * min(1.0, grey));
+            c *= 1.0 + uOverhead * smoothstep(0.42, 0.8, dir.y);
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      });
+    const seen = new THREE.Mesh(g, paint(this.overhead));
+    seen.renderOrder = -2;
+    this.surroundings.add(new THREE.Mesh(g, paint({ value: new THREE.Vector3() })));
+
+    // A soft moon, a little hazy as if behind thin cloud.
+    this.moon = new THREE.Mesh(
+      new THREE.PlaneGeometry(12, 12),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: /* glsl */ `
+          varying vec2 vP;
+          float spot(vec2 at, float r) { return 1.0 - smoothstep(r * 0.3, r, length(vP - at)); }
+          void main() {
+            float r = length(vP);
+            float disc = 1.0 - smoothstep(0.86, 0.95, r);
+            float seas = spot(vec2(-0.3, 0.32), 0.46) + 0.8 * spot(vec2(0.24, 0.3), 0.34) + 0.7 * spot(vec2(0.44, -0.02), 0.3) + 0.6 * spot(vec2(-0.45, -0.1), 0.42);
+            float halo = exp(-r * 0.95) * 0.2 + exp(-r * r * 0.09) * 0.05;
+            float edge = 1.0 - smoothstep(4.0, 6.0, r);
+            vec3 c = vec3(0.92, 0.95, 1.0) * disc * (0.72 - 0.34 * min(1.0, seas)) + vec3(0.42, 0.6, 1.0) * halo * edge;
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+      }),
+    );
+    this.moon.position.set(...fromPicture(0.006, 0.2, 48));
+    this.moon.lookAt(...HOME.position);
+    this.moon.renderOrder = -1;
+    this.object.add(seen, this.moon);
   }
-  g.setAttribute('color', new THREE.BufferAttribute(sky, 3));
-  (m.material as THREE.MeshBasicMaterial).vertexColors = true;
-  m.renderOrder = -1;
-  return m;
+
+  setMood(mood: Mood): void {
+    this.uniforms.uColour.value = mood.far.colour;
+    this.uniforms.uTint.value.set(...mood.far.tint);
+    this.uniforms.uGlow.value.set(...mood.far.glow);
+    this.overhead.value.set(...mood.far.overhead);
+    this.moon.visible = mood.moon;
+  }
 }
 
-/** Dust and pollen floating in the light. */
-export function buildMotes(pixelRatio: () => number): THREE.Points {
+/** Dust and pollen floating in the light; at night, fireflies. */
+export function buildMotes(pixelRatio: () => number): { object: THREE.Points; setMood: (mood: Mood) => void } {
   const rnd = seeded(12);
   const n = 160;
   const p = new Float32Array(n * 3);
@@ -29,16 +98,19 @@ export function buildMotes(pixelRatio: () => number): THREE.Points {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(p, 3));
   const uScale = { value: 1 };
+  const uColour = { value: new THREE.Vector3() };
+  const uFireflies = { value: 0 };
   const points = new THREE.Points(
     g,
     new THREE.ShaderMaterial({
-      uniforms: { ...shared, uScale },
+      uniforms: { ...shared, uScale, uColour, uFireflies },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       vertexShader: /* glsl */ `
         uniform float uTime;
         uniform float uScale;
+        uniform float uFireflies;
         varying float vA;
         void main() {
           vec3 p = position;
@@ -46,14 +118,29 @@ export function buildMotes(pixelRatio: () => number): THREE.Points {
           p += 0.35 * vec3(sin(uTime * 0.21 + s), sin(uTime * 0.17 + s * 1.7), cos(uTime * 0.19 + s));
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vA = (0.35 + 0.35 * sin(uTime * 0.8 + s * 2.0)) * smoothstep(0.6, 2.0, -mv.z);
-          gl_PointSize = uScale * (0.018 + 0.014 * fract(s)) / max(0.5, -mv.z);
+          float size = 0.018 + 0.014 * fract(s);
+          if (uFireflies > 0.5) {
+            // Low over the ferns, each slowly glowing up and fading at its own pace.
+            p.y = position.y * 0.45 - p.z * 0.24 + 0.3 * sin(uTime * 0.31 + s);
+            p.x *= 1.15;
+            mv = modelViewMatrix * vec4(p, 1.0);
+            float pulse = max(0.0, sin(uTime * (0.7 + 0.5 * fract(s * 1.7)) + s * 5.0));
+            vA = step(0.45, fract(s * 3.3)) * (0.06 + 1.6 * pulse * pulse) * smoothstep(0.5, 1.5, -mv.z);
+            size = 0.12;
+          }
+          gl_PointSize = uScale * size / max(0.5, -mv.z);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
+        uniform vec3 uColour;
+        uniform float uFireflies;
         varying float vA;
         void main() {
           float r = length(gl_PointCoord - 0.5) * 2.0;
-          gl_FragColor = vec4(vec3(0.95, 1.0, 0.78) * vA * smoothstep(1.0, 0.0, r), 1.0);
+          float light = smoothstep(1.0, 0.0, r);
+          // A firefly is a small bright point inside a wide faint glow.
+          if (uFireflies > 0.5) light = 2.6 * smoothstep(0.24, 0.05, r) + 0.22 * light * light;
+          gl_FragColor = vec4(uColour * vA * light, 1.0);
         }`,
     }),
   );
@@ -62,7 +149,13 @@ export function buildMotes(pixelRatio: () => number): THREE.Points {
   };
   points.frustumCulled = false;
   points.renderOrder = 3;
-  return points;
+  return {
+    object: points,
+    setMood: (mood) => {
+      uColour.value.set(...mood.motes.colour);
+      uFireflies.value = Number(mood.motes.fireflies);
+    },
+  };
 }
 
 /**
@@ -73,7 +166,8 @@ export class NearLeaves {
   readonly object = new THREE.Group();
   private readonly sprites: THREE.Sprite[] = [];
   private readonly texture = blurredLeaves();
-  private readonly materials = ['#22381a', '#2c4a1c', '#182a14', '#6f8f45'].map(
+  private readonly colours = ['#22381a', '#2c4a1c', '#182a14', '#6f8f45'];
+  private readonly materials = this.colours.map(
     (color) => new THREE.SpriteMaterial({ map: this.texture, color, transparent: true, depthWrite: false, depthTest: false }),
   );
   private readonly home = new THREE.Vector3(...HOME.position);
@@ -109,6 +203,11 @@ export class NearLeaves {
     }
     for (let i = 0; i < 18; i++) add(-halfWidth + rnd() * 0.36, 0.9 + rnd() * 0.13, 0.15 + rnd() * 0.12, rnd() < 0.08);
     for (let i = 0; i < 10; i++) add(-0.06 + (rnd() - 0.5) * 0.1, -0.01 + rnd() * 0.04, 0.1 + rnd() * 0.08, false);
+  }
+
+  setMood(mood: Mood): void {
+    const tint = new THREE.Color(mood.nearLeaves);
+    this.materials.forEach((m, i) => m.color.set(this.colours[i]).multiply(tint));
   }
 
   update(camera: THREE.Vector3, time: number): void {

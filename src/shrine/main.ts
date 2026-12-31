@@ -1,16 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { NearLeaves, buildBackdrop, buildMotes } from './atmosphere';
+import { Backdrop, NearLeaves, buildMotes } from './atmosphere';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { buildForest } from './forest';
 import { HOME, fovFor, keepInForest, surfaceHeight } from './layout';
-import { SUN, shared } from './materials';
+import { setMood, shared } from './materials';
 import { leafAtlas } from './paint';
 import { ShaftPass } from './shafts';
 import { SurfaceBaker } from './surfaces';
+import { TIMES, TIME_ORDER, timeFrom, type TimeId } from './times';
 
 /** The shrine deep in the mountains of Kofune: a page of its own, apart from the classroom. */
 
@@ -18,13 +19,22 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const view = byId('view');
 const hint = byId('hint');
 
+const TIME_KEY = 'kofune-shrine-time';
+
+function savedTime(): TimeId | null {
+  try {
+    return timeFrom(window.localStorage.getItem(TIME_KEY));
+  } catch {
+    return null;
+  }
+}
+
 function start(): void {
   // Phones get smaller textures and shadows, and no more pixels than they can show smoothly.
   const phone = Math.min(window.screen.width, window.screen.height) <= 820;
   // The picture goes through the bloom's own smoothed buffer, so the canvas needs no smoothing.
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.domElement.tabIndex = 0;
@@ -34,25 +44,14 @@ function start(): void {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(HOME.fov, 1, 0.1, 100);
   const nearLeaves = new NearLeaves();
-  const backdrop = buildBackdrop();
+  const backdrop = new Backdrop();
+  const motes = buildMotes(() => renderer.getPixelRatio());
   const baker = new SurfaceBaker(renderer, phone ? 512 : 1024);
   shared.uCookie.value = baker.cookie();
-  scene.add(backdrop, buildForest(baker, leafAtlas(phone ? 512 : 1024), phone), buildMotes(() => renderer.getPixelRatio()), nearLeaves.object);
+  scene.add(backdrop.object, buildForest(baker, leafAtlas(phone ? 512 : 1024), phone), motes.object, nearLeaves.object);
   baker.dispose();
 
-  // Light from all around is the far forest itself.
-  const surroundings = new THREE.PMREMGenerator(renderer);
-  const around = new THREE.Scene();
-  const evenly = (backdrop.material as THREE.MeshBasicMaterial).clone();
-  evenly.vertexColors = false;
-  around.add(new THREE.Mesh(backdrop.geometry, evenly));
-  scene.environment = surroundings.fromScene(around, 0.03).texture;
-  scene.environmentIntensity = 0.82;
-  surroundings.dispose();
-  evenly.dispose();
-
-  const sun = new THREE.DirectionalLight('#ffe2b0', 20);
-  sun.position.copy(SUN).multiplyScalar(22).add(new THREE.Vector3(0, -1, 4));
+  const sun = new THREE.DirectionalLight();
   sun.target.position.set(0, -1, 4);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(phone ? 2048 : 4096);
@@ -63,20 +62,77 @@ function start(): void {
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);
   // Light thrown back from the steps onto the shrine's front, and cool sky in the shade.
-  const bounce = new THREE.PointLight('#fff0dc', 3.4, 6, 1.6);
+  const bounce = new THREE.PointLight('#fff', 1, 6, 1.6);
   bounce.position.set(0.5, 1.0, 2.6);
-  scene.add(bounce, new THREE.HemisphereLight('#9cc6ee', '#22343a', 0.95));
-  // Nothing that casts a shadow moves: draw them once.
+  const sky = new THREE.HemisphereLight();
+  scene.add(bounce, sky);
+  // Nothing that casts a shadow moves: they are drawn once for each time of day.
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
 
   const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1) });
   const composer = new EffectComposer(renderer, buffer);
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new ShaftPass(camera));
+  const shafts = new ShaftPass(camera);
+  composer.addPass(shafts);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.7, 1.0);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
+
+  const surroundings = new THREE.PMREMGenerator(renderer);
+  let around: THREE.WebGLRenderTarget | null = null;
+  const showTime = (id: TimeId) => {
+    const mood = TIMES[id];
+    setMood(mood);
+    backdrop.setMood(mood);
+    motes.setMood(mood);
+    nearLeaves.setMood(mood);
+    shafts.setMood(mood);
+    renderer.toneMappingExposure = mood.exposure;
+    bloom.strength = mood.bloom;
+    sun.color.set(mood.sunColour);
+    sun.intensity = mood.sunPower;
+    sun.position.copy(shared.uSunDir.value).multiplyScalar(22).add(sun.target.position);
+    bounce.color.set(mood.bounce[0]);
+    bounce.intensity = mood.bounce[1];
+    sky.color.set(mood.sky[0]);
+    sky.groundColor.set(mood.sky[1]);
+    sky.intensity = mood.sky[2];
+    // Light from all around is the far forest itself.
+    const before = around;
+    around = surroundings.fromScene(backdrop.surroundings, 0.03);
+    scene.environment = around.texture;
+    scene.environmentIntensity = mood.ambient;
+    before?.dispose();
+    renderer.shadowMap.needsUpdate = true;
+    for (const other of TIME_ORDER) timeButtons[other].setAttribute('aria-pressed', String(other === id));
+  };
+  let time = timeFrom(new URLSearchParams(window.location.search).get('time')) ?? savedTime() ?? 'day';
+  const timeButtons = {} as Record<TimeId, HTMLButtonElement>;
+  let fading = 0;
+  for (const id of TIME_ORDER) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = TIMES[id].label;
+    button.addEventListener('click', () => {
+      if (id === time) return;
+      time = id;
+      try {
+        window.localStorage.setItem(TIME_KEY, id);
+      } catch {
+        // Private mode: works all the same, it is just not remembered.
+      }
+      // The light changes while the picture is dark for a moment.
+      view.classList.add('changing');
+      window.clearTimeout(fading);
+      fading = window.setTimeout(() => {
+        showTime(id);
+        view.classList.remove('changing');
+      }, 320);
+    });
+    timeButtons[id] = button;
+    byId('times').appendChild(button);
+  }
+  showTime(time);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -223,7 +279,7 @@ function start(): void {
       if (!blob) return;
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = 'kofune-shrine.png';
+      link.download = `kofune-shrine-${time}.png`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }, 'image/png');
