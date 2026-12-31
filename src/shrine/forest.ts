@@ -67,13 +67,19 @@ interface Trunk {
   branches: number;
 }
 
-function trunkGeometry(t: Trunk, rnd: Rnd): THREE.BufferGeometry[] {
-  const height = 15;
+/** A bough in the crown: leaves grow along it. */
+type Bough = THREE.QuadraticBezierCurve3;
+
+/** Crowns begin above the opening view, so that the shrine and the light behind it stay free. */
+const CROWN = { from: 5, to: 16.5 };
+
+function trunkGeometry(t: Trunk, rnd: Rnd, boughs: Bough[]): { trunk: THREE.BufferGeometry[]; limbs: THREE.BufferGeometry[] } {
+  const height = 19;
   const lean = t.through.clone().sub(t.base).divideScalar(Math.max(0.5, t.through.y - t.base.y));
   const bend = new THREE.Vector3((rnd() - 0.5) * 0.35, 0, (rnd() - 0.5) * 0.35);
   const at = (y: number) =>
     t.base.clone().addScaledVector(lean, y).addScaledVector(bend, Math.sin((y / height) * Math.PI * 2) * 0.5);
-  const g = new THREE.CylinderGeometry(1, 1, height, 20, 40, true).translate(0, height / 2, 0);
+  const g = new THREE.CylinderGeometry(1, 1, height, 20, 44, true).translate(0, height / 2, 0);
   const p = g.attributes.position;
   const phase = rnd() * 6;
   for (let i = 0; i < p.count; i++) {
@@ -81,7 +87,7 @@ function trunkGeometry(t: Trunk, rnd: Rnd): THREE.BufferGeometry[] {
     const a = Math.atan2(p.getZ(i), p.getX(i));
     const flare = 1 + 0.75 * Math.exp(-y * 2.4) * (1 + 0.45 * Math.sin(a * 5 + phase));
     const uneven = 1 + 0.035 * Math.sin(a * 3 + phase + y * 0.8) + 0.025 * Math.sin(a * 7 - y * 1.7 + phase);
-    const r = t.radius * (1 - (0.5 * y) / height) * flare * uneven;
+    const r = t.radius * (1 - 0.35 * (y / height) - 0.63 * (y / height) ** 5) * flare * uneven;
     const c = at(y);
     p.setXYZ(i, c.x + Math.cos(a) * r, c.y, c.z + Math.sin(a) * r);
   }
@@ -93,24 +99,50 @@ function trunkGeometry(t: Trunk, rnd: Rnd): THREE.BufferGeometry[] {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * turns + phase, uv.getY(i) * length * 0.55 + phase);
     return shape;
   };
-  const parts = [tint(barkUv(g, t.radius, height), t.colour)];
-  for (let b = 0; b < t.branches; b++) {
-    const y = 2.6 + rnd() * 6;
-    const dir = rnd() * Math.PI * 2;
-    const from = at(y);
-    const len = 1.2 + rnd() * 1.8;
+  const trunk = [tint(barkUv(g, t.radius, height), t.colour)];
+  const limbs: THREE.BufferGeometry[] = [];
+  const limb = (from: THREE.Vector3, dir: number, len: number, rise: number, thick: number) => {
     const curve = new THREE.QuadraticBezierCurve3(
       from,
-      from.clone().add(new THREE.Vector3(Math.cos(dir) * len * 0.5, len * 0.12, Math.sin(dir) * len * 0.5)),
-      from.clone().add(new THREE.Vector3(Math.cos(dir) * len, len * (0.35 + rnd() * 0.5), Math.sin(dir) * len)),
+      from.clone().add(new THREE.Vector3(Math.cos(dir) * len * 0.5, len * rise * 0.75, Math.sin(dir) * len * 0.5)),
+      from.clone().add(new THREE.Vector3(Math.cos(dir) * len, len * rise, Math.sin(dir) * len)),
     );
-    const tube = new THREE.TubeGeometry(curve, 8, t.radius * (0.14 + rnd() * 0.14), 7);
-    // A tube's uv runs the other way: along first, around second.
+    const tube = new THREE.TubeGeometry(curve, 6, thick, 5);
+    // Thinner towards the tip. A tube's uv runs along first and around second: turn it.
+    const p = tube.attributes.position;
     const uv = tube.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i));
-    parts.push(tint(barkUv(tube, 0.1, len), t.colour));
+    const middle = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      const along = uv.getX(i);
+      curve.getPointAt(along, middle);
+      v.fromBufferAttribute(p, i).sub(middle).multiplyScalar(1 - 0.82 * along).add(middle);
+      p.setXYZ(i, v.x, v.y, v.z);
+      uv.setXY(i, uv.getY(i), along);
+    }
+    limbs.push(tint(barkUv(tube, 0.1, len), t.colour));
+    return curve;
+  };
+  // A few bare limbs low on the trunk.
+  for (let b = 0; b < t.branches; b++) {
+    limb(at(2.6 + rnd() * 4), rnd() * Math.PI * 2, 1 + rnd() * 1.4, 0.2 + rnd() * 0.4, t.radius * (0.12 + rnd() * 0.1));
   }
-  return parts;
+  // The crown: boughs all around, each a golden-angle turn from the last, shorter towards the top.
+  const count = Math.round(8 + t.radius * 14);
+  const turn = rnd() * 6.3;
+  for (let b = 0; b < count; b++) {
+    const k = (b + rnd() * 0.6) / count;
+    const from = at(CROWN.from + k * (CROWN.to - CROWN.from) - t.base.y - 1);
+    const dir = turn + b * 2.4;
+    const len = (1.5 + rnd() * 1.3 + t.radius * 3.4) * (1 - k * 0.45);
+    const main = limb(from, dir, len, 0.12 + rnd() * 0.3, Math.min(0.07, t.radius * 0.2) * (1 - 0.4 * k));
+    boughs.push(main);
+    for (const side of [-1, 1]) {
+      const start = main.getPoint(0.35 + rnd() * 0.3);
+      boughs.push(limb(start, dir + side * (0.55 + rnd() * 0.4), len * (0.4 + rnd() * 0.25), 0.15 + rnd() * 0.2, 0.017));
+    }
+  }
+  return { trunk, limbs };
 }
 
 /** Dark at the foot, where roots meet undergrowth. */
@@ -285,22 +317,43 @@ function plantBushes(cards: LeafCards, rnd: Rnd): void {
   }
 }
 
-function plantCanopy(cards: LeafCards, rnd: Rnd): void {
-  const greens: Array<[number, number, number]> = [[1.0, 1.15, 0.75], [0.9, 1.1, 0.8], [1.15, 1.2, 0.7], [0.8, 1.0, 0.85]];
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** `dense`: phones get fewer, larger twigs that cover the same sky. */
+function plantCanopy(cards: LeafCards, boughs: Bough[], dense: { count: number; size: number }, rnd: Rnd): void {
+  const greens: Array<[number, number, number]> = [[0.8, 1.05, 0.8], [0.66, 0.95, 0.8], [0.95, 1.1, 0.72], [0.55, 0.82, 0.72]];
   const at = new THREE.Vector3();
   const size = new THREE.Vector3();
   const colour = new THREE.Color();
-  for (let i = 0; i < 230; i++) {
-    const x = (rnd() - 0.5) * 40;
-    const z = 20 - rnd() * 42;
-    const y = 6 + rnd() * 6;
-    // Keep the light above the shrine free.
-    if (Math.abs(x) < 2.2 && z < 0 && y < 9) continue;
-    const r = 0.9 + rnd() * 1.3;
-    at.set(x, y, z);
-    size.set(r * 1.5, r * 0.45, r * 1.3);
-    colour.setRGB(...pick(greens, rnd));
-    cards.clump(at, size, 24, 1.05, LEAF.canopy, colour, rnd);
+  const grow = new THREE.Vector3();
+  // Twigs along every bough, left and right in turn.
+  for (const bough of boughs) {
+    const length = bough.getLength();
+    const twigs = Math.max(3, Math.round(length * 3.1));
+    const tone = pick(greens, rnd);
+    for (let i = 0; i <= twigs; i++) {
+      const t = 0.22 + (0.78 * i) / twigs;
+      bough.getPoint(t, at);
+      bough.getTangent(t, grow);
+      if (i < twigs) grow.applyAxisAngle(UP, (i % 2 ? 1 : -1) * (0.6 + rnd() * 0.6));
+      grow.y += (rnd() - 0.6) * 0.45;
+      colour.setRGB(...tone).multiplyScalar(0.42 + rnd() * 0.6);
+      cards.spray(at, grow, (0.6 + rnd() * 0.42) * dense.size, LEAF.canopy, colour, rnd);
+    }
+  }
+  // The roof of the forest above them: crowns of trees that stand farther up the slope.
+  for (let i = 0; i < 5200 * dense.count; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d = 21 * Math.sqrt(rnd());
+    at.set(Math.cos(a) * d, 11.5 + rnd() * 6 - d * 0.12, 3 + Math.sin(a) * d);
+    // Thin places, where the sky and the sun come through.
+    const gap = Math.sin(at.x * 0.9 + 1) * Math.sin(at.z * 0.8 + 2) + 0.5 * Math.sin(at.x * 2.1 - at.z * 1.7);
+    if (gap > 0.22) continue;
+    if (Math.abs(at.x) < 2.2 && at.z < -1 && at.y < 11) continue;
+    const dir = rnd() * Math.PI * 2;
+    grow.set(Math.cos(dir), (rnd() - 0.6) * 0.5, Math.sin(dir));
+    colour.setRGB(...pick(greens, rnd)).multiplyScalar(0.4 + rnd() * 0.65);
+    cards.spray(at, grow, (0.95 + rnd() * 0.55) * dense.size, LEAF.canopy, colour, rnd);
   }
   // Young trees behind the shrine, seen between the trunks.
   for (let i = 0; i < 150; i++) {
@@ -346,7 +399,7 @@ function buildFallen(rnd: Rnd, grid: HeightGrid, material: THREE.Material): THRE
   return mesh;
 }
 
-export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture): THREE.Group {
+export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture, phone: boolean): THREE.Group {
   const group = new THREE.Group();
   const rnd = seeded(20261231);
   const add = (mesh: THREE.Object3D, casts = true) => {
@@ -369,7 +422,12 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture): THREE.Gr
 
   const framed = pictureTrunks();
   const trunks = [...framed, ...wildTrunks(framed, rnd)];
-  add(new THREE.Mesh(shadeTrunks(merge(trunks.flatMap((t) => trunkGeometry(t, rnd)))), timberMaterial(baker.bark(), 'bark')));
+  const boughs: Bough[] = [];
+  const shapes = trunks.map((t) => trunkGeometry(t, rnd, boughs));
+  const bark = timberMaterial(baker.bark(), 'bark');
+  add(new THREE.Mesh(shadeTrunks(merge(shapes.flatMap((s) => s.trunk))), bark));
+  // Thin and high: their shade is lost in that of the leaves.
+  add(new THREE.Mesh(shadeTrunks(merge(shapes.flatMap((s) => s.limbs))), bark), false);
 
   const look = foliageMaterial(atlas);
   const low = new LeafCards();
@@ -378,7 +436,7 @@ export function buildForest(baker: SurfaceBaker, atlas: THREE.Texture): THREE.Gr
   add(low.build(look));
   // The canopy's shade is already in the sun flecks.
   const high = new LeafCards();
-  plantCanopy(high, rnd);
+  plantCanopy(high, boughs, phone ? { count: 0.6, size: 1.25 } : { count: 1, size: 1 }, rnd);
   add(high.build(look), false);
   add(buildFallen(rnd, grid, fallenMaterial()), false);
   return group;

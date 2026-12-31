@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { NearLeaves, buildBackdrop, buildMotes, buildRays } from './atmosphere';
+import { NearLeaves, buildBackdrop, buildMotes } from './atmosphere';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -9,6 +9,7 @@ import { buildForest } from './forest';
 import { HOME, fovFor, keepInForest, surfaceHeight } from './layout';
 import { SUN, shared } from './materials';
 import { leafAtlas } from './paint';
+import { ShaftPass } from './shafts';
 import { SurfaceBaker } from './surfaces';
 
 /** The shrine deep in the mountains of Kofune: a page of its own, apart from the classroom. */
@@ -36,23 +37,28 @@ function start(): void {
   const backdrop = buildBackdrop();
   const baker = new SurfaceBaker(renderer, phone ? 512 : 1024);
   shared.uCookie.value = baker.cookie();
-  scene.add(backdrop, buildForest(baker, leafAtlas(phone ? 512 : 1024)), buildRays(), buildMotes(() => renderer.getPixelRatio()), nearLeaves.object);
+  scene.add(backdrop, buildForest(baker, leafAtlas(phone ? 512 : 1024), phone), buildMotes(() => renderer.getPixelRatio()), nearLeaves.object);
   baker.dispose();
 
   // Light from all around is the far forest itself.
   const surroundings = new THREE.PMREMGenerator(renderer);
   const around = new THREE.Scene();
-  around.add(new THREE.Mesh(backdrop.geometry, backdrop.material));
+  const evenly = (backdrop.material as THREE.MeshBasicMaterial).clone();
+  evenly.vertexColors = false;
+  around.add(new THREE.Mesh(backdrop.geometry, evenly));
   scene.environment = surroundings.fromScene(around, 0.03).texture;
-  scene.environmentIntensity = 1.0;
+  scene.environmentIntensity = 0.82;
   surroundings.dispose();
+  evenly.dispose();
 
-  const sun = new THREE.DirectionalLight('#ffe9c4', 9);
+  const sun = new THREE.DirectionalLight('#ffe2b0', 20);
   sun.position.copy(SUN).multiplyScalar(22).add(new THREE.Vector3(0, -1, 4));
   sun.target.position.set(0, -1, 4);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(phone ? 2048 : 4096);
   Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 10, bottom: -10, near: 1, far: 45 });
+  // Bushes and trunks are not solid walls to the sun.
+  sun.shadow.intensity = 0.62;
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.02;
   scene.add(sun, sun.target);
@@ -64,9 +70,10 @@ function start(): void {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 
-  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(1, 1) });
   const composer = new EffectComposer(renderer, buffer);
   composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new ShaftPass(camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.7, 1.0);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
@@ -77,7 +84,7 @@ function start(): void {
   controls.rotateSpeed = 0.55;
   controls.minDistance = 0.6;
   controls.maxDistance = 14;
-  controls.maxPolarAngle = Math.PI * 0.86;
+  controls.maxPolarAngle = Math.PI * 0.985;
 
   const home = { position: new THREE.Vector3(...HOME.position), target: new THREE.Vector3(...HOME.target) };
   camera.position.copy(home.position);
@@ -151,8 +158,19 @@ function start(): void {
     controls.target.add(right.set(nx - x, climb, nz - z));
   };
 
+  /** How far the point looked at has been raised so that one can look up from the ground. */
+  let lift = 0;
   const keepInside = () => {
     const p = camera.position;
+    // Turning the view up would push the eye into the ground. Raise the whole orbit instead, and
+    // let it down again as the view comes back.
+    const floor = keepInForest([p.x, -100, p.z])[1];
+    const shift = Math.max(-lift, floor - p.y);
+    if (shift !== 0 && (shift > 0 || lift > 0)) {
+      lift += shift;
+      p.y += shift;
+      controls.target.y += shift;
+    }
     const q = keepInForest([p.x, p.y, p.z]);
     if (q[0] !== p.x || q[1] !== p.y || q[2] !== p.z) {
       p.set(...q);
@@ -168,6 +186,7 @@ function start(): void {
     last = now;
     shared.uTime.value += dt * (calm.matches ? 0.15 : 1);
     if (returning) {
+      lift = 0;
       const k = calm.matches ? 1 : 1 - Math.exp(-4 * dt);
       camera.position.lerp(home.position, k);
       controls.target.lerp(home.target, k);

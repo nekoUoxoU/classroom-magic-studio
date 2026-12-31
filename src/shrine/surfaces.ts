@@ -147,12 +147,30 @@ vec4 surface(vec2 uv, out float rough) {
   return o;
 }`;
 
-/** Sun through the canopy: 1 where a hole lets it pass, soft-edged as sun discs are. */
+/**
+ * Sun through the canopy (komorebi). Every hole between the leaves throws a round picture of the
+ * sun, so the light falls as soft overlapping discs, gathered where the canopy is thin.
+ * Red: the discs, blue: where the canopy is thin.
+ */
 const COOKIE = /* glsl */ `
 vec4 surface(vec2 uv, out float rough) {
-  float n = 0.62 * fbm(uv, vec2(5), 4) + 0.38 * fbm(uv + 0.3, vec2(13), 3);
+  float thin = smoothstep(0.36, 0.62, fbm(uv, vec2(4), 4));
+  float light = 0.0;
+  for (int layer = 0; layer < 4; layer++) {
+    vec2 per = vec2(13.0 + float(layer) * 7.0);
+    vec2 p = uv * per + float(layer) * 0.41;
+    vec2 i = floor(p), f = fract(p);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 id = mod(i + vec2(x, y), per);
+      vec2 r = hash2(id + float(layer) * 23.0), r2 = hash2(id + 57.0 + float(layer) * 11.0);
+      float radius = 0.2 + 0.34 * r2.x;
+      float d = length(vec2(x, y) + r - f);
+      float here = step(r2.y, 0.16 + 0.62 * thin);
+      light += here * (0.55 + 0.45 * r.x) * (1.0 - smoothstep(radius * 0.62, radius, d));
+    }
+  }
   rough = 1.0;
-  return vec4(vec3(n), n);
+  return vec4(min(light, 1.25) / 1.25, 0.0, thin, 1.0);
 }`;
 
 export class SurfaceBaker {
