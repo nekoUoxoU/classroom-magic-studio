@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { seeded } from './layout';
 import { shared } from './materials';
+import type { Mood } from './times';
 
 /** Where groups of shafts come down (x, z at the height of the shrine's floor). */
 const GAPS: Array<[number, number]> = [[-1.5, 0.6], [1.5, -1.4], [-2.3, 4.2], [2.6, 2.4], [0.5, 4.6], [-4.6, 1.2], [4.9, 5.4], [-1.2, -4.5], [-5.2, 6.5]];
@@ -32,6 +33,7 @@ export class ShaftPass extends Pass {
       uToWorld: { value: new THREE.Matrix4() },
       uEye: { value: new THREE.Vector3() },
       uShafts: { value: shafts },
+      uColour: { value: new THREE.Vector3() },
     };
     this.quad = new FullScreenQuad(
       new THREE.ShaderMaterial({
@@ -48,6 +50,7 @@ export class ShaftPass extends Pass {
           uniform sampler2D uScene;
           uniform sampler2D uDepth;
           uniform vec4 uShafts[SHAFTS];
+          uniform vec3 uColour;
           varying vec2 vUv;
           void main() {
             vec4 w = uToWorld * vec4(vec3(vUv, texture2D(uDepth, vUv).r) * 2.0 - 1.0, 1.0);
@@ -73,11 +76,15 @@ export class ShaftPass extends Pass {
               sum += core * seen * breath * (0.45 + s.z) / sqrt(apart);
             }
             // Seen against the sun the air shines most.
-            vec3 light = vec3(1.0, 0.9, 0.66) * sum * (0.11 + 0.15 * max(0.0, b));
+            vec3 light = uColour * sum * (0.73 + max(0.0, b));
             gl_FragColor = vec4(texture2D(uScene, vUv).rgb + light, 1.0);
           }`,
       }),
     );
+  }
+
+  setMood(mood: Mood): void {
+    this.uniforms.uColour.value.set(...mood.shafts);
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {

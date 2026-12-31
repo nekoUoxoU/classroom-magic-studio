@@ -1,16 +1,27 @@
 import * as THREE from 'three';
 import type { Surface } from './surfaces';
+import type { Mood } from './times';
 
 /** three's physical material with this forest's light: sun flecks, moist air, moss and lit leaves. */
 
-/** Towards the sun: high and behind the shrine, so edges glow and faces stay in the shade. */
-export const SUN = new THREE.Vector3(0.3, 1, -0.55).normalize();
-
+/** Read by every material here. `setMood` fills in what depends on the time of day. */
 export const shared = {
   uTime: { value: 0 },
-  uSunDir: { value: SUN },
+  uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uCookie: { value: null as THREE.Texture | null },
+  uAir: { value: new THREE.Vector2() },
+  uAirLow: { value: new THREE.Vector3() },
+  uAirHigh: { value: new THREE.Vector3() },
+  uAirGlow: { value: new THREE.Vector3() },
 };
+
+export function setMood(mood: Mood): void {
+  shared.uSunDir.value.set(...mood.sun).normalize();
+  shared.uAir.value.set(mood.air.from, mood.air.density);
+  shared.uAirLow.value.set(...mood.air.low);
+  shared.uAirHigh.value.set(...mood.air.high);
+  shared.uAirGlow.value.set(...mood.air.glow);
+}
 
 const VERTEX_HEAD = /* glsl */ `
 varying vec3 vWorldP;
@@ -31,6 +42,10 @@ const FRAGMENT_HEAD = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform sampler2D uCookie;
+uniform vec2 uAir;
+uniform vec3 uAirLow;
+uniform vec3 uAirHigh;
+uniform vec3 uAirGlow;
 varying vec3 vWorldP;
 varying vec3 vWorldN;
 
@@ -49,10 +64,10 @@ vec3 moistAir(vec3 colour) {
   vec3 ray = vWorldP - cameraPosition;
   float d = length(ray);
   ray /= d;
-  float amount = 1.0 - exp(-max(0.0, d - 12.0) * 0.06);
+  float amount = 1.0 - exp(-max(0.0, d - uAir.x) * uAir.y);
   float glow = pow(max(0.0, dot(ray, normalize(vec3(0.0, 0.12, -1.0)))), 14.0);
-  vec3 tint = mix(vec3(0.10, 0.165, 0.15), vec3(0.24, 0.36, 0.26), smoothstep(-0.1, 0.5, ray.y));
-  tint += vec3(0.17, 0.27, 0.36) * glow;
+  vec3 tint = mix(uAirLow, uAirHigh, smoothstep(-0.1, 0.5, ray.y));
+  tint += uAirGlow * glow;
   return mix(colour, tint, amount);
 }
 `;

@@ -11,18 +11,34 @@
       #view { position: fixed; inset: 0; }
       #view canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
       #view canvas:active { cursor: grabbing; }
+      #view { transition: opacity 0.3s; }
+      #view.changing { opacity: 0; }
+      #times {
+        position: fixed; display: flex; left: 50%; translate: -50% 0;
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        border: 1px solid #ffffff2e; border-radius: 6px; overflow: hidden; background: #0e1c2bd9;
+      }
+      #times button {
+        min-width: 60px; min-height: 44px; padding: 0 12px; border: 0; background: none;
+        color: inherit; font: inherit; white-space: nowrap; cursor: pointer;
+      }
+      #times button:hover { background: #1b3245; }
+      #times button[aria-pressed='true'] { background: #dcebac; color: #14263a; font-weight: 600; }
+      #times button:focus-visible { outline: 2px solid #dcebac; outline-offset: -4px; }
+      #times button[aria-pressed='true']:focus-visible { outline-color: #14263a; }
+      @media (prefers-reduced-motion: reduce) { #view { transition: none; } }
       #tools {
         position: fixed; display: flex; gap: 8px;
         top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
       }
       #tools button {
-        min-height: 44px; padding: 0 14px; border: 1px solid #ffffff2e; border-radius: 6px;
+        min-height: 44px; padding: 0 14px; white-space: nowrap; border: 1px solid #ffffff2e; border-radius: 6px;
         background: #0e1c2bd9; color: inherit; font: inherit; cursor: pointer;
       }
       #tools button:hover { background: #1b3245; }
       #tools button:focus-visible { outline: 2px solid #dcebac; outline-offset: 2px; }
       #hint {
-        position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); translate: -50% 0;
+        position: fixed; left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); translate: -50% 0;
         width: max-content; max-width: 88vw; padding: 6px 12px; border-radius: 6px; background: #0e1c2bd9;
         pointer-events: none; transition: opacity 0.6s;
       }
@@ -35,6 +51,7 @@
       <button type="button" id="reset">最初の構図</button>
       <button type="button" id="save">静止画を保存</button>
     </div>
+    <div id="times" role="group" aria-label="時間帯"></div>
     <div id="hint" role="status"></div>
     <script type="module" src="/src/shrine/main.ts"></script>
   </body>
