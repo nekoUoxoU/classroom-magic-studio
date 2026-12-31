@@ -130,8 +130,10 @@ import {
 } from '../studio/dynamicResolution';
 import { NO_WALK, walk, walkVelocity, type WalkInput } from '../studio/cameraWalk';
 import { AnimationDirector, type AnimationHost } from '../studio/animationDirector';
+import { FocusTrack, LiveFocus, focusDistanceOf, type FocusReading } from '../studio/cinemaFocus';
 import {
   applyZoomToFov,
+  sampleCamera,
   seededRandom,
   type CameraAnimation,
   type CameraSample,
@@ -226,6 +228,9 @@ const KEY_ZOOM_SMOOTH_SEC = 0.16;
 const KEY_WALK_SMOOTH_SEC = 0.12;
 /** How far ahead of the camera a surface is looked for when moving in (m). */
 const SURFACE_RANGE_M = 4;
+/** The cinema camera focuses no further than this (m). */
+const FOCUS_RANGE_M = 14;
+const FOCUS_CATCH_UP_MS = 8;
 /** Same random numbers for every playback, so a recording matches the preview. */
 const ANIMATION_SEED = 20261223;
 
@@ -969,7 +974,19 @@ export class StudioEngine {
   }
 
   public applyState(nextState: StudioState): void {
+    const before = this.userState;
     this.userState = nextState;
+    // Only what can stand in the camera's way or change the focus mode
+    if (
+      nextState.scene !== before.scene ||
+      nextState.schoolProps !== before.schoolProps ||
+      nextState.windows !== before.windows ||
+      nextState.camera !== before.camera ||
+      nextState.magic !== before.magic ||
+      nextState.exterior !== before.exterior
+    ) {
+      this.focusTrack = null;
+    }
     this.applyEffectiveState(this.withOverlay(nextState));
   }
 
@@ -1335,6 +1352,7 @@ export class StudioEngine {
       this.camera.updateProjectionMatrix();
       this.controls.update();
       this.clampCameraInsideRoom();
+      this.liveFocus.reset(); // a cut: nothing to pull from
       this.renderCurrentFrame(0);
       return;
     }
@@ -2155,35 +2173,62 @@ export class StudioEngine {
     return null;
   }
 
-  /** Sharp distance of the cinema camera; 0 = not measured yet. */
-  private focusDistance = 0;
-  private focusGoal = 0;
-  private focusFrame = 0;
+  private readonly liveFocus = new LiveFocus();
+  /** Focus along the current camera animation; null = to be worked out (again). */
+  private focusTrack: FocusTrack | null = null;
+  private animation: CameraAnimation | null = null;
+  private readonly focusProbe = new THREE.PerspectiveCamera();
 
-  /**
-   * Follows what the cinema camera should keep sharp, easing like a focus puller. The middle
-   * of the frame is found with a ray, so only every 6th frame. A still (dt = 0) focuses at once.
-   */
+  /** Eases the cinema camera's focus (see cinemaFocus.ts). dt = 0 leaves the lens as it is. */
   private updateCinemaFocus(cinema: CinemaCamera, dt: number): void {
-    const cam = this.camera;
-    const forward = cam.getWorldDirection(_tmpVec3B);
-    const camDepth = cam.position.dot(forward);
-    const depthOf = (p: THREE.Vector3) => p.dot(forward) - camDepth;
-    const paper = this.classroom.ritualPaperRig.paperMesh.getWorldPosition(_tmpVec3A);
-    const paperDistance = depthOf(paper);
-    paper.project(cam);
-    const paperInView =
-      paperDistance > cam.near && paperDistance < 2.6 && Math.abs(paper.x) < 1 && Math.abs(paper.y) < 1;
-    if (cinema.focus === 'auto' && paperInView) {
-      this.focusGoal = Math.max(0.15, paperDistance);
-    } else if (dt === 0 || this.focusFrame++ % 6 === 0 || this.focusGoal <= 0) {
-      this.focusGoal = this.raycastSurface(cam.position, forward, 14) ?? 14;
+    let distance: number;
+    if (this.beforeAnimation && this.director && this.animation) {
+      const animation = this.animation;
+      this.focusTrack ??= new FocusTrack((time) => {
+        const probe = this.focusProbe;
+        const sample = sampleCamera(animation, time);
+        probe.copy(this.camera, false);
+        if (sample) this.poseCamera(probe, sample);
+        return this.readFocus(probe, cinema.focus);
+      });
+      const time = this.director.currentTime;
+      // Editing a paused animation starts the track over with every change: catch up over a
+      // few frames, so sliders stay responsive.
+      const canWait = !this.director.isPlaying && !this.recording;
+      if (canWait && !this.focusTrack.prepare(time, FOCUS_CATCH_UP_MS)) return;
+      const state = this.focusTrack.at(time);
+      this.liveFocus.continueFrom(state); // the camera stays there when the animation is left
+      distance = focusDistanceOf(state);
+    } else {
+      distance = this.liveFocus.update(dt, () => this.readFocus(this.camera, cinema.focus));
     }
-    this.focusDistance =
-      dt === 0 || this.focusDistance <= 0
-        ? this.focusGoal
-        : this.focusGoal + (this.focusDistance - this.focusGoal) * Math.exp(-dt * 5);
-    this.postProcess.setFocus(this.focusDistance);
+    this.postProcess.setFocus(distance);
+  }
+
+  /** What a camera should keep sharp: the ritual paper when near, else the middle of the frame. */
+  private readFocus(cam: THREE.PerspectiveCamera, mode: CinemaCamera['focus']): FocusReading {
+    cam.updateMatrixWorld();
+    const forward = cam.getWorldDirection(_tmpVec3B);
+    if (mode === 'auto') {
+      const paper = this.classroom.ritualPaperRig.paperMesh.getWorldPosition(_tmpVec3A);
+      const distance = paper.dot(forward) - cam.position.dot(forward);
+      paper.project(cam);
+      if (distance > cam.near && distance < 2.6 && Math.abs(paper.x) < 1 && Math.abs(paper.y) < 1) {
+        return { distance: Math.max(0.15, distance), paper: true };
+      }
+    }
+    const distance = this.raycastSurface(cam.position, forward, FOCUS_RANGE_M) ?? FOCUS_RANGE_M;
+    return { distance: Math.max(0.15, distance), paper: false };
+  }
+
+  private poseCamera(cam: THREE.PerspectiveCamera, sample: CameraSample): void {
+    this.clampInsideRoom(cam.position.set(...sample.position));
+    _tmpVec3A.set(...sample.target);
+    _tmpVec3B.set(...sample.up);
+    _tmpMat4.lookAt(cam.position, _tmpVec3A, _tmpVec3B);
+    cam.quaternion.setFromRotationMatrix(_tmpMat4);
+    cam.fov = sample.fov;
+    cam.updateProjectionMatrix();
   }
 
   private clampCameraInsideRoom(): void {
@@ -2191,9 +2236,13 @@ export class StudioEngine {
     this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0.1, 2.9);
     this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -6.2, 6.2);
 
-    this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -4.65, 4.65);
-    this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 0.24, 3.04);
-    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -6.1, 6.1);
+    this.clampInsideRoom(this.camera.position);
+  }
+
+  private clampInsideRoom(position: THREE.Vector3): void {
+    position.x = THREE.MathUtils.clamp(position.x, -4.65, 4.65);
+    position.y = THREE.MathUtils.clamp(position.y, 0.24, 3.04);
+    position.z = THREE.MathUtils.clamp(position.z, -6.1, 6.1);
   }
 
   private smokeTexture: THREE.Texture | null = null;
@@ -2602,7 +2651,7 @@ export class StudioEngine {
     this.postProcess.volumetricBoost = this.curtainShaftBoost * this.moonlight;
     const cinema = resolveCinemaCamera(this.state.camera);
     if (cinema.enabled) this.updateCinemaFocus(cinema, dt);
-    else this.focusDistance = 0;
+    else this.liveFocus.reset();
     this.postProcess.volumetricBoost *= this.cloudSun;
     this.postProcess.syncSettings(
       this.state.lighting,
@@ -2882,23 +2931,18 @@ export class StudioEngine {
     },
 
     applyCamera: (sample: CameraSample) => {
-      const cam = this.camera;
-      cam.position.set(...sample.position);
       this.controls.target.set(...sample.target);
+      this.poseCamera(this.camera, sample);
       this.clampCameraInsideRoom();
-      _tmpVec3A.set(...sample.target);
-      _tmpVec3B.set(...sample.up);
-      _tmpMat4.lookAt(cam.position, _tmpVec3A, _tmpVec3B);
-      cam.quaternion.setFromRotationMatrix(_tmpMat4);
-      cam.fov = sample.fov;
       this.shownZoom = sample.zoom;
-      cam.updateProjectionMatrix();
     },
   };
 
   /** Hands over the (edited) animation. It is only shown once played or scrubbed. */
   public setAnimation(animation: CameraAnimation | null, candles: CandleSequenceSettings): void {
     if (this.recording) return;
+    this.animation = animation;
+    this.focusTrack = null;
     if (!animation) {
       this.exitAnimation();
       this.director = null;
@@ -2917,6 +2961,7 @@ export class StudioEngine {
     this.zoomSpeed = 0;
     this.walkSpeed = { x: 0, z: 0 };
     this.beforeAnimation = this.captureSceneRuntime();
+    this.focusTrack = null;
     this.shownZoom = 1;
     this.director?.invalidate();
     this.callbacks.onAnimationActiveChange?.(true);
@@ -3026,6 +3071,7 @@ export class StudioEngine {
       this.currentPixelRatio = height / view.height; // dust size
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
+      this.focusTrack = null;
       director.setCursor(0);
       director.seek(0);
       return await recordFrames(this.renderer.domElement, options, director.duration, {
