@@ -132,7 +132,7 @@ export function buildHokora(materials: { wood: THREE.Material; copper: THREE.Mat
   pendant.quadraticCurveTo(0.04, -0.075, 0.1, -0.07);
   pendant.quadraticCurveTo(0.18, -0.05, 0.15, 0.03);
   pendant.quadraticCurveTo(0, 0.075, -0.15, 0.03);
-  for (const [x, y] of [[-0.09, -0.02], [-0.045, 0], [0, 0.005], [0.045, 0], [0.09, -0.02]]) {
+  for (const [x, y] of [[-0.07, -0.012], [0, 0.005], [0.07, -0.012]]) {
     pendant.holes.push(new THREE.Path().absellipse(x, y, 0.015, 0.017, 0, Math.PI * 2, true));
   }
   const carved = new THREE.ExtrudeGeometry(pendant, { depth: 0.022, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.004, bevelSegments: 2, curveSegments: 16 });
