@@ -4,8 +4,11 @@ import {
   TIME_OF_DAY_PRESETS,
   clamp,
 } from './presets';
+import { resolveEveningStyle } from './evening';
+import { resolveMidnightStyle } from './midnight';
 import { patchMakaiSky, type MakaiSkyPatch } from './makaiSky';
 import type {
+  EnvironmentSettings,
   ExteriorAtmosphereSettings,
   ExteriorBuildingSettings,
   ExteriorMountainSettings,
@@ -59,6 +62,8 @@ export const BUILTIN_TREE_SPECIES: TreeSpeciesOption[] = [
 export interface ExteriorTimeMood {
   cloudBaseColor: string;
   cloudLitColor: string;
+  /** Added to the user's amount of clouds (default 0). */
+  cloudCover?: number;
   starAmount: number;
   sunDiscSize: number;
   hazeColor: string;
@@ -134,6 +139,17 @@ export const EXTERIOR_TIME_MOODS: Record<TimeOfDay, ExteriorTimeMood> = {
 export const DEFAULT_EXTERIOR_SETTINGS: ExteriorSettings =
   DEFAULT_STUDIO_STATE.exterior;
 
+/** Sky and landscape of an environment, including the style of the 夕方 / 深夜. */
+export function getExteriorMood(
+  environment: Pick<EnvironmentSettings, 'timeOfDay' | 'eveningStyle' | 'midnightStyle'>,
+): ExteriorTimeMood {
+  return {
+    ...EXTERIOR_TIME_MOODS[environment.timeOfDay],
+    ...resolveEveningStyle(environment).mood,
+    ...resolveMidnightStyle(environment).mood,
+  };
+}
+
 export function getTimeOfDayExteriorPatch(
   tod: TimeOfDay,
   prev: ExteriorSettings,
@@ -153,6 +169,25 @@ export function getTimeOfDayExteriorPatch(
   };
 }
 
+/** Share of the light that clouds of this amount and thickness keep out. */
+function cloudBlock({ cloudAmount, cloudThickness }: ExteriorSkySettings): number {
+  const start = 0.48;
+  const covered =
+    cloudAmount < start ? (0.3 * cloudAmount) / start : 0.3 + (0.7 * (cloudAmount - start)) / (2 - start);
+  const solid = cloudThickness < 0.5 ? 1.2 * cloudThickness : 0.6 + 0.66 * (cloudThickness - 0.5);
+  return covered * solid;
+}
+
+/**
+ * 日差し left by the clouds, about 0.1 (a dark, closed sky) - 1. The initial clouds count as 1, so
+ * that rooms made before this keep their light; fewer or thinner clouds do not brighten it.
+ */
+export function sunThroughClouds(sky: ExteriorSkySettings): number {
+  if (!sky.cloudsEnabled) return 1;
+  const initial = { ...sky, cloudAmount: 0.48, cloudThickness: 0.5 };
+  return Math.min(1, (1 - cloudBlock(sky)) / (1 - cloudBlock(initial)));
+}
+
 export function clampExteriorSettings(
   prev: ExteriorSettings,
   patch: {
@@ -168,7 +203,8 @@ export function clampExteriorSettings(
   const nextSky: ExteriorSkySettings = {
     ...prev.sky,
     ...patch.sky,
-    cloudAmount: clamp(patch.sky?.cloudAmount ?? prev.sky.cloudAmount, 0, 1),
+    cloudAmount: clamp(patch.sky?.cloudAmount ?? prev.sky.cloudAmount, 0, 2),
+    cloudThickness: clamp(patch.sky?.cloudThickness ?? prev.sky.cloudThickness ?? 0.5, 0, 1),
   };
 
   const nextTrees: ExteriorTreeSettings = {

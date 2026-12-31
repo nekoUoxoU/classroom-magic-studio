@@ -35,7 +35,6 @@ import {
   reframeKey,
   roundTime,
   samplePath,
-  type AnimationStart,
   type CameraAnimation,
   type CameraEasing,
   type CameraKey,
@@ -44,7 +43,6 @@ import {
   type KeyFraming,
   type MergePlace,
   type OrbitDirection,
-  type StartChoice,
   type Vec3,
 } from '../studio/cameraAnimation';
 import { CLASSROOM_DESK_COLUMNS, CLASSROOM_DESK_ROWS, RITUAL_DESK_POS } from '../studio/presets';
@@ -52,6 +50,7 @@ import type { AnimationStatus } from './CameraAnimationDock';
 import { CameraKeyEditor } from './CameraKeyEditor';
 import { NumericSlider } from './NumericSlider';
 import { NumberField, SMALL_BUTTON } from './panelControls';
+import { RouteStartSection } from './RouteStartSection';
 import { RouteTransfer } from './RouteTransfer';
 import { RecordSection, type RecordSectionProps } from './RecordSection';
 import type { CameraAnimationsStore } from './useCameraAnimations';
@@ -252,6 +251,13 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
             onCommit={(duration) => update((a) => ({ ...a, duration }))}
           />
         </div>
+        <RouteStartSection
+          animation={animation}
+          onChange={(field, choice) => {
+            update((a) => ({ ...a, start: { ...a.start, [field]: choice } }), true);
+            onSeek(0); // shows what the video begins with
+          }}
+        />
       </div>
 
       {ai}
@@ -576,30 +582,6 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
         </div>
         <p className="text-[11px] leading-relaxed text-zinc-400">
           蝋燭の順番と間隔はCANDLESタブ、魔法陣の速さと火花の量は紙・魔法陣タブの設定で動きます。
-        </p>
-      </div>
-
-      <div className="space-y-2 border-t border-white/10 pt-3">
-        <Heading>0秒のときの状態</Heading>
-        <div className="grid grid-cols-3 gap-1.5">
-          {(
-            [
-              ['candles', '蝋燭', 'ついている', '消えている'],
-              ['circle', '魔法陣', '出ている', '出ていない'],
-              ['ceiling', '電気', 'ついている', '消えている'],
-            ] as Array<[keyof AnimationStart, string, string, string]>
-          ).map(([field, label, on, off]) => (
-            <Choice<StartChoice>
-              key={field}
-              label={label}
-              value={animation.start[field]}
-              options={{ auto: '自動', on, off }}
-              onChange={(v) => update((a) => ({ ...a, start: { ...a.start, [field]: v } }))}
-            />
-          ))}
-        </div>
-        <p className="text-[11px] leading-relaxed text-zinc-400">
-          自動は最初の演出に合わせます（最初が「つける」なら消えた状態から）。演出がなければ今の状態のままです。
         </p>
       </div>
 

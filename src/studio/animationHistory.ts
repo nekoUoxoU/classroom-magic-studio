@@ -34,8 +34,10 @@ const MAX_STEPS = 100;
 export const openRoute = ({ animations, currentId }: RouteState): CameraAnimation =>
   animations.find((a) => a.id === currentId) ?? animations[0];
 
-export function startHistory(animations: CameraAnimation[]): RouteHistory {
-  return { animations, currentId: animations[0].id, past: [], future: [], gesture: null };
+/** `lastOpen`: the route that was open last time; the first one when it is gone. */
+export function startHistory(animations: CameraAnimation[], lastOpen?: string | null): RouteHistory {
+  const { id } = animations.find((a) => a.id === lastOpen) ?? animations[0];
+  return { animations, currentId: id, past: [], future: [], gesture: null };
 }
 
 export function routeHistory(state: RouteHistory, action: RouteAction): RouteHistory {

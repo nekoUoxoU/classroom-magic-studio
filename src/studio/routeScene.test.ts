@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { startHistory } from './animationHistory';
 import { createAnimation, createKey, routesFromText, routesToText, sanitizeAnimation } from './cameraAnimation';
 import { DEFAULT_CANDLE_SEQUENCE_SETTINGS } from './candleSequence';
 import { defaultPosterSettings } from './posters/settings';
@@ -8,6 +9,7 @@ import {
   applyRouteScene,
   captureRouteScene,
   imageRef,
+  isUntouchedScene,
   picturesOf,
   sameRouteScene,
   sanitizeRouteScene,
@@ -95,4 +97,36 @@ test('optional settings without a default are kept', () => {
     (captureRouteScene({ ...night, environment }, sequence).environment as typeof environment).addedLater,
     true,
   );
+});
+
+test('the building that this browser puts back by itself does not count as a change by hand', () => {
+  const start = captureRouteScene(DEFAULT_STUDIO_STATE, sequence);
+  const { exterior } = DEFAULT_STUDIO_STATE;
+  const moved = { ...DEFAULT_STUDIO_STATE, exterior: { ...exterior, building: { ...exterior.building!, rotationDeg: 20 } } };
+  assert.ok(!sameRouteScene(start, captureRouteScene(moved, sequence)));
+  assert.ok(isUntouchedScene(start, captureRouteScene(moved, sequence)));
+  assert.ok(!isUntouchedScene(start, captureRouteScene({ ...moved, curtainWind: night.curtainWind }, sequence)));
+});
+
+test('the route that was open last opens again', () => {
+  const routes = [createAnimation('1'), { ...createAnimation('2'), id: 'second' }];
+  assert.equal(startHistory(routes, 'second').currentId, 'second');
+  assert.equal(startHistory(routes, 'gone').currentId, routes[0].id);
+  assert.equal(startHistory(routes).currentId, routes[0].id);
+});
+
+test('a route keeps the evening style; without one or with an unknown one it is the plain evening', () => {
+  const saved = (environment: object) =>
+    sanitizeRouteScene({ environment: { timeOfDay: 'evening', ...environment } })!.environment.eveningStyle;
+  assert.equal(saved({ eveningStyle: 'clouds' }), 'clouds');
+  assert.equal(saved({}), 'plain');
+  assert.equal(saved({ eveningStyle: 'storm' }), 'plain');
+});
+
+test('a route keeps the midnight style; older routes keep the plain midnight', () => {
+  const saved = (environment: object) =>
+    sanitizeRouteScene({ environment: { timeOfDay: 'midnight', ...environment } })!.environment.midnightStyle;
+  assert.equal(saved({ midnightStyle: 'silver' }), 'silver');
+  assert.equal(saved({}), 'plain');
+  assert.equal(saved({ midnightStyle: 'storm' }), 'plain');
 });

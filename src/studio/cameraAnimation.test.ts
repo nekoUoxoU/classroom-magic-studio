@@ -118,7 +118,9 @@ test('the length grows with the last key, and tracks stay sorted', () => {
 
 test('automatic start state follows the first cue', () => {
   const a = createSampleAnimation({ x: 0, z: 0 });
-  assert.deepEqual(resolveStart(a), { candlesLit: false, circleShown: false, ceilingOn: null });
+  assert.deepEqual(resolveStart(a), { candlesLit: false, circleShown: false, circleChosen: false, ceilingOn: null });
+  const chosen = resolveStart({ ...a, start: { ...a.start, circle: 'on' } });
+  assert.deepEqual([chosen.circleShown, chosen.circleChosen], [true, true]);
   assert.equal(resolveStart({ ...a, start: { ...a.start, candles: 'on' } }).candlesLit, true);
 });
 

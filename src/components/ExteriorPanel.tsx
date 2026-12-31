@@ -12,7 +12,7 @@ import {
 import {
   BUILTIN_TREE_SPECIES,
   EXTERIOR_MOUNTAIN_DEFAULTS,
-  EXTERIOR_TIME_MOODS,
+  getExteriorMood,
   MOUNTAIN_HEIGHT_RANGE,
   MOUNTAIN_HEIGHT_SKY_HINT,
   resolveExteriorMountains,
@@ -21,7 +21,7 @@ import type { MakaiSkyPatch } from '../studio/makaiSky';
 import { MakaiSkyPanel } from './MakaiSkyPanel';
 import { NumericSlider } from './NumericSlider';
 import { getInitialSettings } from '../studio/initialSettings';
-import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS } from '../studio/presets';
+import { DEFAULT_STUDIO_STATE, TIME_OF_DAY_ORDER, TIME_OF_DAY_PRESETS, getEnvironmentPreset } from '../studio/presets';
 import type {
   ExteriorAtmosphereSettings,
   ExteriorMountainSettings,
@@ -29,11 +29,12 @@ import type {
   ExteriorSkySettings,
   ExteriorTreeSettings,
   ExteriorWindSettings,
+  EnvironmentSettings,
   TimeOfDay,
 } from '../studio/types';
 
 interface ExteriorPanelProps {
-  timeOfDay: TimeOfDay;
+  environment: EnvironmentSettings;
   exterior: ExteriorSettings;
   /** Name of the imported model in use as the trees (null = built-in species). */
   treeModelName: string | null;
@@ -110,17 +111,18 @@ const MiniToggle: React.FC<MiniToggleProps> = ({
 );
 
 export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
-  timeOfDay,
+  environment,
   exterior,
   treeModelName,
   onOpenTreeModels,
   onSelectTimeOfDay,
   onUpdateExterior,
 }) => {
-  const initial = getInitialSettings({ timeOfDay });
-  const todPreset = TIME_OF_DAY_PRESETS[timeOfDay];
+  const { timeOfDay } = environment;
+  const initial = getInitialSettings(environment);
+  const todPreset = getEnvironmentPreset(environment);
   const mountainHeight = resolveExteriorMountains(exterior.mountains).heightScale;
-  const todMood = EXTERIOR_TIME_MOODS[timeOfDay];
+  const todMood = getExteriorMood(environment);
 
   return (
     <section className="space-y-5">
@@ -242,10 +244,26 @@ export const ExteriorPanel: React.FC<ExteriorPanelProps> = ({
           defaultValue={initial.exterior.sky.cloudAmount}
           value={exterior.sky.cloudAmount}
           min={0}
-          max={1}
+          max={2}
           step={0.02}
           disabled={!exterior.sky.cloudsEnabled}
           onChange={(v) => onUpdateExterior({ sky: { cloudAmount: v } })}
+        />
+        <NumericSlider
+          id="slider-ext-cloud-thickness"
+          label="雲の厚さ（暗さ）"
+          size="md"
+          decimals={0}
+          factor={100}
+          unit="%"
+          ends={['薄く明るい', '厚く暗い']}
+          defaultValue={initial.exterior.sky.cloudThickness}
+          value={exterior.sky.cloudThickness}
+          min={0}
+          max={1}
+          step={0.02}
+          disabled={!exterior.sky.cloudsEnabled}
+          onChange={(v) => onUpdateExterior({ sky: { cloudThickness: v } })}
         />
       </div>
 

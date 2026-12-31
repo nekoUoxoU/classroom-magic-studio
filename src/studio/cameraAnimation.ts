@@ -692,6 +692,8 @@ export function expandCues(cues: AnimationCue[], candles: CandleSequenceSettings
 export interface ResolvedStart {
   candlesLit: boolean | null;
   circleShown: boolean | null;
+  /** The route itself says so: then it also counts while the circle is switched off in its tab. */
+  circleChosen: boolean;
   ceilingOn: boolean | null;
 }
 
@@ -705,6 +707,7 @@ export function resolveStart(animation: Pick<CameraAnimation, 'cues' | 'start'>)
   return {
     candlesLit: pick(start.candles, 'candlesIgnite', 'candlesExtinguish'),
     circleShown: pick(start.circle, 'magicAppear', 'magicDisappear'),
+    circleChosen: start.circle !== 'auto',
     ceilingOn: pick(start.ceiling, 'ceilingOn', 'ceilingOff'),
   };
 }
@@ -1114,6 +1117,24 @@ export function loadAnimations(): CameraAnimation[] {
       : [];
   } catch {
     return [];
+  }
+}
+
+const OPEN_ROUTE_STORAGE_KEY = 'classroom-studio-camera-open-route-v1';
+
+export function loadOpenRouteId(): string | null {
+  try {
+    return window.localStorage.getItem(OPEN_ROUTE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveOpenRouteId(id: string): void {
+  try {
+    window.localStorage.setItem(OPEN_ROUTE_STORAGE_KEY, id);
+  } catch {
+    // The first route opens next time.
   }
 }
 

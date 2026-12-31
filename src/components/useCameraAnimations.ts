@@ -3,9 +3,11 @@ import { openRoute, routeHistory, startHistory } from '../studio/animationHistor
 import {
   createAnimation,
   loadAnimations,
+  loadOpenRouteId,
   newAnimationId,
   normalizeAnimation,
   saveAnimations,
+  saveOpenRouteId,
   type CameraAnimation,
 } from '../studio/cameraAnimation';
 import type { TrackItem } from '../studio/timelineEdit';
@@ -48,12 +50,13 @@ function useGesture(): () => string {
 export function useCameraAnimations(onSaveFailed: () => void) {
   const [state, dispatch] = useReducer(routeHistory, null, () => {
     const saved = loadAnimations();
-    return startHistory(saved.length > 0 ? saved : [createAnimation('カメラ 1')]);
+    return startHistory(saved.length > 0 ? saved : [createAnimation('カメラ 1')], loadOpenRouteId());
   });
   const { animations, past, future } = state;
   const current = openRoute(state);
   const [selected, setSelected] = useState<TrackItem | null>(null);
   const gesture = useGesture();
+  useEffect(() => saveOpenRouteId(current.id), [current.id]);
 
   const savedRef = useRef(animations);
   useEffect(() => {

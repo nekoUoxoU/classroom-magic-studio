@@ -478,6 +478,7 @@ class VolumetricScatteringPass extends Pass {
         uViewToWorldY: { value: new THREE.Vector4() },
         uProjInv: { value: new THREE.Matrix4() },
         uShaftBlend: { value: 0 },
+        uShaftOutdoors: { value: 1 },
         uDepthRange: { value: new THREE.Vector2() },
       },
       vertexShader: /* glsl */ `
@@ -503,6 +504,7 @@ class VolumetricScatteringPass extends Pass {
         uniform vec4 uViewToWorldY;
         uniform vec2 uDepthRange;
         uniform float uShaftBlend;
+        uniform float uShaftOutdoors;
 
         ${HIGHLIGHT_KNEE_GLSL}
 
@@ -559,6 +561,7 @@ class VolumetricScatteringPass extends Pass {
             // The view through the windows keeps its full glare
             float indoors = 1.0 - smoothstep(10.0, 14.0, distance);
             scatter = mix(scatter, settleOnSurface(scatter, base.rgb, distance), uShaftBlend * indoors);
+            scatter *= mix(uShaftOutdoors, 1.0, indoors);
           }
           gl_FragColor = vec4(base.rgb + scatter, base.a);
         }
@@ -655,6 +658,7 @@ class VolumetricScatteringPass extends Pass {
       cu.uSmooth.value = this.look.shaftSmooth ? 1 : 0;
       cu.uShaftContrast.value = this.look.shaftContrast;
       cu.uShaftBlend.value = this.look.shaftBlend;
+      cu.uShaftOutdoors.value = this.look.shaftOutdoors;
       cu.uVolColor.value.copy(this.volumetricColor);
       cu.uKnee.value = this.look.highlightKnee;
       cu.uFloorKnee.value = this.look.floorKnee;
@@ -693,6 +697,7 @@ const ColorGradingShader = {
     uShadowTint: { value: new THREE.Vector3(1, 1, 1) },
     uHighlightTint: { value: new THREE.Vector3(1, 1, 1) },
     uLookVignette: { value: 0.0 },
+    uDesaturate: { value: 0.0 },
     uGrain: { value: 0.0 },
     uGrainTime: { value: 0.0 },
     uGrainSize: { value: 1.0 },
@@ -714,6 +719,7 @@ const ColorGradingShader = {
     uniform vec3 uShadowTint;
     uniform vec3 uHighlightTint;
     uniform float uLookVignette;
+    uniform float uDesaturate;
     uniform float uGrain;
     uniform float uGrainTime;
     uniform float uGrainSize;
@@ -748,6 +754,21 @@ const ColorGradingShader = {
       }
 
       float tone = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      if (uDesaturate > 0.0) {
+        // Moonlit wood is a yellowish brown; what the candles light is much redder. Flames are as
+        // yellow, but brighter. Blue, purple and green only come from magic, and already show weakly
+        // where its light mixes with the orange of the candles.
+        float peak = max(max(col.r, col.g), max(col.b, 0.001));
+        float sat = (peak - min(min(col.r, col.g), col.b)) / peak;
+        float candle = smoothstep(0.36, 0.52, (col.r - col.g) / peak);
+        float flame = smoothstep(0.4, 0.6, sat) * smoothstep(0.75, 0.95, peak);
+        float magic = max(
+          smoothstep(0.04, 0.16, (col.b - col.g) / peak),
+          smoothstep(0.08, 0.22, (col.g - max(col.r, col.b)) / peak)
+        );
+        float keep = max(max(candle, flame), magic) * smoothstep(0.06, 0.2, peak);
+        col = mix(col, vec3(tone), uDesaturate * (1.0 - keep));
+      }
       col *= mix(uShadowTint, uHighlightTint, smoothstep(0.12, 0.7, tone));
       if (uGrain > 0.0) {
         float n = grainNoise(floor(gl_FragCoord.xy / uGrainSize) + uGrainTime * vec2(17.0, 31.0)) - 0.5;
@@ -1005,6 +1026,7 @@ export class PostProcessPipeline {
     const gu = this.gradingPass.uniforms;
     gu.uShadowTint.value.set(...look.shadowTint);
     gu.uHighlightTint.value.set(...look.highlightTint);
+    gu.uDesaturate.value = look.desaturate;
     gu.uLookVignette.value = Math.min(0.6, look.vignette + (cinema.enabled ? 0.18 : 0));
     gu.uGrain.value = cinema.enabled ? cinema.grain * 0.11 : 0;
     gu.uGrainTime.value = Math.floor(elapsedSec * 24) % 240;

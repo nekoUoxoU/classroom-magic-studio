@@ -289,7 +289,8 @@ export interface CandleSettings {
   igniteDurationSec: number; // 0.10 - 1.80 (default 0.24s)
   extinguishDurationSec: number; // 0.20 - 1.50 (default ~0.50s)
   smokeDensity: number; // 0.1 - 2.0 (default 1.0)
-  smokeDurationSec: number; // 1.0 - 5.0 (default 2.5s)
+  smokeDurationSec: number; // 1.0 - 10.0 (default 5.6s)
+  smokeRiseCm: number; // how high the smoke climbs, 10 - 60 (default 30cm)
 }
 
 export type PaperEdgeStyle = 'normal' | 'deckle' | 'torn' | 'charred';
@@ -400,8 +401,18 @@ export interface MagicSettings {
   bloomEmberShare: number; // 0 - 5 (default 1, share capped at 100%): multiplier on the automatic bloom-ember share
 }
 
+/** 夕方の雰囲気 (see EVENING_STYLES). */
+export type EveningStyle = 'beams' | 'silhouette' | 'afterglow' | 'clouds' | 'plain';
+
+/** 深夜の雰囲気 (see MIDNIGHT_STYLES). */
+export type MidnightStyle = 'candlelight' | 'coppermoon' | 'silver' | 'exitlight' | 'thunder' | 'plain';
+
 export interface EnvironmentSettings {
   timeOfDay: TimeOfDay;
+  /** 夕方 only. Undefined = plain. */
+  eveningStyle?: EveningStyle;
+  /** 深夜 only. Undefined = plain. */
+  midnightStyle?: MidnightStyle;
   sunIntensityMultiplier: number; // 0.2 - 2.0
   fogDensity: number; // 0 - 0.06
   windowReflection: number; // 0.1 - 1.0
@@ -419,7 +430,23 @@ export interface EnvironmentSettings {
   morningDawnSunAmount?: number;
   /** 朝 only: glare of the sun on the floor, 0 (matt) - 2 (default 1). */
   morningFloorGlare?: number;
+  /** 夜 only: 月光の筋 (moonbeams between the curtains, low full moon in the window). */
+  nightMoonbeams?: boolean;
+  /** How strong the moonbeams are, 0.1 - 2 (default 1). */
+  nightMoonbeamsAmount?: number;
+  /** 夜 only: 雲間の月 (clouds cross the moon and the room dims and brightens with them). */
+  nightClouds?: boolean;
+  /** 夜 only: 蝋燭の灯りと月の青 (a darker, deep blue room around warmer, stronger candles). */
+  nightCandles?: boolean;
+  /** 夜 only: 星降る夜 (Milky Way, more stars, a smaller moon). */
+  nightStars?: boolean;
 }
+
+/** The switches of 夜の雰囲気. */
+export type NightSwitches = Pick<
+  EnvironmentSettings,
+  'nightMoonbeams' | 'nightMoonbeamsAmount' | 'nightClouds' | 'nightCandles' | 'nightStars'
+>;
 
 /** The switches of 朝の雰囲気. */
 export type MorningSwitches = Pick<
@@ -436,7 +463,8 @@ export type MorningSwitches = Pick<
 export interface ExteriorSkySettings {
   skyColorOverride: string | null;
   cloudsEnabled: boolean;
-  cloudAmount: number; // 0 - 1.0
+  cloudAmount: number; // 0 - 2.0 (above 1.0 the gaps close until the sky is overcast)
+  cloudThickness: number; // 0 (thin, bright) - 1.0 (thick, dark); 0.5 = the plain clouds
 }
 
 export interface ExteriorTreeSettings {
@@ -644,6 +672,8 @@ export interface TimeOfDayPreset {
   defaultCeilingLightsOn: boolean;
   /** Strength of the reflected environment light, where it differs from the time of day's. */
   environmentLight?: number;
+  /** Colour of the light that varnish and metal reflect (default: neutral white). */
+  reflectionTint?: string;
 }
 
 export interface CameraPose {

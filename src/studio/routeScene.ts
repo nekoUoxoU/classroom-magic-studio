@@ -5,6 +5,8 @@ import {
   type CandleSequenceSettings,
 } from './candleSequence';
 import { CURTAIN_COLOR_IDS } from './curtainLight';
+import { EVENING_STYLE_ORDER } from './evening';
+import { MIDNIGHT_STYLE_ORDER } from './midnight';
 import { clampExteriorSettings } from './exterior';
 import { clampLightingPatch } from './lighting';
 import { clampMagicSettings } from './magic';
@@ -16,6 +18,7 @@ import { clampSchoolPropsSettings } from './schoolProps';
 import { clampSkyboxSettings } from './skybox';
 import type {
   CameraSettings,
+  EveningStyle, MidnightStyle,
   LightingSettings,
   PlacedPoster,
   SkyboxSettings,
@@ -76,8 +79,16 @@ export const picturesOf = ({ magic }: Pick<StudioState, 'magic'>): string[] =>
 
 const DEFAULTS = {
   ...DEFAULT_STUDIO_STATE,
-  // Routes saved before 朝 started with its switches on keep the plain morning.
-  environment: { ...DEFAULT_STUDIO_STATE.environment, morningDawn: false, morningLeaves: false },
+  // Routes saved before 朝 and 夜 started with their switches on, and before 夕方 and 深夜 had styles, keep the plain ones.
+  environment: {
+    ...DEFAULT_STUDIO_STATE.environment,
+    morningDawn: false,
+    morningLeaves: false,
+    nightMoonbeams: false,
+    nightClouds: false,
+    eveningStyle: 'plain' as EveningStyle,
+    midnightStyle: 'plain' as MidnightStyle,
+  },
   exterior: clampExteriorSettings(DEFAULT_STUDIO_STATE.exterior, {}),
   weather: resolveWeather(undefined),
   candleSequence: DEFAULT_CANDLE_SEQUENCE_SETTINGS,
@@ -87,6 +98,8 @@ const QUALITY = ['LOW', 'MEDIUM', 'HIGH', 'ULTRA'];
 /** Settings with a fixed choice that the clamp functions let through unchecked. */
 const CHOICES: Record<string, readonly string[]> = {
   timeOfDay: Object.keys(TIME_OF_DAY_PRESETS),
+  eveningStyle: EVENING_STYLE_ORDER,
+  midnightStyle: MIDNIGHT_STYLE_ORDER,
   curtainColor: CURTAIN_COLOR_IDS,
   qualityPreset: QUALITY,
   shadowQuality: QUALITY,
@@ -215,6 +228,15 @@ export function applyRouteScene(
       customImageName: circle.name,
     },
   };
+}
+
+/**
+ * Whether the settings are still the ones the studio started with. The school building outside
+ * does not count: this browser brings its last position back by itself.
+ */
+export function isUntouchedScene(start: RouteScene, now: RouteScene): boolean {
+  const { building } = now.exterior;
+  return sameRouteScene({ ...start, exterior: { ...start.exterior, building } }, now);
 }
 
 /** The settings only; see sameRouteModels for the models. */
