@@ -575,6 +575,7 @@ export const DEFAULT_STUDIO_STATE: StudioState = {
     flashStrength: 1,
     sparkAmount: 1,
     sparkSpeed: 1,
+    sparkLife: 1,
     flashSize: 1,
     bloomEmberBrightness: 7,
     bloomEmberShare: 1,

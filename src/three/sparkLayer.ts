@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   EMBER_BIRTH_SPREAD_RADII,
   EMBER_BIRTH_STAGGER_SEC,
+  EMBER_FADE_IN_SEC,
   EMBER_RANGE_RADII,
   BLOOM_EMBER_BRIGHTNESS_DEFAULT,
   STREAK_SPARK_MOTION,
@@ -21,8 +22,10 @@ import {
   sanitizeEmberRangeCm,
   sanitizeEmberSize,
   sanitizeEmberTrail,
+  sanitizeSparkLife,
   sanitizeSparkSpeed,
   sparkAgeNorm,
+  sparkOnsetScale,
   stepSparks,
 } from '../studio/magicSparks';
 import {
@@ -196,7 +199,8 @@ export class SparkLayer {
     // Born across part of the range, or (off) in one spot; never wider than a narrow range.
     const wide = this.field.radius * EMBER_BIRTH_SPREAD_RADII;
     const spread = sparks.emberSpreadEnabled === false ? Math.min(0.015, wide) : wide;
-    const stagger = sparks.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC;
+    const life = sanitizeSparkLife(sparks.sparkLife);
+    const stagger = sparks.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC * sparkOnsetScale(life);
     if (sparks.emberFineEnabled === true) {
       emitFineSparks(
         this.finePool,
@@ -207,9 +211,11 @@ export class SparkLayer {
         stagger,
         sparks.emberFineFloat,
         fineSparkReach(this.field),
+        life,
       );
       return;
     }
+    const motion = sparks.emberStreakEnabled === true ? STREAK_SPARK_MOTION : { speedScale: 1, lifeScale: 1 };
     emitSparkBurst(
       this.pool,
       computeSparkBurstCount(sparks.sparkAmount),
@@ -217,7 +223,7 @@ export class SparkLayer {
       random,
       spread,
       stagger,
-      sparks.emberStreakEnabled === true ? STREAK_SPARK_MOTION : undefined,
+      { speedScale: motion.speedScale, lifeScale: motion.lifeScale * life },
       computeEmberTightness(this.field.radius),
     );
   }
@@ -231,7 +237,7 @@ export class SparkLayer {
     const steps = Math.ceil(speed);
     for (let k = 0; k < steps; k++) {
       stepSparks(pool, (dt * speed) / steps, this.field);
-      stepFineSparks(this.finePool, (dt * speed) / steps, this.field, desk);
+      stepFineSparks(this.finePool, (dt * speed) / steps, this.field, desk, sanitizeSparkLife(sparks.sparkLife));
     }
     this.fineSparks.update(
       visible,
@@ -251,6 +257,7 @@ export class SparkLayer {
     (u.uCentre.value as THREE.Vector3).set(place.x, place.floorY + 0.02, place.z);
     u.uHotCore.value = sanitizeBloomEmberBrightness(sparks.bloomEmberBrightness);
     u.uHotGlow.value = computeBloomEmberGlowBoost(sparks.bloomEmberBrightness);
+    const fadeInSec = EMBER_FADE_IN_SEC * sparkOnsetScale(sparks.sparkLife);
     const popOn = sparks.emberPopEnabled === true;
     glow.sum = glow.x = glow.y = glow.z = 0;
     let count = 0;
@@ -260,7 +267,7 @@ export class SparkLayer {
         continue;
       }
       const t = sparkAgeNorm(pool, i);
-      const base = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
+      const base = computeEmberBrightness(t, pool.seed[i], pool.age[i], fadeInSec) * pool.shape[i * 4 + 2];
       const b = base + (popOn ? computeEmberPop(pool.age[i]) * pool.shape[i * 4 + 2] : 0);
       glow.sum += base;
       glow.x += pool.pos[i * 3] * base;

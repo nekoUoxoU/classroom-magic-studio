@@ -11,6 +11,7 @@ export const SPARK_SETTING_KEYS = [
   'flashSize',
   'sparkAmount',
   'sparkSpeed',
+  'sparkLife',
   'emberRangeCm',
   'emberSize',
   'bloomEmberBrightness',

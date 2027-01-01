@@ -172,6 +172,7 @@ export function emitFineSparks(
   floatShare = 0,
   /** From fineSparkReach: 1 = the default range. */
   reach = 1,
+  lifeScale = 1,
 ): void {
   // Height changes less than width: wide does not shoot up, narrow is a small fountain.
   const lift = Math.pow(reach, reach < 1 ? 0.7 : 0.5);
@@ -182,7 +183,7 @@ export function emitFineSparks(
     slot = nextFree(p, slot + 1);
     if (slot < 0) return;
     if (Math.floor((k + 1) * share) > Math.floor(k * share)) {
-      emitFloating(p, slot, origin, random, spreadRadius, stagger, reach);
+      emitFloating(p, slot, origin, random, spreadRadius, stagger, reach, lifeScale);
       continue;
     }
     const a = random() * Math.PI * 2;
@@ -207,7 +208,7 @@ export function emitFineSparks(
         vy: Math.sin(rise) * speed * lift,
         vz: Math.sin(dir) * Math.cos(rise) * speed * reach,
         age: -random() * stagger,
-        life: dust ? 1.3 + random() * 1.5 : 0.5 + random() * 0.75 + (lead ? 0.2 : 0),
+        life: (dust ? 1.3 + random() * 1.5 : 0.5 + random() * 0.75 + (lead ? 0.2 : 0)) * lifeScale,
         seed: random(),
         width: dust ? 0.0006 + random() * 0.0005 : width,
         heat: dust ? 0.6 + random() * 0.25 : lead ? 1 : 0.68 + random() * 0.3,
@@ -229,6 +230,7 @@ function emitFloating(
   spreadRadius: number,
   stagger: number,
   reach: number,
+  lifeScale: number,
 ): void {
   const a = random() * Math.PI * 2;
   const r = Math.sqrt(random()) * spreadRadius;
@@ -246,7 +248,7 @@ function emitFloating(
       vy: (0.02 + random() * 0.15) * Math.min(1, Math.pow(reach, 0.7)),
       vz: Math.sin(dir) * speed,
       age: -random() * stagger,
-      life: 1.8 + random() * 2,
+      life: (1.8 + random() * 2) * lifeScale,
       seed: random(),
       width: lead ? 0.0011 + random() * 0.0005 : 0.0005 + Math.pow(random(), 2) * 0.0006,
       heat: lead ? 1 : 0.68 + random() * 0.3,
@@ -259,7 +261,7 @@ function emitFloating(
 }
 
 /** A spark pops: 3 - 6 thinner, shorter-lived pieces fly apart from where it is. */
-function burst(p: FineSparkPool, i: number, reach: number): void {
+function burst(p: FineSparkPool, i: number, reach: number, lifeScale: number): void {
   const random = seededRandom(p.seed[i]);
   const generation = p.kind[i * 4] + 1;
   const heat = fineSparkTemperature(p, i);
@@ -286,7 +288,7 @@ function burst(p: FineSparkPool, i: number, reach: number): void {
         vy: p.vel[i * 3 + 1] * 0.45 + y * speed,
         vz: p.vel[i * 3 + 2] * 0.45 + Math.sin(a) * h * speed,
         age: 0,
-        life: (0.2 + random() * 0.32) * (floating ? 2 : 1),
+        life: (0.2 + random() * 0.32) * (floating ? 2 : 1) * lifeScale,
         seed: random(),
         width: Math.max(0.0003, p.shape[i * 4] * 0.62),
         // The break bares a hot inside: a burst flares up a little.
@@ -313,17 +315,24 @@ export interface SparkDesk {
   halfDepth: number;
 }
 
-export function stepFineSparks(p: FineSparkPool, dt: number, field: EmberField, desk: SparkDesk): void {
+export function stepFineSparks(
+  p: FineSparkPool,
+  dt: number,
+  field: EmberField,
+  desk: SparkDesk,
+  /** For the pieces of a burst. */
+  lifeScale = 1,
+): void {
   if (!(dt > 0)) return;
   // Sub-steps: bursts and skips stay in place on a slow frame.
   const steps = Math.min(8, Math.ceil(dt / (1 / 60)));
-  for (let k = 0; k < steps; k++) stepOnce(p, Math.min(dt, 8 / 60) / steps, field, desk);
+  for (let k = 0; k < steps; k++) stepOnce(p, Math.min(dt, 8 / 60) / steps, field, desk, lifeScale);
 }
 
 /** Floating fine sparks move livelier than the round embers: thin ones would look still. */
 const FLOAT_LIVELINESS = 1.7;
 
-function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDesk): void {
+function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDesk, lifeScale: number): void {
   const reach = fineSparkReach(field);
   for (let i = 0; i < p.capacity; i++) {
     if (!isFineSparkAlive(p, i)) continue;
@@ -336,7 +345,7 @@ function stepOnce(p: FineSparkPool, h: number, field: EmberField, desk: SparkDes
     }
     const popAt = p.shape[i * 4 + 3];
     if (popAt > 0 && age >= popAt) {
-      burst(p, i, reach);
+      burst(p, i, reach, lifeScale);
       continue;
     }
     const o = i * 3;
