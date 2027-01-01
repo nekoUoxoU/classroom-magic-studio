@@ -35,6 +35,7 @@ import {
   reframeKey,
   roundTime,
   samplePath,
+  type AnimationCue,
   type CameraAnimation,
   type CameraEasing,
   type CameraKey,
@@ -53,6 +54,10 @@ import { NumberField, SMALL_BUTTON } from './panelControls';
 import { RouteStartSection } from './RouteStartSection';
 import { RouteTransfer } from './RouteTransfer';
 import { RecordSection, type RecordSectionProps } from './RecordSection';
+import { sanitizeSparkSpeed } from '../studio/magicSparks';
+import { sparkSettingsOf } from '../studio/sparkSettings';
+import type { MagicSettings } from '../studio/types';
+import { SparkCueSettings } from './SparkCueSettings';
 import type { CameraAnimationsStore } from './useCameraAnimations';
 
 interface PanelProps {
@@ -64,6 +69,8 @@ interface PanelProps {
   /** The magic circle (m). */
   circle: Vec3;
   onAddSample: () => void;
+  /** Settings of the magic tab. */
+  magic: MagicSettings;
   /** The AI chat and the automatic timing. */
   ai: React.ReactNode;
   scene: React.ReactNode;
@@ -72,6 +79,9 @@ interface PanelProps {
 
 /** Magnification of a newly added zoom. */
 const NEW_ZOOM = 1.5;
+/** At the usual speed: how long after its start a burst shows best (s), and by when it is over. */
+const BURST_SHOWS_SEC = 0.6;
+const BURST_LASTS_SEC = 3.5;
 /** How long a newly added zoom takes (s). */
 const NEW_ZOOM_SEC = 1.5;
 
@@ -87,6 +97,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   onOverwriteKey,
   circle,
   onAddSample,
+  magic,
   ai,
   scene,
   record,
@@ -157,6 +168,20 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
     const time = roundTime(getStatus().time);
     update((a) => ({ ...a, cues: [...a.cues, { id, time, kind }] }));
     setSelected({ track: 'cue', id });
+  };
+  const bursts = animation.cues.filter((c) => c.kind === 'magicFlash');
+  const [openBurst, setOpenBurst] = useState<string | null>(null);
+  const burstBefore = (c: AnimationCue) => {
+    const before = bursts[bursts.indexOf(c) - 1];
+    return before ? (before.sparks ?? sparkSettingsOf(magic)) : null;
+  };
+  /** Puts a burst on screen, so that a change of its settings can be seen. */
+  const showBurst = (c: AnimationCue) => {
+    const status = getStatus();
+    const speed = sanitizeSparkSpeed((c.sparks ?? magic).sparkSpeed);
+    const since = (status.time - c.time) * speed;
+    if (status.playing || (status.active && since > 0.1 && since < BURST_LASTS_SEC)) return;
+    onSeek(Math.min(animation.duration, c.time + BURST_SHOWS_SEC / speed));
   };
   const itemClass = (id: string) =>
     `rounded-lg border p-2.5 ${
@@ -532,41 +557,72 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
       <div className="space-y-2 border-t border-white/10 pt-3">
         <Heading>演出のタイミング</Heading>
         {animation.cues.map((c) => (
-          <div key={c.id} data-item={c.id} className={`${itemClass(c.id)} flex items-center gap-1.5 py-1.5`}>
-            <span className="h-3 w-1 rounded" style={{ background: CUE_LABELS[c.kind].color }} />
-            <select
-              aria-label="演出の種類"
-              value={c.kind}
-              onChange={(e) =>
-                update((a) => ({
-                  ...a,
-                  cues: a.cues.map((x) => (x.id === c.id ? { ...x, kind: e.target.value as CueKind } : x)),
-                }))
-              }
-              className={`${SELECT} flex-1`}
-            >
-              {CUE_KINDS.map((kind) => (
-                <option key={kind} value={kind}>
-                  {CUE_LABELS[kind].labelJa}
-                </option>
-              ))}
-            </select>
-            <NumberField
-              label="演出の時刻"
-              unit="秒"
-              value={c.time}
-              min={0}
-              max={animation.duration}
-              onCommit={(time) =>
-                update((a) => ({ ...a, cues: a.cues.map((x) => (x.id === c.id ? { ...x, time } : x)) }))
-              }
-            />
-            <RowButton
-              label="この演出を削除"
-              onClick={() => update((a) => ({ ...a, cues: a.cues.filter((x) => x.id !== c.id) }))}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            </RowButton>
+          <div key={c.id} data-item={c.id} className={`${itemClass(c.id)} py-1.5`}>
+            <div className="flex items-center gap-1.5">
+              <span className="h-3 w-1 rounded" style={{ background: CUE_LABELS[c.kind].color }} />
+              <select
+                aria-label="演出の種類"
+                value={c.kind}
+                onChange={(e) =>
+                  update((a) => ({
+                    ...a,
+                    cues: a.cues.map((x) => (x.id === c.id ? { ...x, kind: e.target.value as CueKind } : x)),
+                  }))
+                }
+                className={`${SELECT} flex-1`}
+              >
+                {CUE_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {CUE_LABELS[kind].labelJa}
+                  </option>
+                ))}
+              </select>
+              <NumberField
+                label="演出の時刻"
+                unit="秒"
+                value={c.time}
+                min={0}
+                max={animation.duration}
+                onCommit={(time) =>
+                  update((a) => ({ ...a, cues: a.cues.map((x) => (x.id === c.id ? { ...x, time } : x)) }))
+                }
+              />
+              <RowButton
+                label="この演出を削除"
+                onClick={() => update((a) => ({ ...a, cues: a.cues.filter((x) => x.id !== c.id) }))}
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </RowButton>
+            </div>
+            {c.kind === 'magicFlash' && (
+              <SparkCueSettings
+                cueId={c.id}
+                number={bursts.indexOf(c) + 1}
+                sparks={c.sparks}
+                previous={burstBefore(c)}
+                magic={magic}
+                open={openBurst === c.id}
+                onToggleOpen={() => {
+                  setSelected({ track: 'cue', id: c.id });
+                  setOpenBurst(openBurst === c.id ? null : c.id);
+                  if (openBurst !== c.id) showBurst(c);
+                }}
+                onChange={(sparks, ownStep) => {
+                  showBurst(c);
+                  update(
+                    (a) => ({
+                      ...a,
+                      cues: a.cues.map((x) => {
+                        if (x.id !== c.id) return x;
+                        const { sparks: _old, ...rest } = x;
+                        return sparks ? { ...rest, sparks } : rest;
+                      }),
+                    }),
+                    ownStep,
+                  );
+                }}
+              />
+            )}
           </div>
         ))}
         <div>
@@ -581,7 +637,7 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
           </div>
         </div>
         <p className="text-[11px] leading-relaxed text-zinc-400">
-          蝋燭の順番と間隔はCANDLESタブ、魔法陣の速さと火花の量は紙・魔法陣タブの設定で動きます。
+          蝋燭の順番と間隔はCANDLESタブ、魔法陣の速さは紙・魔法陣タブの設定で動きます。火花も同じタブの設定で出ますが、1回ごとに変えることもできます。
         </p>
       </div>
 

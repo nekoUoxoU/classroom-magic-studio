@@ -167,6 +167,7 @@ holdSec はそのショットで止まる秒数です。止まる必要がなけ
 
 # 演出（cues）
 candlesIgnite / candlesExtinguish（蝋燭を順につける・消す）、magicAppear / magicDisappear（魔法陣が現れる・消える。数秒かかる）、magicFlash（火花）、thunder（雷）、ceilingOn / ceilingOff（電気）。頼まれたとき、または元のルートにあるときだけ入れます。start は 0 秒のときの状態で、ふつうは auto（最初の演出に合わせる。演出がなければ studioNow の今の状態のまま）。火花は魔法陣が出ていないと見えないので、出ていないときは先に magicAppear を入れるか、start の circle を on にします。
+元のルートの演出に ref が付いていたら、それを残すときは同じ ref をそのまま写します（その火花だけの見た目の設定が引き継がれます）。新しく足す演出の ref は null。
 zooms と cues の時刻は、shot（0 から数えたショットの番号）に着いた瞬間からの秒数 offsetSec で書きます。
 
 # 返事のしかた
