@@ -2,30 +2,11 @@ import * as THREE from 'three';
 import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import type { CinemaCamera } from '../studio/cinematic';
 import { DepthOfFieldPass } from '../three/DepthOfFieldPass';
 import type { FlameMask } from '../three/FlameMask';
 import type { Mood } from './times';
 
 /** The cinema camera: lens blur, a glow around bright light, film colours and grain. */
-
-export const CINEMA_START: CinemaCamera = { enabled: true, blur: 0.5, glow: 0.25, grain: 0.3, focus: 'auto' };
-
-/** Reads what the browser remembered; anything odd falls back to the start values. */
-export function cinemaFrom(raw: unknown, start: CinemaCamera): CinemaCamera {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const share = (key: 'blur' | 'glow' | 'grain') => {
-    const v = r[key];
-    return typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : start[key];
-  };
-  return {
-    enabled: typeof r.enabled === 'boolean' ? r.enabled : start.enabled,
-    blur: share('blur'),
-    glow: share('glow'),
-    grain: share('grain'),
-    focus: r.focus === 'center' ? 'center' : 'auto',
-  };
-}
 
 /** The classroom's lens. It works on a picture of its own, as the depth belongs to the buffers. */
 export class LensPass extends Pass {

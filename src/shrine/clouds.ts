@@ -7,6 +7,7 @@ import {
   type CameraAnimation,
   type CueKind,
 } from '../studio/cameraAnimation';
+import { lookFrom, withLook } from './look';
 
 /**
  * When the clouds close and open in a camera film. They are cues of the route, so the classroom's
@@ -44,7 +45,7 @@ export const newCloud = (kind: CloudKind, time: number): CloudCue => ({
   duration: CLOUD_CHANGE_SEC,
 });
 
-/** A stored route with its cloud changes, which the classroom's own check does not know. */
+/** A stored route with its cloud changes and its look, which the classroom's own check does not know. */
 export function readRoute(raw: unknown): CameraAnimation | null {
   const route = sanitizeAnimation(raw);
   if (!route) return null;
@@ -55,7 +56,8 @@ export function readRoute(raw: unknown): CameraAnimation | null {
     const time = Math.min(route.duration, Math.max(0, c.time));
     return [{ id: typeof c.id === 'string' ? c.id : newAnimationId('cloud'), time, kind: c.kind, duration }];
   });
-  return { ...route, cues: [...route.cues, ...clouds.sort((x, y) => x.time - y.time).map(asCue)] };
+  const cued = { ...route, cues: [...route.cues, ...clouds.sort((x, y) => x.time - y.time).map(asCue)] };
+  return withLook(cued, lookFrom((raw as { look?: unknown }).look));
 }
 
 /** The sky goes from one light to another (0 = behind clouds, 1 = in a gap). */
