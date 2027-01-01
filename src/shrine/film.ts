@@ -1,6 +1,7 @@
 import { sampleCamera, type CameraAnimation } from '../studio/cameraAnimation';
 import { FocusTrack, focusDistanceOf } from '../studio/cinemaFocus';
 import { recordFrames, renderSizeFor, type RecordOptions, type RecordProgress, type RecordResult } from '../three/AnimationRecorder';
+import { cloudsOf, skyAt } from './clouds';
 import type { Moment, Stage } from './stage';
 
 /** Plays and records one camera route in the shrine scene. */
@@ -58,7 +59,7 @@ export class Film {
       const c = sampleCamera(a, t)!;
       return this.stage.readFocus(c.position, c.target);
     });
-    return { time, camera, focus: focusDistanceOf(this.focus.at(time)) };
+    return { time, camera, focus: focusDistanceOf(this.focus.at(time)), sky: skyAt(cloudsOf(a), time) };
   }
 
   private step(dt: number): void {
