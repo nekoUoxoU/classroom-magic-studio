@@ -63,6 +63,7 @@ import {
   flameSpineOffset,
 } from '../studio/flameNoise';
 import { resolveActiveSkyboxAssetId } from '../studio/skybox';
+import type { SparkSettings } from '../studio/sparkSettings';
 import { resolveWeather, thunderFlashColorFor, type WeatherSettings } from '../studio/weather';
 import { resolveMakaiSky } from '../studio/makaiSky';
 import {
@@ -1265,8 +1266,8 @@ export class StudioEngine {
    * "発動": centre flash + light flash + sparks, all at once. Independent of the steady
    * circle light setting; changes no state, burn progress or spin.
    */
-  public triggerMagicFlash(): void {
-    this.classroom.ritualPaperRig.triggerFlash(this.state.magic);
+  public triggerMagicFlash(own?: SparkSettings): void {
+    this.classroom.ritualPaperRig.triggerFlash(this.state.magic, own);
   }
 
   public setCameraMode(mode: CameraMode, instant = false): void {
@@ -2913,7 +2914,7 @@ export class StudioEngine {
           this.classroom.ritualPaperRig.triggerBurnAction(action.action);
           break;
         case 'magicFlash':
-          this.triggerMagicFlash();
+          this.triggerMagicFlash(action.sparks);
           break;
         case 'thunder':
           this.triggerThunderNow();

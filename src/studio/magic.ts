@@ -11,6 +11,8 @@ import {
   sanitizeFlashSize,
   sanitizeFlashStrength,
   sanitizeSparkAmount,
+  sanitizeSparkLife,
+  sanitizeSparkSpeed,
 } from './magicSparks';
 import { sanitizeFineSparkFloat } from './fineSparks';
 import { clampSpinSettings } from './magicSpin';
@@ -351,6 +353,8 @@ export function clampMagicSettings(
     circleLightShadows: Boolean(patch.circleLightShadows ?? prev.circleLightShadows ?? true),
     flashStrength: sanitizeFlashStrength(patch.flashStrength ?? prev.flashStrength),
     sparkAmount: sanitizeSparkAmount(patch.sparkAmount ?? prev.sparkAmount),
+    sparkSpeed: sanitizeSparkSpeed(patch.sparkSpeed ?? prev.sparkSpeed),
+    sparkLife: sanitizeSparkLife(patch.sparkLife ?? prev.sparkLife),
     flashSize: sanitizeFlashSize(patch.flashSize ?? prev.flashSize),
     bloomEmberBrightness: sanitizeBloomEmberBrightness(patch.bloomEmberBrightness ?? prev.bloomEmberBrightness),
     emberSize: sanitizeEmberSize(patch.emberSize ?? prev.emberSize),

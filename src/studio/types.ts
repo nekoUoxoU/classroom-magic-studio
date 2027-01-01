@@ -382,6 +382,8 @@ export interface MagicSettings {
   // "発動" button: centre flash + sparks (runtime only; these are only its strengths)
   flashStrength: number; // 0 - 3 (default 1); also lights the surroundings with the steady light off
   sparkAmount: number; // 0 - 5 (default 1 = 72 sparks per press)
+  sparkSpeed: number; // 0.1 - 3 (default 1): how fast the flash and the sparks play
+  sparkLife: number; // 0.1 - 2 (default 1): how long the sparks live (not the flash)
   flashSize: number; // 0.3 - 2.5 (default 1): size of the flash glow on the paper
   bloomEmberBrightness: number; // 1 - 15 (default 7): core brightness of bloom embers (x normal)
   emberSize: number; // 0.3 - 3 (default 1): overall size of the embers on screen

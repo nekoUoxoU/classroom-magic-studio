@@ -1,5 +1,7 @@
 import React, { useRef } from 'react';
 import { NumericSlider } from './NumericSlider';
+import { MiniToggle } from './panelControls';
+import { SparkSettingsControls } from './SparkSettingsControls';
 import { DEFAULT_STUDIO_STATE } from '../studio/presets';
 import {
   FileImage,
@@ -21,25 +23,8 @@ import {
   isSupportedImageFile,
 } from '../studio/magic';
 import {
-  BLOOM_EMBER_BRIGHTNESS_MAX,
-  BLOOM_EMBER_BRIGHTNESS_MIN,
-  BLOOM_EMBER_SHARE_SCALE_MAX,
-  EMBER_CANDLE_GLOW_MAX,
-  EMBER_SIZE_MAX,
-  EMBER_RANGE_CM_MAX,
-  EMBER_RANGE_CM_MIN,
-  EMBER_RANGE_RADII,
-  EMBER_SIZE_MIN,
-  EMBER_TRAIL_MAX,
-  SPARK_AMOUNT_MAX,
-  computeHotEmberShare,
-  computeSparkBurstCount,
-} from '../studio/magicSparks';
-import { computeFineSparkCount } from '../studio/fineSparks';
-import {
   MAGIC_BURN_DIRECTIONS,
   type MagicBurnRuntimeState,
-  computeCenterOutBurnRadius,
 } from '../studio/magicBurn';
 import type {
   MagicExportConfig,
@@ -103,54 +88,6 @@ interface MagicPaperPanelProps {
   onErrorNotice: (msg: string) => void;
 }
 
-interface MiniToggleProps {
-  id: string;
-  label: string;
-  description?: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}
-
-const MiniToggle: React.FC<MiniToggleProps> = ({
-  id,
-  label,
-  description,
-  checked,
-  onChange,
-}) => (
-  <div className="flex items-center justify-between gap-3 py-1.5">
-    <div className="min-w-0">
-      <label
-        htmlFor={id}
-        className="block text-xs font-medium text-zinc-100 cursor-pointer"
-      >
-        {label}
-      </label>
-      {description && (
-        <p className="text-[11px] text-zinc-400 mt-0.5">{description}</p>
-      )}
-    </div>
-    <button
-      id={id}
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5a93c] ${
-        checked
-          ? 'bg-[#e5a93c] border-[#e5a93c]'
-          : 'bg-zinc-800 border-white/15'
-      }`}
-    >
-      <span
-        className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
-          checked ? 'translate-x-6' : 'translate-x-1'
-        }`}
-      />
-    </button>
-  </div>
-);
-
 export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
   magic,
   burnRuntime,
@@ -179,11 +116,6 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
           : '待機中';
 
   const dims = computePaperDimensions(magic.paperSize);
-  const autoEmberRangeCm = Math.min(
-    EMBER_RANGE_CM_MAX,
-    Math.max(EMBER_RANGE_CM_MIN, Math.round(computeCenterOutBurnRadius(magic) * dims.depth * EMBER_RANGE_RADII * 100)),
-  );
-  const emberRangeAuto = !((magic.emberRangeCm ?? 0) > 0);
   const activeEdgeMeta = PAPER_EDGE_STYLES.find(
     (s) => s.id === magic.paperEdgeStyle,
   );
@@ -1207,209 +1139,11 @@ export const MagicPaperPanel: React.FC<MagicPaperPanelProps> = ({
             <p className="text-[10px] text-zinc-400">
               押すたびに中心が強く光り、周囲を一瞬照らして火花が舞います。「周囲への光」がOFFでも閃光は出ます。回転・燃焼・出現の進行は変わりません。
             </p>
-            <NumericSlider
-              id="slider-flash-strength"
-              label="閃光の強さ"
-              size="md"
-              decimals={2}
-              defaultValue={MAGIC_DEFAULTS.flashStrength}
-              value={magic.flashStrength ?? 1}
-              min={0}
-              max={3}
-              step={0.05}
+            <SparkSettingsControls
+              magic={magic}
+              sparks={magic}
               disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ flashStrength: v })}
-            />
-            <NumericSlider
-              id="slider-flash-size"
-              label="閃光の大きさ"
-              size="md"
-              decimals={2}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.flashSize}
-              value={magic.flashSize ?? 1}
-              min={0.3}
-              max={2.5}
-              step={0.05}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ flashSize: v })}
-            />
-            <NumericSlider
-              id="slider-spark-amount"
-              label="火の粉の量"
-              note={`${magic.emberFineEnabled === true ? computeFineSparkCount(magic.sparkAmount) : computeSparkBurstCount(magic.sparkAmount)}個`}
-              size="md"
-              decimals={2}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.sparkAmount}
-              value={magic.sparkAmount ?? 1}
-              min={0}
-              max={SPARK_AMOUNT_MAX}
-              step={0.05}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ sparkAmount: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-range-auto"
-              label="火花の範囲を魔法陣に合わせる"
-              description="オフにすると、下のスライダーで好きな広さにできます"
-              checked={emberRangeAuto}
-              onChange={(v) => onUpdateMagic({ emberRangeCm: v ? 0 : autoEmberRangeCm })}
-            />
-            <NumericSlider
-              id="slider-ember-range"
-              label="火花の範囲（半径）"
-              size="md"
-              decimals={1}
-              unit="cm"
-              note={emberRangeAuto ? '自動' : undefined}
-              ends={['狭い', '広い']}
-              logScale
-              muted={emberRangeAuto}
-              defaultValue={autoEmberRangeCm}
-              value={emberRangeAuto ? autoEmberRangeCm : (magic.emberRangeCm ?? 0)}
-              min={EMBER_RANGE_CM_MIN}
-              max={EMBER_RANGE_CM_MAX}
-              step={0.1}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ emberRangeCm: v })}
-            />
-            <NumericSlider
-              id="slider-ember-size"
-              label="火の粉の大きさ"
-              size="md"
-              decimals={2}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.emberSize}
-              value={magic.emberSize ?? 1}
-              min={EMBER_SIZE_MIN}
-              max={EMBER_SIZE_MAX}
-              step={0.05}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ emberSize: v })}
-            />
-            <NumericSlider
-              id="slider-bloom-ember-brightness"
-              label="ブルームの明るさ"
-              size="md"
-              decimals={1}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.bloomEmberBrightness}
-              value={magic.bloomEmberBrightness ?? 7}
-              min={BLOOM_EMBER_BRIGHTNESS_MIN}
-              max={BLOOM_EMBER_BRIGHTNESS_MAX}
-              step={0.5}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ bloomEmberBrightness: v })}
-            />
-            <NumericSlider
-              id="slider-bloom-ember-share"
-              label="ブルームの割合"
-              note={`${Math.round(computeHotEmberShare(magic.sparkAmount, magic.bloomEmberShare) * 100)}%`}
-              size="md"
-              decimals={2}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.bloomEmberShare}
-              value={magic.bloomEmberShare ?? 1}
-              min={0}
-              max={BLOOM_EMBER_SHARE_SCALE_MAX}
-              step={0.05}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ bloomEmberShare: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-fine"
-              label="繊細な火花にする"
-              description="細い火花が勢いよく散り、途中ではじけて枝分かれし、金色から赤へ冷めて消えます（「線の火花」より優先）"
-              checked={magic.emberFineEnabled === true}
-              onChange={(v) => onUpdateMagic({ emberFineEnabled: v })}
-            />
-            {magic.emberFineEnabled === true && (
-              <NumericSlider
-                id="slider-ember-fine-float"
-                label="宙を舞う割合"
-                note="0%：はじけ散る　100%：全部が舞う"
-                size="md"
-                decimals={0}
-                unit="%"
-                defaultValue={(MAGIC_DEFAULTS.emberFineFloat ?? 0) * 100}
-                value={Math.round((magic.emberFineFloat ?? 0) * 100)}
-                min={0}
-                max={100}
-                step={5}
-                disabled={!magic.visible}
-                onChange={(v) => onUpdateMagic({ emberFineFloat: v / 100 })}
-              />
-            )}
-            <MiniToggle
-              id="toggle-ember-streak"
-              label="線の火花にする"
-              description="丸い火の粉の代わりに、細く明るい筋の火花が速く散ってすぐ消えます"
-              checked={magic.emberStreakEnabled === true}
-              onChange={(v) => onUpdateMagic({ emberStreakEnabled: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-rim"
-              label="火の粉のまわりを少し暗くする"
-              description="芯のまわりの薄い暗い縁。明るい紙の上（真上から）で見やすくなります"
-              checked={magic.emberRimEnabled !== false}
-              onChange={(v) => onUpdateMagic({ emberRimEnabled: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-spread"
-              label="広い範囲から生まれる"
-              description="オフにすると魔法陣の中心の一点から生まれます"
-              checked={magic.emberSpreadEnabled !== false}
-              onChange={(v) => onUpdateMagic({ emberSpreadEnabled: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-stagger"
-              label="時間差で現れる"
-              description="1回分の火の粉が約0.35秒かけて少しずつ現れます"
-              checked={magic.emberStaggerEnabled !== false}
-              onChange={(v) => onUpdateMagic({ emberStaggerEnabled: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-pop"
-              label="生まれた直後に一瞬強く光る"
-              description="出た直後の約0.3秒だけ明るくなります"
-              checked={magic.emberPopEnabled === true}
-              onChange={(v) => onUpdateMagic({ emberPopEnabled: v })}
-            />
-            <NumericSlider
-              id="slider-ember-trail"
-              label="火の粉の尾の長さ"
-              size="md"
-              decimals={2}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.emberTrail}
-              value={magic.emberTrail ?? 1}
-              min={0}
-              max={EMBER_TRAIL_MAX}
-              step={0.05}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ emberTrail: v })}
-            />
-            <MiniToggle
-              id="toggle-ember-depth"
-              label="手前の火の粉をボケさせる"
-              description="カメラに近い粒は大きく柔らかく、奥の粒は小さくくっきり"
-              checked={magic.emberDepthEnabled !== false}
-              onChange={(v) => onUpdateMagic({ emberDepthEnabled: v })}
-            />
-            <NumericSlider
-              id="slider-ember-candle-glow"
-              label="蝋燭への映り込み"
-              size="md"
-              decimals={2}
-              unit="倍"
-              defaultValue={MAGIC_DEFAULTS.emberCandleGlow}
-              value={magic.emberCandleGlow ?? 1}
-              min={0}
-              max={EMBER_CANDLE_GLOW_MAX}
-              step={0.05}
-              disabled={!magic.visible}
-              onChange={(v) => onUpdateMagic({ emberCandleGlow: v })}
+              onChange={onUpdateMagic}
             />
           </div>
 

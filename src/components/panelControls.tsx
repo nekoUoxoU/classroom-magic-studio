@@ -100,3 +100,51 @@ export const CopyButton: React.FC<{ text: string; label: string; showLabel?: boo
     </button>
   );
 };
+
+interface MiniToggleProps {
+  id: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}
+
+export const MiniToggle: React.FC<MiniToggleProps> = ({
+  id,
+  label,
+  description,
+  checked,
+  onChange,
+}) => (
+  <div className="flex items-center justify-between gap-3 py-1.5">
+    <div className="min-w-0">
+      <label
+        htmlFor={id}
+        className="block text-xs font-medium text-zinc-100 cursor-pointer"
+      >
+        {label}
+      </label>
+      {description && (
+        <p className="text-[11px] text-zinc-400 mt-0.5">{description}</p>
+      )}
+    </div>
+    <button
+      id={id}
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5a93c] ${
+        checked
+          ? 'bg-[#e5a93c] border-[#e5a93c]'
+          : 'bg-zinc-800 border-white/15'
+      }`}
+    >
+      <span
+        className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  </div>
+);
