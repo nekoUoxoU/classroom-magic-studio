@@ -37,7 +37,10 @@ const closers: Array<() => void> = [];
 function panelButton(button: HTMLElement, panel: HTMLElement): void {
   const open = (on: boolean) => {
     // One at a time.
-    if (on) for (const close of closers) close();
+    if (on) {
+      for (const close of closers) close();
+      hint.classList.add('gone');
+    }
     panel.hidden = !on;
     button.setAttribute('aria-expanded', String(on));
   };
@@ -100,22 +103,24 @@ function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): E
     // Unreadable: starts afresh.
   }
   // Mist costs the most: phones start without it.
-  const effects = effectsFrom(saved, { lanterns: true, mist: !phone, clouds: true, rain: false, blue: true, blueness: 0.7 });
+  const effects = effectsFrom(saved, { lanterns: true, mist: !phone, mistiness: 0.5, clouds: true, rain: false, drops: true, blue: true, blueness: 0.7 });
   const panel = byId('effects-panel');
   panelButton(byId('effects'), panel);
   for (const field of panel.querySelectorAll('input')) {
     const key = field.name as keyof Effects;
     const show = () => {
-      if (key !== 'blueness') return;
-      field.nextElementSibling!.textContent = `${field.value}%`;
-      field.disabled = !effects.blue;
+      // These belong to the switch above them.
+      if (key === 'drops') field.disabled = !effects.rain;
+      if (key === 'mistiness') field.disabled = !effects.mist;
+      if (key === 'blueness') field.disabled = !effects.blue;
+      if (key === 'mistiness' || key === 'blueness') field.nextElementSibling!.textContent = `${field.value}%`;
     };
-    if (key === 'blueness') field.value = String(Math.round(effects.blueness * 100));
+    if (key === 'mistiness' || key === 'blueness') field.value = String(Math.round(effects[key] * 100));
     else field.checked = effects[key];
     show();
     panel.addEventListener('input', show);
     field.addEventListener('input', () => {
-      if (key === 'blueness') effects.blueness = Number(field.value) / 100;
+      if (key === 'mistiness' || key === 'blueness') effects[key] = Number(field.value) / 100;
       else effects[key] = field.checked;
       onChange(effects);
       try {
@@ -202,9 +207,10 @@ function start(): void {
   const showEffects = (effects: Effects) => {
     forest.lanterns.visible = effects.lanterns;
     effectUniforms.uLampPower.value = effects.lanterns ? TIMES[time].lamps : 0;
-    mist.enabled = effects.mist;
+    mist.enabled = effects.mist && effects.mistiness > 0;
+    mist.setThickness(effects.mistiness);
     effectUniforms.uClouds.value = Number(effects.clouds);
-    forest.drips.visible = effects.rain;
+    forest.drips.visible = effects.rain && effects.drops;
     effectUniforms.uWet.value = Number(effects.rain);
     effectUniforms.uBlue.value = effects.blue ? effects.blueness * TIMES[time].blue : 0;
     // Lanterns cast shadows.

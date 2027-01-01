@@ -5,8 +5,12 @@ import { FOOT, STEPS, type Vec3 } from './layout';
 export interface Effects {
   lanterns: boolean;
   mist: boolean;
+  /** How thick the mist is, 0..1; 0.5 is the usual. */
+  mistiness: number;
   clouds: boolean;
   rain: boolean;
+  /** Drops that still fall after the rain; without them everything is only wet. */
+  drops: boolean;
   /** Blue shade on leaves, stones and in the air, and how much of it (0..1). */
   blue: boolean;
   blueness: number;
@@ -14,10 +18,21 @@ export interface Effects {
 
 export function effectsFrom(raw: unknown, start: Effects): Effects {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const read = (key: Exclude<keyof Effects, 'blueness'>) => (typeof r[key] === 'boolean' ? (r[key] as boolean) : start[key]);
-  const share = r.blueness;
-  const blueness = typeof share === 'number' && Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : start.blueness;
-  return { lanterns: read('lanterns'), mist: read('mist'), clouds: read('clouds'), rain: read('rain'), blue: read('blue'), blueness };
+  const read = (key: Exclude<keyof Effects, 'blueness' | 'mistiness'>) => (typeof r[key] === 'boolean' ? (r[key] as boolean) : start[key]);
+  const share = (key: 'blueness' | 'mistiness') => {
+    const v = r[key];
+    return typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : start[key];
+  };
+  return {
+    lanterns: read('lanterns'),
+    mist: read('mist'),
+    mistiness: share('mistiness'),
+    clouds: read('clouds'),
+    rain: read('rain'),
+    drops: read('drops'),
+    blue: read('blue'),
+    blueness: share('blueness'),
+  };
 }
 
 /** Where stone lanterns stand: x, z, size. A pair near the shrine, half way, and at the foot. */
