@@ -54,7 +54,7 @@ import { NumberField, SMALL_BUTTON } from './panelControls';
 import { RouteStartSection } from './RouteStartSection';
 import { RouteTransfer } from './RouteTransfer';
 import { RecordSection, type RecordSectionProps } from './RecordSection';
-import { sanitizeSparkSpeed } from '../studio/magicSparks';
+import { sanitizeSparkLife, sanitizeSparkSpeed } from '../studio/magicSparks';
 import { sparkSettingsOf } from '../studio/sparkSettings';
 import type { MagicSettings } from '../studio/types';
 import { SparkCueSettings } from './SparkCueSettings';
@@ -79,7 +79,7 @@ interface PanelProps {
 
 /** Magnification of a newly added zoom. */
 const NEW_ZOOM = 1.5;
-/** At the usual speed: how long after its start a burst shows best (s), and by when it is over. */
+/** At the usual speed and life: how long after its start a burst shows best (s), and by when it is over. */
 const BURST_SHOWS_SEC = 0.6;
 const BURST_LASTS_SEC = 3.5;
 /** How long a newly added zoom takes (s). */
@@ -178,7 +178,8 @@ export const CameraAnimationPanel: React.FC<PanelProps> = ({
   /** Puts a burst on screen, so that a change of its settings can be seen. */
   const showBurst = (c: AnimationCue) => {
     const status = getStatus();
-    const speed = sanitizeSparkSpeed((c.sparks ?? magic).sparkSpeed);
+    const { sparkSpeed, sparkLife } = c.sparks ?? magic;
+    const speed = sanitizeSparkSpeed(sparkSpeed) / sanitizeSparkLife(sparkLife);
     const since = (status.time - c.time) * speed;
     if (status.playing || (status.active && since > 0.1 && since < BURST_LASTS_SEC)) return;
     onSeek(Math.min(animation.duration, c.time + BURST_SHOWS_SEC / speed));

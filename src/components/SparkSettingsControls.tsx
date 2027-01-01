@@ -13,6 +13,8 @@ import {
   EMBER_SIZE_MIN,
   EMBER_TRAIL_MAX,
   SPARK_AMOUNT_MAX,
+  SPARK_LIFE_MAX,
+  SPARK_LIFE_MIN,
   SPARK_SPEED_MAX,
   SPARK_SPEED_MIN,
   computeHotEmberShare,
@@ -101,6 +103,22 @@ export const SparkSettingsControls: React.FC<{
         step={0.05}
         disabled={disabled}
         onChange={(v) => onChange({ sparkSpeed: v })}
+      />
+      <NumericSlider
+        id={`${idPrefix}slider-spark-life`}
+        label="火花の寿命"
+        size="md"
+        decimals={2}
+        unit="倍"
+        ends={['短い', '長い']}
+        logScale
+        defaultValue={MAGIC_DEFAULTS.sparkLife}
+        value={sparks.sparkLife ?? 1}
+        min={SPARK_LIFE_MIN}
+        max={SPARK_LIFE_MAX}
+        step={0.05}
+        disabled={disabled}
+        onChange={(v) => onChange({ sparkLife: v })}
       />
       <MiniToggle
         id={`${idPrefix}toggle-ember-range-auto`}

@@ -137,6 +137,17 @@ export function sanitizeSparkSpeed(value: number | undefined): number {
   return clamp(value, SPARK_SPEED_MIN, SPARK_SPEED_MAX);
 }
 
+/** How long the sparks live, x their usual time (the motion and the flash stay as they are). */
+export const SPARK_LIFE_MIN = 0.1;
+export const SPARK_LIFE_MAX = 2;
+export function sanitizeSparkLife(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, SPARK_LIFE_MIN, SPARK_LIFE_MAX);
+}
+
+/** Short-lived sparks also appear faster: otherwise they would be gone before they shine. */
+export const sparkOnsetScale = (life: number | undefined): number => Math.min(1, sanitizeSparkLife(life));
+
 export function computeSparkBurstCount(amount: number | undefined): number {
   return Math.min(SPARK_CAPACITY, Math.round(SPARKS_PER_BURST * sanitizeSparkAmount(amount)));
 }
@@ -485,10 +496,15 @@ export const EMBER_BIRTH_STAGGER_SEC = 0.35;
 /** Embers are born across this share of the circle radius (not in one clump at the centre). */
 export const EMBER_BIRTH_SPREAD_RADII = 0.45;
 
-export function computeEmberBrightness(ageNorm: number, seed: number, ageSec: number): number {
+export function computeEmberBrightness(
+  ageNorm: number,
+  seed: number,
+  ageSec: number,
+  fadeInSec = EMBER_FADE_IN_SEC,
+): number {
   const t = clamp(ageNorm, 0, 1);
-  // Fades in gently over ~0.3 s (no bright start).
-  const r = clamp(ageSec / EMBER_FADE_IN_SEC, 0, 1);
+  // Fades in gently (no bright start).
+  const r = clamp(ageSec / fadeInSec, 0, 1);
   const rise = r * r * (3 - 2 * r);
   const fade = Math.pow(1 - t, 1.3);
   const twinkle =
