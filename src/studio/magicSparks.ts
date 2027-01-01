@@ -129,6 +129,14 @@ export function sanitizeSparkAmount(value: number | undefined): number {
   return clamp(value, 0, SPARK_AMOUNT_MAX);
 }
 
+/** How fast a burst plays, flash and sparks together (1 = default, 0.5 = slow motion). */
+export const SPARK_SPEED_MIN = 0.1;
+export const SPARK_SPEED_MAX = 3;
+export function sanitizeSparkSpeed(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  return clamp(value, SPARK_SPEED_MIN, SPARK_SPEED_MAX);
+}
+
 export function computeSparkBurstCount(amount: number | undefined): number {
   return Math.min(SPARK_CAPACITY, Math.round(SPARKS_PER_BURST * sanitizeSparkAmount(amount)));
 }

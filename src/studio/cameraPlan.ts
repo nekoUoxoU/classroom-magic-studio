@@ -12,6 +12,7 @@ import {
   newAnimationId,
   normalizeAnimation,
   roundTime,
+  type AnimationCue,
   type AnimationStart,
   type CameraAnimation,
   type CameraEasing,
@@ -74,6 +75,8 @@ export interface PlanCue {
   shot: number;
   offsetSec: number;
   kind: CueKind;
+  /** The cue of the route this one was: keeps the spark settings it has there. */
+  ref: string | null;
 }
 
 export interface CameraPlan {
@@ -144,7 +147,7 @@ export const CAMERA_REPLY_SCHEMA = obj({
         }),
       ),
       zooms: list(obj({ shot: num, offsetSec: num, durationSec: num, zoom: num, easing: choice(EASINGS), easePercent: num })),
-      cues: list(obj({ shot: num, offsetSec: num, kind: choice(CUE_KINDS) })),
+      cues: list(obj({ shot: num, offsetSec: num, kind: choice(CUE_KINDS), ref: orNull({ type: 'string' }) })),
       start: obj({ candles: choice(STARTS), circle: choice(STARTS), ceiling: choice(STARTS) }),
     }),
   ),
@@ -215,6 +218,7 @@ export function parseReply(json: string): CameraReply | null {
           shot: shot(c.shot),
           offsetSec: number(c.offsetSec, -60, 60, 0),
           kind: c.kind as CueKind,
+          ref: typeof c.ref === 'string' ? c.ref : null,
         })),
       start: {
         candles: pick(start.candles, STARTS, 'auto'),
@@ -364,7 +368,7 @@ export function describeForPlan(
         totalSec: animation.duration,
         shots,
         zooms: animation.zooms.map((z) => ({ ...anchor(z.time), durationSec: z.duration, zoom: z.zoom, easing: z.easing, easePercent: percentOf(z) })),
-        cues: animation.cues.map((c) => ({ ...anchor(c.time), kind: c.kind })),
+        cues: animation.cues.map((c) => ({ ...anchor(c.time), kind: c.kind, ref: c.sparks ? c.id : null })),
         start: animation.start,
       },
       VIEW: view && framing(view),
@@ -443,7 +447,10 @@ export function applyPlan(
     easing: z.easing,
     ...easeAmountFrom(z.easePercent / 100),
   }));
-  const cues = plan.cues.map((c) => ({ id: newAnimationId('cue'), time: at(c), kind: c.kind }));
+  const cues = plan.cues.map((c): AnimationCue => {
+    const sparks = c.kind === 'magicFlash' ? base.cues.find((x) => x.id === c.ref)?.sparks : undefined;
+    return { id: newAnimationId('cue'), time: at(c), kind: c.kind, ...(sparks && { sparks }) };
+  });
   const duration = Math.max(
     time,
     ...zooms.map((z) => z.time + z.duration),

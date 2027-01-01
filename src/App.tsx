@@ -1793,6 +1793,7 @@ export default function App() {
             onSeek={handleSeekAnimation}
             onAddKey={handleAddCameraKey}
             onOverwriteKey={handleOverwriteCameraKey}
+            magic={state.magic}
             circle={computeCameraPoseForMode('overhead', 40, computeRitualFramingOffset(state.scene)).target}
             onAddSample={() =>
               animationStore.add(createSampleAnimation(computeRitualFramingOffset(state.scene)))

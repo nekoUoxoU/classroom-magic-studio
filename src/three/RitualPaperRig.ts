@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { emberCandleGlowUniforms } from './emberCandleGlow';
-import { FineSparkMesh } from './fineSparkMesh';
+import { SparkLayer, type SparkCandleUniforms, type SparkPlace } from './sparkLayer';
+import { sameSparkSettings, type SparkSettings } from '../studio/sparkSettings';
 import {
   computeCandleCornerPlacements,
   computePaperDimensions,
@@ -59,45 +60,14 @@ import {
 import {
   type FlashState,
   IDLE_FLASH,
-  computeEmberBrightness,
-  computeEmberSizeFactor,
-  computeHotEmberShare,
-  computeBloomEmberGlowBoost,
-  sanitizeBloomEmberBrightness,
-  sanitizeEmberTrail,
-  sanitizeEmberSize,
-  EMBER_BIRTH_SPREAD_RADII,
-  EMBER_BIRTH_STAGGER_SEC,
-  STREAK_SPARK_MOTION,
-  EMBER_RANGE_RADII,
-  computeEmberRangeM,
-  sanitizeEmberRangeCm,
-  computeEmberTightness,
-  sanitizeEmberCandleGlow,
   computeEmberCandleGlowLevel,
-  BLOOM_EMBER_BRIGHTNESS_DEFAULT,
-  computeEmberPop,
-  sanitizeFlashSize,
-  computeSparkBurstCount,
-  countLiveSparks,
-  createSparkPool,
-  emitSparkBurst,
   evaluateFlash,
-  isSparkAlive,
-  sparkAgeNorm,
+  sanitizeEmberCandleGlow,
+  sanitizeFlashSize,
+  sanitizeSparkSpeed,
   stepFlash,
-  stepSparks,
   triggerFlash,
 } from '../studio/magicSparks';
-import {
-  computeFineSparkCount,
-  countLiveFineSparks,
-  createFineSparkPool,
-  emitFineSparks,
-  fineSparkArrays,
-  fineSparkReach,
-  stepFineSparks,
-} from '../studio/fineSparks';
 import type { CandleRig } from './classroomBuilder';
 import {
   MAGIC_BURN_COLOR_DEFAULT,
@@ -129,8 +99,8 @@ const CANDLE_SHADOW_SLOTS = 4;
 /** Saucer of the default candle: radius and rim height (m) (classroomBuilder). */
 const DEFAULT_SAUCER_RADIUS_M = 0.026;
 const DEFAULT_SAUCER_HEIGHT_M = 0.0095;
-/** HDR gain of the embers (keeps the hot core above the bloom threshold only a little). */
-const EMBER_INTENSITY = 1.15;
+/** Strength of the magic circle's light on the candle wax (x the reflection setting). */
+const CIRCLE_CANDLE_REFLECT_GAIN = 2.2;
 /** Radius (m) of the default candle pillar (classroomBuilder). */
 const DEFAULT_CANDLE_RADIUS_M = 0.0135;
 
@@ -713,19 +683,16 @@ export class RitualPaperRig {
   private readonly flashHaloSprite: THREE.Sprite;
   private readonly flashCoreSprite: THREE.Sprite;
   private readonly flashGlowTexture: THREE.CanvasTexture;
-  /** All embers in one instanced draw (a 4-vertex quad per ember, streak shader). */
-  private readonly emberMesh: THREE.Mesh;
-  private readonly emberGeometry: THREE.InstancedBufferGeometry;
-  private readonly emberMaterial: THREE.ShaderMaterial;
-  /** Per ember this frame: length (m), width (m), brightness, seed. */
-  private readonly emberShape: Float32Array;
-  /** Per ember this frame: core ellipse aspect, core angle (rad). */
-  private readonly emberForm: Float32Array;
-  private readonly sparkPool = createSparkPool();
-  /** The alternative to the embers (emberFineEnabled). */
-  private readonly finePool = createFineSparkPool();
-  private readonly fineSparks: FineSparkMesh;
-  private readonly fineDesk = { halfWidth: 0, halfDepth: 0 };
+  /** Candle silhouettes, shared by every layer's shaders. */
+  private readonly sparkCandles: SparkCandleUniforms = {
+    a: { value: Array.from({ length: CANDLE_SHADOW_SLOTS }, () => new THREE.Vector4()) },
+    b: { value: Array.from({ length: CANDLE_SHADOW_SLOTS }, () => new THREE.Vector2()) },
+  };
+  /** Sparks that follow the magic tab's settings. */
+  private readonly liveSparks = new SparkLayer(this.sparkCandles);
+  /** Bursts with settings of their own (camera animation); added when first needed, then reused. */
+  private readonly ownSparks: SparkLayer[] = [];
+  private readonly sparkDesk = { halfWidth: 0, halfDepth: 0 };
   private flash: FlashState = IDLE_FLASH;
   /** Smoothed light level (cd). */
   private circleLightLevel = 0;
@@ -742,10 +709,12 @@ export class RitualPaperRig {
   private candleShadowDirty = true;
   private readonly candleShadowKey = new Float64Array(8 + CANDLE_SHADOW_SLOTS * 7);
   private flashGrow = 0;
-  private readonly emberField = { x: 0, z: 0, radius: 0.1, floorY: 0, limit: 0 };
+  /** Settings of the last press when it had its own; null = the magic tab's. */
+  private flashSparks: SparkSettings | null = null;
+  /** Shown flash size; null = none showing, so the next one starts at its own size. */
+  private flashSize: number | null = null;
   private readonly tmpBox = new THREE.Box3();
   private readonly tmpVec = new THREE.Vector3();
-  private readonly tmpViewport = new THREE.Vector4();
 
   constructor(
     deskTopY: number,
@@ -856,74 +825,6 @@ export class RitualPaperRig {
     this.flashHaloSprite = makeFlashSprite('MagicFlashHalo', FLASH_HALO_COLOR, 3);
     this.flashCoreSprite = makeFlashSprite('MagicFlashCore', FLASH_CORE_COLOR, 4);
 
-    // Embers: one instanced quad per ember; the pool's typed arrays are the instance buffers
-    // (no per-frame allocation, no per-ember object).
-    const cap = this.sparkPool.capacity;
-    this.emberShape = new Float32Array(cap * 4);
-    this.emberForm = new Float32Array(cap * 2);
-    const eg = new THREE.InstancedBufferGeometry();
-    eg.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3),
-    );
-    eg.setIndex([0, 1, 2, 0, 2, 3]);
-    eg.setAttribute('iPos', new THREE.InstancedBufferAttribute(this.sparkPool.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    eg.setAttribute('iVel', new THREE.InstancedBufferAttribute(this.sparkPool.vel, 3).setUsage(THREE.DynamicDrawUsage));
-    eg.setAttribute('iColor', new THREE.InstancedBufferAttribute(this.sparkPool.color, 3).setUsage(THREE.DynamicDrawUsage));
-    eg.setAttribute('iShape', new THREE.InstancedBufferAttribute(this.emberShape, 4).setUsage(THREE.DynamicDrawUsage));
-    eg.setAttribute('iForm', new THREE.InstancedBufferAttribute(this.emberForm, 2).setUsage(THREE.DynamicDrawUsage));
-    eg.instanceCount = 0;
-    this.emberGeometry = eg;
-    this.emberMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        uViewportH: { value: 1080 },
-        uIntensity: { value: EMBER_INTENSITY },
-        uHotShare: { value: computeHotEmberShare(undefined) },
-        uHotCore: { value: BLOOM_EMBER_BRIGHTNESS_DEFAULT },
-        uHotGlow: { value: computeBloomEmberGlowBoost(undefined) },
-        uTrail: { value: 1 },
-        uStreak: { value: 0 },
-        uTopBoost: { value: EMBER_TOP_VIEW_BOOST },
-        uSizeScale: { value: 1 },
-        uSeparation: { value: EMBER_SEPARATION },
-        uRim: { value: 1 },
-        uOverWaxBoost: { value: EMBER_OVER_WAX_BOOST },
-        uEmCandleA: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
-        uEmCandleB: { value: Array.from({ length: 4 }, () => new THREE.Vector2()) },
-        uDepth: { value: 1 },
-        uCentre: { value: new THREE.Vector3() },
-      },
-      vertexShader: EMBER_VERTEX_SHADER,
-      fragmentShader: EMBER_FRAGMENT_SHADER,
-      transparent: true,
-      // Premultiplied "over": the ember partly covers what is behind it and adds its own
-      // light, so it stays red-orange even over bright, candle-lit paper (pure additive
-      // would only push that paper towards white).
-      blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.ZeroFactor,
-      blendDstAlpha: THREE.OneFactor,
-      depthWrite: false,
-      depthTest: true,
-    });
-    this.emberMesh = new THREE.Mesh(eg, this.emberMaterial);
-    this.emberMesh.name = 'MagicEmbers';
-    this.emberMesh.frustumCulled = false;
-    this.emberMesh.visible = false;
-    this.emberMesh.renderOrder = 5;
-    this.emberMesh.userData.excludeFromAO = true;
-    this.emberMesh.onBeforeRender = (renderer) => {
-      renderer.getCurrentViewport(this.tmpViewport);
-      this.emberMaterial.uniforms.uViewportH.value = Math.max(1, this.tmpViewport.w);
-    };
-
-    this.fineSparks = new FineSparkMesh(this.finePool, {
-      a: this.emberMaterial.uniforms.uEmCandleA,
-      b: this.emberMaterial.uniforms.uEmCandleB,
-    });
-
     attachCandleShadowReceiver(this.paperMaterial, this.candleShadowUniforms, 'paper');
   }
 
@@ -977,8 +878,7 @@ export class RitualPaperRig {
     parent.add(this.circleLight);
     parent.add(this.flashHaloSprite);
     parent.add(this.flashCoreSprite);
-    parent.add(this.emberMesh);
-    parent.add(this.fineSparks.mesh);
+    for (const layer of [this.liveSparks, ...this.ownSparks]) layer.attachTo(parent);
   }
 
   /**
@@ -986,45 +886,51 @@ export class RitualPaperRig {
    * of the burn / appear progress or the spin. Re-pressing never exceeds the flash cap or the
    * ember capacity.
    */
-  public triggerFlash(settings: MagicSettings): void {
+  public triggerFlash(settings: MagicSettings, own?: SparkSettings): void {
     if (!settings.visible) return;
-    this.flash = triggerFlash(this.flash, settings.flashStrength);
-    const centre = this.computeCircleCentre(settings, 0.004);
-    // Born across part of the range, or (off) in one spot; never wider than a narrow range.
-    const wide = this.emberField.radius * EMBER_BIRTH_SPREAD_RADII;
-    const spread = settings.emberSpreadEnabled === false ? Math.min(0.015, wide) : wide;
-    const stagger = settings.emberStaggerEnabled === false ? 0 : EMBER_BIRTH_STAGGER_SEC;
-    if (settings.emberFineEnabled === true) {
-      emitFineSparks(
-        this.finePool,
-        computeFineSparkCount(settings.sparkAmount),
-        centre,
-        this.random,
-        spread,
-        stagger,
-        settings.emberFineFloat,
-        fineSparkReach(this.emberField),
-      );
-      return;
+    const sparks = own ?? settings;
+    this.flash = triggerFlash(this.flash, sparks.flashStrength);
+    this.flashSparks = own ?? null;
+    const layer = own ? this.layerFor(own) : this.liveSparks;
+    layer.emit(sparks, this.sparkPlace(settings), this.computeCircleCentre(settings, 0.004), this.random);
+  }
+
+  /**
+   * The layer for a burst with its own settings: one that already has them, else one with no
+   * sparks left, else a new one. Earlier bursts that are still in the air keep their look.
+   */
+  private layerFor(sparks: SparkSettings): SparkLayer {
+    let layer =
+      this.ownSparks.find((l) => l.own && sameSparkSettings(l.own, sparks)) ??
+      this.ownSparks.find((l) => l.countLive() === 0);
+    if (!layer) {
+      layer = new SparkLayer(this.sparkCandles);
+      this.ownSparks.push(layer);
+      if (this.candleShadowParent) layer.attachTo(this.candleShadowParent as THREE.Group);
     }
-    emitSparkBurst(
-      this.sparkPool,
-      computeSparkBurstCount(settings.sparkAmount),
-      centre,
-      this.random,
-      spread,
-      stagger,
-      settings.emberStreakEnabled === true ? STREAK_SPARK_MOTION : undefined,
-      computeEmberTightness(this.emberField.radius),
-    );
+    layer.own = sparks;
+    return layer;
+  }
+
+  /** Where the sparks live right now: round the circle, on the paper. */
+  private sparkPlace(settings: MagicSettings): SparkPlace {
+    const centre = this.computeCircleCentre(settings, 0);
+    return {
+      x: centre.x,
+      z: centre.z,
+      circleRadius: computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth,
+      floorY: this.paperTopY(settings) + 0.0015,
+    };
   }
 
   /** Random source of the embers (seeded while a camera animation plays). */
   public random: () => number = Math.random;
 
-  /** Copy of everything that moves with time, to come back to with restoreRuntime(). */
+  /**
+   * Copy of everything that moves with time, to come back to with restoreRuntime(). Bursts with
+   * their own settings only exist inside an animation, so they are not part of it.
+   */
   public captureRuntime() {
-    const p = this.sparkPool;
     return {
       burn: this.burnRuntime,
       animClock: this.animClock,
@@ -1037,8 +943,7 @@ export class RitualPaperRig {
       flashLightCd: this.flashLightCd,
       sinceAppearDoneSec: this.sinceAppearDoneSec,
       lastBurnStatus: this.lastBurnStatus,
-      sparks: [p.pos, p.vel, p.age, p.life, p.seed, p.shape, p.color, p.axis].map((a) => a.slice()),
-      fineSparks: fineSparkArrays(this.finePool).map((a) => a.slice()),
+      sparks: this.liveSparks.capture(),
     };
   }
 
@@ -1054,9 +959,10 @@ export class RitualPaperRig {
     this.flashLightCd = s.flashLightCd;
     this.sinceAppearDoneSec = s.sinceAppearDoneSec;
     this.lastBurnStatus = s.lastBurnStatus;
-    const p = this.sparkPool;
-    [p.pos, p.vel, p.age, p.life, p.seed, p.shape, p.color, p.axis].forEach((a, i) => a.set(s.sparks[i]));
-    fineSparkArrays(this.finePool).forEach((a, i) => a.set(s.fineSparks[i]));
+    this.flashSparks = null;
+    this.flashSize = null;
+    this.liveSparks.restore(s.sparks);
+    for (const layer of this.ownSparks) layer.clear();
     this.pushBurnUniforms();
   }
 
@@ -1074,8 +980,9 @@ export class RitualPaperRig {
     this.flashLightCd = 0;
     this.sinceAppearDoneSec = Number.POSITIVE_INFINITY;
     this.lastBurnStatus = this.burnRuntime.status;
-    this.sparkPool.life.fill(0);
-    this.finePool.life.fill(0);
+    this.flashSparks = null;
+    this.flashSize = null;
+    for (const layer of [this.liveSparks, ...this.ownSparks]) layer.clear();
     this.pushBurnUniforms();
   }
 
@@ -1084,7 +991,7 @@ export class RitualPaperRig {
   }
 
   public countLiveSparks(): number {
-    return countLiveSparks(this.sparkPool) + countLiveFineSparks(this.finePool);
+    return this.ownSparks.reduce((n, layer) => n + layer.countLive(), this.liveSparks.countLive());
   }
 
   /** Current circle light (cd), for checks. */
@@ -1112,7 +1019,9 @@ export class RitualPaperRig {
 
   /** Light, flash, embers and candle shadows for this frame (after the circle's own emissive). */
   private updateLightAndFlash(dt: number, settings: MagicSettings): void {
-    this.flash = stepFlash(this.flash, dt);
+    // The flash and its light keep pace with the sparks.
+    const flashDt = dt * sanitizeSparkSpeed((this.flashSparks ?? settings).sparkSpeed);
+    this.flash = stepFlash(this.flash, flashDt);
     const flash = settings.visible ? evaluateFlash(this.flash) : 0;
 
     // Appear hold timer: starts when an appear completes.
@@ -1125,89 +1034,35 @@ export class RitualPaperRig {
     }
     this.lastBurnStatus = status;
 
-    // Embers (simulation + per-instance shape / brightness), and their total glow.
-    const pivot = this.computeCircleCentre(settings, 0);
-    const circleRadius =
-      computeCenterOutBurnRadius(settings) * computePaperDimensions(settings.paperSize).depth;
-    this.emberField.x = pivot.x;
-    this.emberField.z = pivot.z;
-    // The swarm's range: follows the circle (auto) or a set radius in cm.
-    this.emberField.radius = computeEmberRangeM(settings.emberRangeCm, circleRadius) / EMBER_RANGE_RADII;
-    this.emberField.limit = sanitizeEmberRangeCm(settings.emberRangeCm) / 100;
-    this.emberField.floorY = this.paperTopY(settings) + 0.0015;
-    stepSparks(this.sparkPool, dt, this.emberField);
-    this.fineDesk.halfWidth = this.candleShadowUniforms.uCsDeskHalf.value.x;
-    this.fineDesk.halfDepth = this.candleShadowUniforms.uCsDeskHalf.value.y;
-    stepFineSparks(this.finePool, dt, this.emberField, this.fineDesk);
-    this.fineSparks.update(
-      settings.visible,
-      sanitizeEmberSize(settings.emberSize),
-      sanitizeEmberTrail(settings.emberTrail),
-      sanitizeBloomEmberBrightness(settings.bloomEmberBrightness),
-    );
-    this.emberMaterial.uniforms.uHotShare.value = computeHotEmberShare(settings.sparkAmount, settings.bloomEmberShare);
-    this.updateEmberCandles();
-    this.emberMaterial.uniforms.uRim.value = settings.emberRimEnabled === false ? 0 : 1;
-    this.emberMaterial.uniforms.uSizeScale.value = sanitizeEmberSize(settings.emberSize);
-    this.emberMaterial.uniforms.uTrail.value = sanitizeEmberTrail(settings.emberTrail);
-    const streak = settings.emberStreakEnabled === true;
-    this.emberMaterial.uniforms.uStreak.value = streak ? 1 : 0;
-    // Streak sparks are drawn crisp: no bokeh discs.
-    this.emberMaterial.uniforms.uDepth.value = settings.emberDepthEnabled === false || streak ? 0 : 1;
-    (this.emberMaterial.uniforms.uCentre.value as THREE.Vector3).set(pivot.x, this.emberField.floorY + 0.02, pivot.z);
-    this.emberMaterial.uniforms.uHotCore.value = sanitizeBloomEmberBrightness(settings.bloomEmberBrightness);
-    this.emberMaterial.uniforms.uHotGlow.value = computeBloomEmberGlowBoost(settings.bloomEmberBrightness);
-    const pool = this.sparkPool;
-    const shape = this.emberShape;
-    const popOn = settings.emberPopEnabled === true;
+    // Embers, and the light of them all together on the candle wax only (at the swarms' centre,
+    // weighted by brightness).
+    this.updateSparkCandles();
+    this.sparkDesk.halfWidth = this.candleShadowUniforms.uCsDeskHalf.value.x;
+    this.sparkDesk.halfDepth = this.candleShadowUniforms.uCsDeskHalf.value.y;
+    const place = this.sparkPlace(settings);
     let glowSum = 0;
-    let gx = 0;
-    let gy = 0;
-    let gz = 0;
-    let count = 0;
-    for (let i = 0; i < pool.capacity; i++) {
-      if (!isSparkAlive(pool, i)) {
-        shape[i * 4 + 2] = 0;
-        continue;
-      }
-      const t = sparkAgeNorm(pool, i);
-      const base = computeEmberBrightness(t, pool.seed[i], pool.age[i]) * pool.shape[i * 4 + 2];
-      const b = base + (popOn ? computeEmberPop(pool.age[i]) * pool.shape[i * 4 + 2] : 0);
-      glowSum += base;
-      gx += pool.pos[i * 3] * base;
-      gy += pool.pos[i * 3 + 1] * base;
-      gz += pool.pos[i * 3 + 2] * base;
-      shape[i * 4] = pool.shape[i * 4] * computeEmberSizeFactor(t);
-      // Flame-like waver of the glow around the core (slow, per ember).
-      const s = pool.seed[i] * 40;
-      const ag = pool.age[i];
-      shape[i * 4 + 1] = 1 + 0.16 * Math.sin(ag * (3.1 + pool.seed[i] * 2.3) + s) + 0.08 * Math.sin(ag * 7.3 + s * 0.7);
-      shape[i * 4 + 2] = b;
-      shape[i * 4 + 3] = pool.seed[i];
-      // Core ellipse: its own aspect, turning slowly as the ember drifts.
-      this.emberForm[i * 2] = pool.axis[i * 3 + 2];
-      this.emberForm[i * 2 + 1] = pool.seed[i] * 6.2832 + ag * 0.35 * pool.shape[i * 4 + 3];
-      count = i + 1;
+    let waxSum = 0;
+    const glowPos = emberCandleGlowUniforms.uEmberGlowPos.value;
+    for (const layer of [this.liveSparks, ...this.ownSparks]) {
+      const sparks = layer.own ?? settings;
+      layer.update(dt, sparks, place, this.sparkDesk, settings.visible);
+      const { sum, x, y, z } = layer.glow;
+      const wax = settings.visible ? sum * sanitizeEmberCandleGlow(sparks.emberCandleGlow) : 0;
+      glowSum += sum;
+      if (!(wax > 0)) continue;
+      if (waxSum === 0) glowPos.set(0, 0, 0);
+      waxSum += wax;
+      const share = wax / sum;
+      glowPos.x += x * share;
+      glowPos.y += y * share;
+      glowPos.z += z * share;
     }
-    this.emberGeometry.instanceCount = count;
-    // Ember light on the candle wax only (the swarm's brightness-weighted centre).
-    const candleGlow =
-      settings.visible && glowSum > 0
-        ? computeEmberCandleGlowLevel(glowSum) * sanitizeEmberCandleGlow(settings.emberCandleGlow)
-        : 0;
-    if (candleGlow > 0) {
-      const lp = emberCandleGlowUniforms.uEmberGlowPos.value.set(gx / glowSum, gy / glowSum, gz / glowSum);
-      this.emberMesh.parent?.localToWorld(lp);
+    const candleGlow = waxSum > 0 ? computeEmberCandleGlowLevel(glowSum) * (waxSum / glowSum) : 0;
+    if (waxSum > 0) {
+      glowPos.divideScalar(waxSum);
+      this.candleShadowParent?.localToWorld(glowPos);
     }
     emberCandleGlowUniforms.uEmberGlowColor.value.setRGB(1.0, 0.42, 0.12).multiplyScalar(candleGlow * 3.5);
-    this.emberMesh.visible = count > 0 && settings.visible;
-    if (count > 0) {
-      this.emberGeometry.getAttribute('iPos').needsUpdate = true;
-      this.emberGeometry.getAttribute('iVel').needsUpdate = true;
-      this.emberGeometry.getAttribute('iShape').needsUpdate = true;
-      this.emberGeometry.getAttribute('iColor').needsUpdate = true;
-      this.emberGeometry.getAttribute('iForm').needsUpdate = true;
-    }
 
     // Light: event-driven, fixed warm colour, smoothed.
     const lightInputs = {
@@ -1228,7 +1083,7 @@ export class RitualPaperRig {
       dt,
       CIRCLE_LIGHT_APPEAR_RELEASE_SEC,
     );
-    this.flashLightCd = smoothCircleLight(this.flashLightCd, computeFlashLightTarget(lightInputs), dt);
+    this.flashLightCd = smoothCircleLight(this.flashLightCd, computeFlashLightTarget(lightInputs), flashDt);
     if (!settings.visible) {
       this.appearLightCd = 0;
       this.flashLightCd = 0;
@@ -1257,17 +1112,23 @@ export class RitualPaperRig {
     const flashOn = flash > 0.002;
     this.flashHaloSprite.visible = flashOn;
     this.flashCoreSprite.visible = flashOn;
-    if (!flashOn) this.flashGrow = 0;
+    if (!flashOn) {
+      this.flashGrow = 0;
+      this.flashSize = null;
+    }
     if (flashOn) {
       // Swell (continuous: a re-press while it glows never makes it jump back).
-      if (dt > 0) this.flashGrow += (1 - this.flashGrow) * (1 - Math.exp(-dt / 0.25));
+      if (dt > 0) this.flashGrow += (1 - this.flashGrow) * (1 - Math.exp(-flashDt / 0.25));
       const grow = this.flashGrow;
+      // A burst of another size while the last flash still glows: over to it without a jump.
+      const size = sanitizeFlashSize((this.flashSparks ?? settings).flashSize);
+      this.flashSize = this.flashSize === null ? size : size + (this.flashSize - size) * Math.exp(-dt / 0.06);
       const flicker =
         1 + 0.06 * Math.sin(this.animClock * 23.0) + 0.04 * Math.sin(this.animClock * 37.0 + 1.3);
       const radius =
         computeCenterOutBurnRadius(settings) *
         computePaperDimensions(settings.paperSize).depth *
-        sanitizeFlashSize(settings.flashSize);
+        this.flashSize;
       // Centred on the paper surface (see placeOnPaperTowardsCamera).
       const haloPos = this.computeCircleCentre(settings, 0.0015);
       this.flashHaloSprite.userData.basePos.set(haloPos.x, haloPos.y, haloPos.z);
@@ -1361,9 +1222,9 @@ export class RitualPaperRig {
   }
 
   /** Candle silhouettes (props frame) for the embers' "in front of bright wax" test. */
-  private updateEmberCandles(): void {
-    const A = this.emberMaterial.uniforms.uEmCandleA.value as THREE.Vector4[];
-    const B = this.emberMaterial.uniforms.uEmCandleB.value as THREE.Vector2[];
+  private updateSparkCandles(): void {
+    const A = this.sparkCandles.a.value;
+    const B = this.sparkCandles.b.value;
     for (let i = 0; i < 4; i++) {
       const c = this.latestCandles[i];
       if (!c || !c.group.visible) {
@@ -1792,238 +1653,10 @@ export class RitualPaperRig {
     this.circleLight.dispose();
     (this.flashHaloSprite.material as THREE.Material).dispose();
     (this.flashCoreSprite.material as THREE.Material).dispose();
-    this.emberGeometry.dispose();
-    this.emberMaterial.dispose();
-    this.fineSparks.dispose();
+    for (const layer of [this.liveSparks, ...this.ownSparks]) layer.dispose();
     this.flashGlowTexture.dispose();
   }
 }
-
-/**
- * Embers: each instance is a small bright core inside a soft glow, stretched a little along
- * its motion while it moves fast. Kept at least ~2.5 px across (smaller ones get dimmer
- * instead of flickering); large on screen (close to the camera) the glow gets softer.
- */
-/** How much the soft ring round each ember darkens a bright background behind it. */
-const EMBER_SEPARATION = 0.5;
-/** Extra core brightness of an ember in front of a lit candle (x (1 + this)). */
-const EMBER_OVER_WAX_BOOST = 1.8;
-/** Strength of the magic circle's light on the candle wax (x the reflection setting). */
-const CIRCLE_CANDLE_REFLECT_GAIN = 2.2;
-/** How strongly the soft dark ring sets embers off from the bright paper in the top view. */
-const EMBER_TOP_VIEW_BOOST = 1.0;
-
-const EMBER_VERTEX_SHADER = /* glsl */ `
-uniform float uViewportH;
-uniform float uHotShare;
-uniform float uTrail;
-uniform float uStreak;
-uniform float uSizeScale;
-uniform float uDepth;
-uniform vec3 uCentre;
-// Candles (props frame): x, base y, z, radius; and height (wax + flame), on.
-uniform vec4 uEmCandleA[4];
-uniform vec2 uEmCandleB[4];
-attribute vec3 iPos;
-attribute vec3 iVel;
-attribute vec4 iShape;
-attribute vec3 iColor;
-attribute vec2 iForm;
-varying vec2 vUv;
-varying vec3 vColor;
-varying float vBright;
-varying float vSoft;
-varying float vWaver;
-varying vec3 vForm;
-varying float vGrow;
-varying float vTop;
-varying float vHot;
-varying float vLen;
-varying float vBokeh;
-varying float vOverWax;
-void main() {
-  vBright = iShape.z;
-  vOverWax = 0.0;
-  // How much the camera looks straight down (1 = top view): embers get a little brighter
-  // there (same size), where they sit over the bright paper.
-  vec3 upView = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);
-  vTop = smoothstep(0.55, 0.92, upView.z);
-  vBright *= 1.0 + 0.2 * vTop;
-  // A few of the tiniest embers (uHotShare of them; more when there are few embers) burn
-  // hot enough for a touch of bloom.
-  vHot = (iShape.x < 0.0034 && fract(iShape.w * 7.31) < uHotShare) ? 1.0 : 0.0;
-  vForm = vec3(iForm.x, cos(iForm.y), sin(iForm.y));
-  vWaver = iShape.y;
-  vColor = iColor;
-  vUv = position.xy;
-  if (vBright <= 0.0001) {
-    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-    return;
-  }
-  vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
-  // Is this ember in front of a candle on screen? (Bright wax behind it would swallow it.)
-  {
-    vec4 pe = projectionMatrix * mv;
-    vec2 e2 = pe.xy / pe.w;
-    float aspect = projectionMatrix[1][1] / projectionMatrix[0][0];
-    e2.x *= aspect;
-    for (int k = 0; k < 4; k++) {
-      vec4 ca = uEmCandleA[k];
-      vec2 cb = uEmCandleB[k];
-      if (cb.y < 0.5) continue;
-      vec4 b0 = modelViewMatrix * vec4(ca.x, ca.y, ca.z, 1.0);
-      vec4 b1 = modelViewMatrix * vec4(ca.x, ca.y + cb.x, ca.z, 1.0);
-      float zc = max(-b0.z, 1e-3);
-      if (-mv.z > zc - ca.w * 0.5) continue; // behind (or inside) the candle
-      vec4 p0 = projectionMatrix * b0;
-      vec4 p1 = projectionMatrix * b1;
-      vec2 s0 = p0.xy / p0.w;
-      vec2 s1 = p1.xy / p1.w;
-      s0.x *= aspect;
-      s1.x *= aspect;
-      vec2 ax = s1 - s0;
-      float h = clamp(dot(e2 - s0, ax) / max(dot(ax, ax), 1e-8), 0.0, 1.0);
-      float dist = length(e2 - (s0 + ax * h));
-      float rad = ca.w * projectionMatrix[1][1] / zc;
-      vOverWax = max(vOverWax, 1.0 - smoothstep(rad * 0.85, rad * 1.25, dist));
-    }
-  }
-  vec3 vv = mat3(modelViewMatrix) * iVel;
-  float sp = length(vv.xy);
-  vec2 dir = sp > 1e-4 ? vv.xy / sp : vec2(1.0, 0.0);
-  float px = 2.0 * max(-mv.z, 1e-3) / (uViewportH * projectionMatrix[1][1]);
-  float size = iShape.x * uSizeScale;
-  // Depth: embers well in front of the circle (close to the camera) open up into large, soft
-  // bokeh discs; ones behind it stay small and crisp. Relative to the circle's own distance,
-  // so it works from any angle. Brightness per area drops as a disc grows.
-  float focus = max(-(modelViewMatrix * vec4(uCentre, 1.0)).z, 0.02);
-  float rel = -mv.z / focus;
-  vBokeh = uDepth * (1.0 - smoothstep(0.35, 0.8, rel));
-  float far = uDepth * smoothstep(1.15, 1.8, rel);
-  size *= 1.0 + 1.6 * vBokeh - 0.2 * far;
-  vBright *= mix(1.0, 0.55, vBokeh);
-  float minS = px * 2.5;
-  if (size < minS) {
-    vBright *= (size * size) / (minS * minS);
-    size = minS;
-  }
-  vSoft = clamp((size / px - 10.0) / 30.0, 0.0, 1.0);
-  // Big embers (and ones close to the camera) get a tighter (but still soft-edged) glow;
-  // small ones keep theirs. The core keeps its size either way.
-  float big = max(smoothstep(0.0045, 0.011, iShape.x), vSoft);
-  vGrow = 1.0 + 0.62 * big;
-  // The quad holds the glow (1.7 x the ember size, down to 1.05 x for big ones); the core
-  // is its inner part.
-  float qHalf = size * 1.7 / vGrow;
-  // Motion trail: fast embers draw a short tail behind them (the head stays on the ember and
-  // keeps its shape); slow, drifting ones have none. Screen speed in view-space m/s.
-  float trail = uTrail * (1.0 - vBokeh) * smoothstep(0.03, 0.2, sp);
-  vLen = 1.0 + 3.5 * trail;
-  // Streak sparks: always a short line along the motion, longer the faster it moves.
-  if (uStreak > 0.5) vLen = 1.0 + (0.15 + 0.4 * smoothstep(0.02, 0.3, sp)) * max(uTrail, 0.15);
-  vec2 c = -dir * (vLen - 1.0) * qHalf;
-  mv.xy += c + dir * (position.x * qHalf * vLen) + vec2(-dir.y, dir.x) * (position.y * qHalf);
-  gl_Position = projectionMatrix * mv;
-}
-`;
-
-/**
- * Small crisp core (round or an ellipse, per ember) in the ember's own colour (yellow, orange
- * or red) + soft, wavering glow, like a tiny flame. Dim enough that tone mapping never turns
- * them white.
- */
-const EMBER_FRAGMENT_SHADER = /* glsl */ `
-uniform float uIntensity;
-varying vec2 vUv;
-varying vec3 vColor;
-varying float vBright;
-varying float vSoft;
-varying float vWaver;
-varying vec3 vForm;
-varying float vGrow;
-varying float vTop;
-uniform float uHotCore;
-uniform float uHotGlow;
-uniform float uSeparation;
-uniform float uStreak;
-uniform float uTopBoost;
-uniform float uRim;
-uniform float uOverWaxBoost;
-varying float vOverWax;
-varying float vHot;
-varying float vLen;
-varying float vBokeh;
-void main() {
-  // Quad coords -> ember coords: x along the motion (head at 0, tail towards -), y across.
-  vec2 uv = vec2(vUv.x * vLen - (vLen - 1.0), vUv.y);
-  if (uStreak > 0.5) {
-    // Streak spark: a thin, hot yellow-orange line (a motion-blurred spark) inside a red glow,
-    // mostly adding light; rounded ends, a little thinner and dimmer towards the tail.
-    float segL = 2.0 * vLen - 2.0;
-    float sx = clamp(uv.x, -segL, 0.0);
-    float ds = length(vec2(uv.x - sx, uv.y));
-    if (ds >= 1.0) discard;
-    float along = segL > 0.0 ? -sx / segL : 0.0;
-    float taper = mix(1.0, 0.6, along);
-    float w = 0.17 * taper;
-    float sCore = 1.0 - smoothstep(w * 0.55, w, ds);
-    float se = 1.0 - ds * ds;
-    float sGlow = exp(-ds * ds * 6.0) * se * se * taper;
-    vec3 boost = (1.0 + uOverWaxBoost * vOverWax) * mix(vec3(1.0), vec3(1.0, 0.66, 0.48), vOverWax);
-    vec3 line = mix(vColor, vec3(1.0, 0.62, 0.26), 0.25) * 0.9 * mix(1.0, 0.6 * uHotCore, vHot) * boost;
-    vec3 halo = vColor * vec3(1.0, 0.3, 0.22) * 0.85 * mix(1.0, uHotGlow, vHot) * (1.0 + 0.8 * uOverWaxBoost * vOverWax);
-    vec3 sCol = halo * sGlow + line * sCore;
-    float ring = smoothstep(w, w * 1.6, ds) * (1.0 - smoothstep(w * 1.6, w * 4.0, ds));
-    float sCover = sCore * 0.35 + ring * uSeparation * max(vOverWax, vTop * uTopBoost);
-    gl_FragColor = vec4(sCol * (vBright * uIntensity), min(sCover, 1.0) * min(1.0, vBright * 1.4));
-    return;
-  }
-  float d2 = dot(uv, uv);
-  float tailLen = 2.0 * vLen - 2.0;
-  // Tail: a thin streak behind the head, fading out towards its end.
-  float tail = 0.0;
-  if (tailLen > 0.01 && uv.x < 0.0) {
-    float a = clamp(-uv.x / tailLen, 0.0, 1.0);
-    float w = mix(0.42, 0.12, a);
-    tail = exp(-(uv.y * uv.y) / (w * w)) * (1.0 - a) * (1.0 - a);
-  }
-  if (d2 >= 1.0 && tail <= 0.002) discard;
-  d2 = min(d2, 1.0);
-  // Soft glow fading smoothly to nothing at the quad's edge.
-  float soft = (vGrow - 1.0) / 0.62;
-  float gk = mix(3.0, 2.6, soft) / max(vWaver, 0.5);
-  float e = 1.0 - d2;
-  float glow = exp(-d2 * gk) * e * e;
-  // Core: a small disc or ellipse (same area) with a short, crisp edge.
-  float cr = mix(0.18, 0.15, vSoft) * vGrow;
-  vec2 q = vec2(vForm.y * uv.x + vForm.z * uv.y, -vForm.z * uv.x + vForm.y * uv.y);
-  float ra = sqrt(max(vForm.x, 1.0));
-  float d = length(vec2(q.x / ra, q.y * ra));
-  float core = 1.0 - smoothstep(cr * 0.75, cr, d);
-  // Bokeh: the core melts into a flat, soft-edged disc with a faint brighter rim.
-  float disc = (1.0 - smoothstep(0.62, 0.95, sqrt(d2))) * (0.75 + 0.25 * smoothstep(0.3, 0.85, sqrt(d2)));
-  core = mix(core, 0.0, vBokeh);
-  glow = mix(glow, disc * 1.25, vBokeh);
-  // Hot ones: much brighter core (well over the bloom threshold, a bright red-orange halo)
-  // and a stronger glow; green kept a little lower so tone mapping does not turn them white.
-  vec3 coreCol = vColor * mix(vec3(1.0, 1.08, 1.0), vec3(1.0, 0.92, 0.85), vHot) * mix(1.0, uHotCore, vHot) * (1.0 + uOverWaxBoost * vOverWax * (1.0 - vHot))
-    // Keep the boosted core red-orange (tone mapping would push it towards yellow-white).
-    * mix(vec3(1.0), vec3(1.0, 0.66, 0.48), vOverWax);
-  vec3 col = vColor * 0.42 * glow * mix(1.0, uHotGlow, vHot) * (1.0 + 0.8 * uOverWaxBoost * vOverWax) + coreCol * core + vColor * 0.55 * tail;
-  // The core fully hides the paper behind it, and a faint dark rim just outside it sets it
-  // off from bright paper (a little stronger in the top view).
-  float rim = smoothstep(cr * 0.8, cr, d) * (1.0 - smoothstep(cr, cr * 1.7, d));
-  rim *= (1.0 - vBokeh) * uRim;
-  // In front of a lit candle (vOverWax): a soft, slightly darker ring round the core sets the
-  // ember off from the bright wax, and the glow only adds light on top. Elsewhere unchanged.
-  float halo = smoothstep(cr * 0.7, cr, d) * (1.0 - smoothstep(cr, cr * 3.2, d)) * (1.0 - vBokeh);
-  // Seen from above the embers sit over bright, candle-lit paper: the same soft dark ring
-  // (but no brighter core, which would turn them pale yellow) sets them off from it.
-  float sep = max(vOverWax, vTop * uTopBoost);
-  float cover = core + glow * mix(0.18, 0.0, sep) + rim * (0.22 + 0.16 * vTop) + halo * uSeparation * sep + tail * 0.12;
-  gl_FragColor = vec4(col * (vBright * uIntensity), min(cover, 1.0) * min(1.0, vBright * 1.4));
-}
-`;
 
 interface CandleShadowUniforms {
   [name: string]: THREE.IUniform;

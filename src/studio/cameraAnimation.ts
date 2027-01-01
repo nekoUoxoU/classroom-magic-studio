@@ -5,6 +5,7 @@ import {
 import { CANDLE_COUNT } from './candles';
 import { clamp, computeCameraPoseForMode } from './presets';
 import { sanitizeRouteScene, type RouteScene } from './routeScene';
+import { sparksFrom, type SparkSettings } from './sparkSettings';
 import type { CameraPose } from './types';
 
 /**
@@ -72,6 +73,8 @@ export interface AnimationCue {
   id: string;
   time: number;
   kind: CueKind;
+  /** magicFlash: settings of this one burst. Missing = those of the magic tab. */
+  sparks?: SparkSettings;
 }
 
 /** 'auto' picks what the first cue needs (first cue lights the candles -> start unlit). */
@@ -621,7 +624,7 @@ export function sampleCamera(animation: CameraAnimation, time: number): CameraSa
 export type CueAction =
   | { type: 'candle'; index: number; lit: boolean }
   | { type: 'magicBurn'; action: 'appear' | 'disappear' }
-  | { type: 'magicFlash' }
+  | { type: 'magicFlash'; sparks?: SparkSettings }
   | { type: 'thunder' }
   | { type: 'ceiling'; on: boolean };
 
@@ -674,7 +677,7 @@ export function expandCue(cue: AnimationCue, candles: CandleSequenceSettings): T
     case 'magicDisappear':
       return one({ type: 'magicBurn', action: 'disappear' });
     case 'magicFlash':
-      return one({ type: 'magicFlash' });
+      return one({ type: 'magicFlash', ...(cue.sparks && { sparks: cue.sparks }) });
     case 'thunder':
       return one({ type: 'thunder' });
     case 'ceilingOn':
@@ -1062,7 +1065,12 @@ export function sanitizeAnimation(raw: unknown): CameraAnimation | null {
       })),
     cues: records(r.cues)
       .filter((c) => isNum(c.time) && CUE_KINDS.includes(c.kind as CueKind))
-      .map((c) => ({ id: id(c, 'cue'), time: c.time as number, kind: c.kind as CueKind })),
+      .map((c) => ({
+        id: id(c, 'cue'),
+        time: c.time as number,
+        kind: c.kind as CueKind,
+        ...(c.kind === 'magicFlash' && sparksFrom(c.sparks)),
+      })),
     start: {
       candles: choice(start.candles),
       circle: choice(start.circle),
