@@ -43,6 +43,7 @@ export class MistPass extends Pass {
   private readonly uniforms = {
     ...shared,
     ...effectUniforms,
+    uThick: { value: 1 },
     uDepth: { value: null as THREE.Texture | null },
     uNoise: { value: softNoise() },
     uToWorld: { value: new THREE.Matrix4() },
@@ -59,7 +60,7 @@ export class MistPass extends Pass {
       fragmentShader: /* glsl */ `
         uniform float uTime; uniform vec3 uSunDir;
         uniform sampler2D uDepth; uniform sampler2D uNoise;
-        uniform mat4 uToWorld; uniform vec3 uEye; uniform vec3 uColour; uniform vec3 uSunny;
+        uniform mat4 uToWorld; uniform vec3 uEye; uniform vec3 uColour; uniform vec3 uSunny; uniform float uThick;
         varying vec2 vUv;
         ${EFFECTS_GLSL}
         // The hillside as in layout.ts, without its bumps.
@@ -97,7 +98,7 @@ export class MistPass extends Pass {
             vec3 p = uEye + ray * t;
             float d = density(p) * smoothstep(0.3, 2.2, t);
             if (d < 0.002) continue;
-            float a = 1.0 - exp(-d * step_ * 0.42);
+            float a = 1.0 - exp(-d * step_ * 0.42 * uThick);
             vec3 c = blueShade(uColour, vec3(0.5, 1.0, 1.9), 2.0) + uSunny * sunThrough(p) * (0.5 + 1.5 * towards) + lampLight(p, vec3(0.0)) * 0.2;
             light += clear * a * c;
             clear *= 1.0 - a;
@@ -119,10 +120,12 @@ export class MistPass extends Pass {
       fragmentShader: /* glsl */ `
         uniform sampler2D uMist; uniform vec2 uTexel; varying vec2 vUv;
         void main() {
-          vec4 c = texture2D(uMist, vUv) * 0.25;
-          for (int i = 0; i < 4; i++) {
-            float a = float(i) * 1.5708 + 0.5;
-            c += texture2D(uMist, vUv + vec2(cos(a), sin(a)) * uTexel * 1.4) * 0.1875;
+          vec4 c = texture2D(uMist, vUv) * 0.12;
+          // Two rings smooth out the grain that the few steps leave, most seen in thick mist.
+          for (int i = 0; i < 12; i++) {
+            bool wide = i >= 4;
+            float a = wide ? float(i) * 0.7854 + 0.2 : float(i) * 1.5708 + 0.5;
+            c += texture2D(uMist, vUv + vec2(cos(a), sin(a)) * uTexel * (wide ? 3.1 : 1.5)) * (wide ? 0.06 : 0.1);
           }
           gl_FragColor = c;
         }`,
@@ -132,6 +135,11 @@ export class MistPass extends Pass {
   constructor(private readonly camera: THREE.PerspectiveCamera) {
     super();
     this.needsSwap = false;
+  }
+
+  /** 0..1: none, the usual at a half, and so thick at 1 that the steps sink in it. */
+  setThickness(share: number): void {
+    this.uniforms.uThick.value = (share * 2) ** 1.8;
   }
 
   setMood(mood: Mood): void {

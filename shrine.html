@@ -91,6 +91,11 @@
       }
       :is(#cinema-panel, #effects-panel) label { display: grid; grid-template-columns: 7.5em 1fr 3em; align-items: center; min-height: 36px; }
       :is(#cinema-panel, #effects-panel) label.switch { grid-template-columns: 1fr auto; }
+      /* On a low screen a panel scrolls, over the stick and the buttons. */
+      #tools { z-index: 1; }
+      #cinema-panel, #effects-panel, #help-panel { max-height: max(120px, calc(100cqh - 132px)); overflow-y: auto; }
+      #effects-panel .part { padding-left: 1.4em; }
+      #effects-panel label:has(input:disabled) { opacity: 0.5; }
       :is(#cinema-panel, #effects-panel) input { accent-color: #dcebac; margin: 0; min-width: 0; }
       :is(#cinema-panel, #effects-panel) input[type='checkbox'] { width: 20px; height: 20px; }
       #cinema-panel output { text-align: right; font-variant-numeric: tabular-nums; }
@@ -139,10 +144,12 @@
         <div id="effects-panel" hidden>
           <label class="switch">石灯籠の灯り<input type="checkbox" name="lanterns" /></label>
           <label class="switch">地を這う霧<input type="checkbox" name="mist" /></label>
+          <label class="part">霧の濃さ<input type="range" name="mistiness" min="0" max="100" /><output></output></label>
           <label class="switch">雲間の光<input type="checkbox" name="clouds" /></label>
           <label class="switch">雨上がり<input type="checkbox" name="rain" /></label>
+          <label class="switch part">落ちる雨粒<input type="checkbox" name="drops" /></label>
           <label class="switch">青みフィルター<input type="checkbox" name="blue" /></label>
-          <label>青みの強さ<input type="range" name="blueness" min="0" max="100" /><output></output></label>
+          <label class="part">青みの強さ<input type="range" name="blueness" min="0" max="100" /><output></output></label>
         </div>
         <div id="cinema-panel" hidden>
           <label class="switch">シネマカメラを使う<input type="checkbox" name="enabled" /></label>
