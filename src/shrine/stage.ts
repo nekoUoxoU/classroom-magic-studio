@@ -2,6 +2,7 @@ import type { FocusReading } from '../studio/cinemaFocus';
 import type { CameraSample } from '../studio/cameraAnimation';
 import type { Sky } from './clouds';
 import type { Vec3 } from './layout';
+import type { Look } from './look';
 
 /** What the camera film (loaded only when it is opened) may do with the running scene. */
 export interface Stage {
@@ -13,9 +14,11 @@ export interface Stage {
   readFocus(eye: Vec3, target: Vec3): FocusReading;
   /** Shape of the picture (width / height); null fills the space there is. */
   shape(aspect: number | null): void;
-  /** The switch 「雲間の光」, which the cloud changes of a film need. */
-  cloudsOn(): boolean;
-  turnCloudsOn(): void;
+  /** Time of day, effects and cinema camera as they are now (a copy), and how to set them. */
+  look(): Look;
+  setLook(look: Look): void;
+  /** The visitor or `setLook` changed the look. */
+  onLook: (() => void) | null;
   /** Called before every picture. */
   onFrame: ((dt: number) => void) | null;
   /** The visitor takes hold of the view. */

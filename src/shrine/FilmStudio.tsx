@@ -31,6 +31,8 @@ import {
 import { CLOUD_CHANGE_MAX_SEC, CLOUD_LABELS, addCloud, cloudsOf, newCloud, skyAt, type CloudCue, type CloudKind } from './clouds';
 import { Film } from './film';
 import { climbRoute, descendRoute } from './routes';
+import { LookSection } from './LookSection';
+import { lookOf, sameLook, withLook, type Look } from './look';
 import type { Stage } from './stage';
 import { useShrineRoutes } from './useShrineRoutes';
 import '../index.css';
@@ -44,6 +46,28 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
   const [notice, setNotice] = useState('');
   const store = useShrineRoutes(useCallback(() => setNotice('ブラウザに保存できませんでした。ページを閉じるとルートが消えます。'), []));
   const { current: animation, animations, selected, setSelected, update } = store;
+
+  const [look, setLook] = useState(stage.look);
+  useEffect(() => {
+    stage.onLook = () => setLook(stage.look());
+    return () => {
+      stage.onLook = null;
+    };
+  }, [stage]);
+  const saved = lookOf(animation);
+  /** The look that the last call-up replaced. */
+  const [replaced, setReplaced] = useState<Look | null>(null);
+  const callUp = (wanted: Look | null) => {
+    if (!wanted || sameLook(wanted, stage.look())) return;
+    setReplaced(stage.look());
+    stage.setLook(wanted);
+  };
+  /** Opening a route brings its look along, as in the classroom. */
+  const open = (id: string) => {
+    store.select(id);
+    const route = animations.find((a) => a.id === id);
+    if (route) callUp(lookOf(route));
+  };
   const [film] = useState(() => new Film(stage));
   useEffect(() => () => film.close(), [film]);
   useEffect(() => film.setAnimation(animation), [film, animation]);
@@ -101,18 +125,13 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
     update((a) => ({ ...a, zooms: [...a.zooms, zoom] }), true);
     setSelected({ track: 'zoom', id: zoom.id });
   };
-  const [cloudsOn, setCloudsOn] = useState(stage.cloudsOn());
-  useEffect(() => {
-    const look = () => setCloudsOn(stage.cloudsOn());
-    window.addEventListener('input', look);
-    return () => window.removeEventListener('input', look);
-  }, [stage]);
   const clouds = cloudsOf(animation);
+  const turnCloudsOn = () => look.effects.clouds || stage.setLook({ ...look, effects: { ...look.effects, clouds: true } });
   const placeCloud = (kind: CloudKind) => {
     const cloud = newCloud(kind, film.status().time);
     update((a) => addCloud(a, cloud), true);
     setSelected({ track: 'cue', id: cloud.id });
-    stage.turnCloudsOn();
+    turnCloudsOn();
   };
   const editCloud = (id: string, change: Partial<Omit<CloudCue, 'kind'>>) =>
     update((a) => ({ ...a, cues: a.cues.map((c) => (c.id === id ? { ...c, ...change } : c)) }));
@@ -148,7 +167,7 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
           </div>
           {notice && <p role="status" className="text-[11px] text-rose-300">{notice}</p>}
           <div className="flex gap-1.5">
-            <select aria-label="編集するルート" value={animation.id} onChange={(e) => store.select(e.target.value)} className={SELECT}>
+            <select aria-label="編集するルート" value={animation.id} onChange={(e) => open(e.target.value)} className={SELECT}>
               {animations.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}（{a.duration.toFixed(1)}秒）
@@ -194,6 +213,24 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
             <NumberField label="全体の長さ" unit="秒" value={animation.duration} min={ANIMATION_MIN_SEC} max={ANIMATION_MAX_SEC} onCommit={(duration) => update((a) => ({ ...a, duration }))} />
           </div>
         </div>
+
+        <LookSection
+          saved={saved}
+          same={saved !== null && sameLook(saved, look)}
+          onSave={() => {
+            update((a) => withLook(a, stage.look()), true);
+            setReplaced(null);
+          }}
+          onApply={() => callUp(saved)}
+          onRemove={() => update((a) => withLook(a, null), true)}
+          onRevert={
+            replaced &&
+            (() => {
+              stage.setLook(replaced);
+              setReplaced(null);
+            })
+          }
+        />
 
         <div className="space-y-2 border-t border-white/10 pt-3">
           <h3 className="text-xs font-semibold">カメラの通過点</h3>
@@ -296,8 +333,8 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
               ? '今は雲が自動で流れています。再生位置を決めて下のボタンを押すと、その時刻に明るさが変わります。'
               : `最初は${clouds[0].kind === 'cloudDark' ? '明るい' : '暗い'}状態から始まります。すべて削除すると、自動に戻ります。`}
           </p>
-          {clouds.length > 0 && !cloudsOn && (
-            <button type="button" className={`${SMALL_BUTTON} w-full border-amber-300/60 text-amber-200`} onClick={stage.turnCloudsOn}>
+          {clouds.length > 0 && !look.effects.clouds && (
+            <button type="button" className={`${SMALL_BUTTON} w-full border-amber-300/60 text-amber-200`} onClick={turnCloudsOn}>
               「雲間の光」がOFFです。押すとONになります
             </button>
           )}
@@ -339,7 +376,7 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
           </div>
         </div>
 
-        <p className="text-[11px] leading-relaxed text-zinc-400">時間帯とシネマカメラは、画面のボタンで選んだものがそのまま録画に入ります。</p>
+        <p className="text-[11px] leading-relaxed text-zinc-400">時間帯・演出・シネマカメラは、画面のボタンで選んだものがそのまま録画に入ります。</p>
         <RecordSection
           name={animation.name}
           durationSec={animation.duration}

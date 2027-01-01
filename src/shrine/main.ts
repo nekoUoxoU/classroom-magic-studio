@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Backdrop, NearLeaves, buildMotes } from './atmosphere';
-import { effectUniforms, effectsFrom, type Effects } from './effects';
+import { EFFECTS_START, effectUniforms, effectsFrom, type Effects } from './effects';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -8,7 +8,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { buildForest } from './forest';
 import { HOME, fovFor } from './layout';
 import { readFocus } from './focus';
-import { CINEMA_START, GradePass, LensPass, cinemaFrom } from './lens';
+import { CINEMA_START, cinemaFrom } from './cinema';
+import { GradePass, LensPass } from './lens';
+import { lookFrom } from './look';
 import { setMood, shared } from './materials';
 import { MistPass } from './mist';
 import type { Moment, Stage } from './stage';
@@ -50,7 +52,7 @@ function panelButton(button: HTMLElement, panel: HTMLElement): void {
 }
 
 /** The cinema camera's switch and sliders. Off at first on phones, where it costs too much. */
-function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void } {
+function cinemaControls(phone: boolean, onChange: () => void): { cinema: CinemaCamera; set: (change: Partial<CinemaCamera>) => void } {
   const start = { ...CINEMA_START, enabled: !phone };
   let saved: unknown = null;
   try {
@@ -58,7 +60,7 @@ function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void 
   } catch {
     // Unreadable: starts afresh.
   }
-  const cinema: CinemaCamera & { onChange?: () => void } = cinemaFrom(saved, start);
+  const cinema = cinemaFrom(saved, start);
   const panel = byId('cinema-panel');
   panelButton(byId('cinema'), panel);
   const fields = [...panel.querySelectorAll('input')];
@@ -74,28 +76,28 @@ function cinemaControls(phone: boolean): CinemaCamera & { onChange?: () => void 
       if (key !== 'enabled') field.disabled = !cinema.enabled;
     }
   };
-  panel.addEventListener('input', (e) => {
-    const field = e.target as HTMLInputElement;
-    const change =
-      field.name === 'focus' ? { focus: field.checked ? 'center' : 'auto' } : { [field.name]: field.type === 'checkbox' ? field.checked : Number(field.value) / 100 };
+  const set = (change: Partial<CinemaCamera>) => {
     Object.assign(cinema, change);
     show();
-    cinema.onChange?.();
+    onChange();
     try {
-      const { enabled, blur, glow, grain, focus } = cinema;
-      window.localStorage.setItem(CINEMA_KEY, JSON.stringify({ enabled, blur, glow, grain, focus }));
+      window.localStorage.setItem(CINEMA_KEY, JSON.stringify(cinema));
     } catch {
       // Works all the same, it is just not remembered.
     }
+  };
+  panel.addEventListener('input', (e) => {
+    const field = e.target as HTMLInputElement;
+    set(field.name === 'focus' ? { focus: field.checked ? 'center' : 'auto' } : { [field.name]: field.type === 'checkbox' ? field.checked : Number(field.value) / 100 });
   });
   show();
-  return cinema;
+  return { cinema, set };
 }
 
 const EFFECTS_KEY = 'kofune-shrine-effects';
 
 /** The switches under 「演出」. */
-function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): Effects {
+function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): { effects: Effects; set: (change: Partial<Effects>) => void } {
   let saved: unknown = null;
   try {
     saved = JSON.parse(window.localStorage.getItem(EFFECTS_KEY) ?? 'null');
@@ -103,34 +105,40 @@ function effectSwitches(phone: boolean, onChange: (effects: Effects) => void): E
     // Unreadable: starts afresh.
   }
   // Mist costs the most: phones start without it.
-  const effects = effectsFrom(saved, { lanterns: true, mist: !phone, mistiness: 0.5, clouds: true, rain: false, drops: true, blue: true, blueness: 0.7 });
+  const effects = effectsFrom(saved, { ...EFFECTS_START, mist: !phone });
   const panel = byId('effects-panel');
   panelButton(byId('effects'), panel);
-  for (const field of panel.querySelectorAll('input')) {
-    const key = field.name as keyof Effects;
-    const show = () => {
+  const fields = [...panel.querySelectorAll('input')];
+  const show = () => {
+    for (const field of fields) {
+      const key = field.name as keyof Effects;
+      const value = effects[key];
+      if (typeof value === 'number') {
+        field.value = String(Math.round(value * 100));
+        field.nextElementSibling!.textContent = `${field.value}%`;
+      } else field.checked = value;
       // These belong to the switch above them.
       if (key === 'drops') field.disabled = !effects.rain;
       if (key === 'mistiness') field.disabled = !effects.mist;
       if (key === 'blueness') field.disabled = !effects.blue;
-      if (key === 'mistiness' || key === 'blueness') field.nextElementSibling!.textContent = `${field.value}%`;
-    };
-    if (key === 'mistiness' || key === 'blueness') field.value = String(Math.round(effects[key] * 100));
-    else field.checked = effects[key];
+    }
+  };
+  const set = (change: Partial<Effects>) => {
+    Object.assign(effects, change);
     show();
-    panel.addEventListener('input', show);
-    field.addEventListener('input', () => {
-      if (key === 'mistiness' || key === 'blueness') effects[key] = Number(field.value) / 100;
-      else effects[key] = field.checked;
-      onChange(effects);
-      try {
-        window.localStorage.setItem(EFFECTS_KEY, JSON.stringify(effects));
-      } catch {
-        // Works all the same, it is just not remembered.
-      }
-    });
-  }
-  return effects;
+    onChange(effects);
+    try {
+      window.localStorage.setItem(EFFECTS_KEY, JSON.stringify(effects));
+    } catch {
+      // Works all the same, it is just not remembered.
+    }
+  };
+  panel.addEventListener('input', (e) => {
+    const field = e.target as HTMLInputElement;
+    set({ [field.name]: field.type === 'checkbox' ? field.checked : Number(field.value) / 100 });
+  });
+  show();
+  return { effects, set };
 }
 
 const TIME_KEY = 'kofune-shrine-time';
@@ -198,7 +206,10 @@ function start(): void {
   composer.addPass(new OutputPass());
   const grade = new GradePass();
   composer.addPass(grade);
-  const cinema = cinemaControls(phone);
+  const { cinema, set: setCinema } = cinemaControls(phone, () => {
+    stage.onLens?.();
+    stage.onLook?.();
+  });
   const liveFocus = new LiveFocus();
 
   const surroundings = new THREE.PMREMGenerator(renderer);
@@ -217,7 +228,10 @@ function start(): void {
     if (lanternShadows !== effects.lanterns) renderer.shadowMap.needsUpdate = true;
     lanternShadows = effects.lanterns;
   };
-  const effects = effectSwitches(phone, showEffects);
+  const { effects, set: setEffects } = effectSwitches(phone, (next) => {
+    showEffects(next);
+    stage.onLook?.();
+  });
   const showTime = (id: TimeId) => {
     const mood = TIMES[id];
     setMood(mood);
@@ -254,6 +268,14 @@ function start(): void {
     for (const other of TIME_ORDER) timeButtons[other].setAttribute('aria-pressed', String(other === id));
   };
   let time = timeFrom(new URLSearchParams(window.location.search).get('time')) ?? savedTime() ?? 'day';
+  const setTime = (id: TimeId) => {
+    time = id;
+    try {
+      window.localStorage.setItem(TIME_KEY, id);
+    } catch {
+      // Private mode: works all the same, it is just not remembered.
+    }
+  };
   const timeButtons = {} as Record<TimeId, HTMLButtonElement>;
   let fading = 0;
   for (const id of TIME_ORDER) {
@@ -262,12 +284,8 @@ function start(): void {
     button.textContent = TIMES[id].label;
     button.addEventListener('click', () => {
       if (id === time) return;
-      time = id;
-      try {
-        window.localStorage.setItem(TIME_KEY, id);
-      } catch {
-        // Private mode: works all the same, it is just not remembered.
-      }
+      setTime(id);
+      stage.onLook?.();
       // The light changes while the picture is dark for a moment.
       view.classList.add('changing');
       window.clearTimeout(fading);
@@ -381,10 +399,19 @@ function start(): void {
       view.classList.toggle('framed', aspect !== null);
       view.style.setProperty('--aspect', String(aspect ?? 1));
     },
-    cloudsOn: () => effects.clouds,
-    turnCloudsOn: () => {
-      if (!effects.clouds) byId('effects-panel').querySelector<HTMLInputElement>('input[name=clouds]')!.click();
+    look: () => lookFrom({ time, effects, cinema })!,
+    setLook: (look) => {
+      if (look.time !== time) {
+        // At once, so that a recording started right after has the right light.
+        window.clearTimeout(fading);
+        view.classList.remove('changing');
+        setTime(look.time);
+        showTime(time);
+      }
+      setEffects(look.effects);
+      setCinema(look.cinema);
     },
+    onLook: null,
     onFrame: null,
     onGrab: null,
     onLens: null,
@@ -400,7 +427,6 @@ function start(): void {
       resize();
     },
   };
-  cinema.onChange = () => stage.onLens?.();
 
   const draw = (dt: number) => {
     const p = camera.position;

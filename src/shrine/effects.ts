@@ -16,6 +16,17 @@ export interface Effects {
   blueness: number;
 }
 
+export const EFFECTS_START: Effects = {
+  lanterns: true,
+  mist: true,
+  mistiness: 0.5,
+  clouds: true,
+  rain: false,
+  drops: true,
+  blue: true,
+  blueness: 0.7,
+};
+
 export function effectsFrom(raw: unknown, start: Effects): Effects {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const read = (key: Exclude<keyof Effects, 'blueness' | 'mistiness'>) => (typeof r[key] === 'boolean' ? (r[key] as boolean) : start[key]);
