@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>小舟町 — 山奥の祠</title>
+    <meta name="description" content="小舟町の山奥、石段の先にある小さな祠を歩いて見られる3Dの景色です。" />
+    <style>html,body{background:#14263a;height:100%;margin:0;overflow:hidden}body{color:#eef3ea;font:13px/1.5 Noto Sans JP,Hiragino Sans,Yu Gothic UI,sans-serif}#stage{place-items:center;display:grid;position:fixed;inset:0;container-type:size}#view{width:100cqw;height:100cqh}#view.framed{width:min(100cqw, 100cqh * var(--aspect));height:min(100cqh, 100cqw / var(--aspect))}body.film #stage{background:#0b0d10;bottom:188px;right:340px}.film-dock{height:188px;position:fixed;bottom:0;left:0;right:340px}.film-dock [aria-label=キーで演出を打ち込む]{display:none}.film-dock .w-14>:last-child{font-size:0}.film-dock .w-14>:last-child:after{content:"雲の光";font-size:11px}.film-panel{background:#12151c;border-left:1px solid #ffffff1a;width:340px;padding:14px;position:fixed;top:0;bottom:0;right:0;overflow-y:auto}body.film #reset,body.film #save,body.film #help,body.film #help-panel{display:none}@media (width<=820px){body.film #stage{bottom:calc(188px + 34dvh);right:0}.film-dock{bottom:34dvh;right:0}.film-panel{width:auto;height:34dvh;padding-bottom:calc(14px + env(safe-area-inset-bottom));border:0;border-top:1px solid #ffffff1a;top:auto;left:0}.film-panel button,.film-panel select,.film-panel input{min-height:40px}.film-panel select,.film-panel input{font-size:16px}}#view canvas{touch-action:none;cursor:grab;outline:none;width:100%;height:100%;display:block}#view canvas:active{cursor:grabbing}#view{transition:opacity .3s}#view.changing{opacity:0}#times{left:50%;bottom:calc(12px + env(safe-area-inset-bottom));background:#0e1c2bd9;border:1px solid #ffffff2e;border-radius:6px;display:flex;position:absolute;overflow:hidden;translate:-50%}#times button{min-width:60px;min-height:44px;color:inherit;font:inherit;white-space:nowrap;cursor:pointer;background:0 0;border:0;padding:0 12px}#times button:hover{background:#1b3245}#times button[aria-pressed=true]{color:#14263a;background:#dcebac;font-weight:600}#times button:focus-visible{outline-offset:-4px;outline:2px solid #dcebac}#times button[aria-pressed=true]:focus-visible{outline-color:#14263a}@media (prefers-reduced-motion:reduce){#view{transition:none}}#tools{top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));pointer-events:none;flex-wrap:wrap;justify-content:flex-end;gap:8px;display:flex;position:absolute;left:12px}#tools button{white-space:nowrap;min-height:44px;color:inherit;font:inherit;cursor:pointer;background:#0e1c2bd9;border:1px solid #ffffff2e;border-radius:6px;padding:0 14px}#tools>*{pointer-events:auto}#tools button[aria-pressed=true],#tools button[aria-expanded=true]{border-color:#dcebac}:is(#cinema-panel,#effects-panel){box-sizing:border-box;background:#0e1c2bee;border:1px solid #ffffff2e;border-radius:6px;order:9;gap:4px;width:min(300px,100%);margin-left:max(0px,100% - 300px);padding:10px 14px;display:grid}#cinema-panel[hidden],#effects-panel[hidden],#help-panel[hidden]{display:none}#help-panel{box-sizing:border-box;background:#0e1c2bee;border:1px solid #ffffff2e;border-radius:6px;order:9;width:min(420px,100%);margin-left:max(0px,100% - 420px);padding:12px 16px}#help-panel dl{grid-template-columns:max-content 1fr;gap:6px 14px;margin:0;display:grid}#help-panel dt{font-weight:600}#help-panel dd{margin:0}.for-touch{display:none!important}#stick,#lift{bottom:calc(72px + env(safe-area-inset-bottom));touch-action:none;-webkit-user-select:none;user-select:none;display:none;position:absolute}#stick{left:calc(16px + env(safe-area-inset-left));box-sizing:border-box;background:#0e1c2b80;border:1px solid #ffffff4d;border-radius:50%;place-items:center;width:116px;height:116px}#stick span{pointer-events:none;background:#eef3eacc;border-radius:50%;width:48px;height:48px}#lift{right:calc(16px + env(safe-area-inset-right));flex-direction:column;gap:10px}#lift button{width:56px;height:53px;color:inherit;font:inherit;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:#0e1c2b99;border:1px solid #ffffff4d;border-radius:6px;font-size:15px}#lift button:active{color:#14263a;background:#dcebac}@media (pointer:coarse){.for-touch{display:grid!important}.for-mouse{display:none!important}#stick{display:grid}#lift{display:flex}#view{-webkit-user-select:none;user-select:none}}:is(#cinema-panel,#effects-panel) label{grid-template-columns:7.5em 1fr 3em;align-items:center;min-height:36px;display:grid}:is(#cinema-panel,#effects-panel) label.switch{grid-template-columns:1fr auto}#tools{z-index:1}#cinema-panel,#effects-panel,#help-panel{max-height:max(120px,100cqh - 132px);overflow-y:auto}#effects-panel .part{padding-left:1.4em}#effects-panel label:has(input:disabled){opacity:.5}:is(#cinema-panel,#effects-panel) input{accent-color:#dcebac;min-width:0;margin:0}:is(#cinema-panel,#effects-panel) input[type=checkbox]{width:20px;height:20px}#cinema-panel output{text-align:right;font-variant-numeric:tabular-nums}#tools button:hover{background:#1b3245}#tools button:focus-visible{outline-offset:2px;outline:2px solid #dcebac}#hint{left:50%;bottom:calc(68px + env(safe-area-inset-bottom));pointer-events:none;background:#0e1c2bd9;border-radius:6px;width:max-content;max-width:88vw;padding:6px 12px;transition:opacity .6s;position:absolute;translate:-50%}#hint.gone{opacity:0}@media (pointer:coarse){#hint{bottom:calc(200px + env(safe-area-inset-bottom))}}@media (width<=480px){#tools button{padding:0 9px}}</style>
+    <script type="module" crossorigin src="/classroom-magic-studio/main/assets/shrine-I_k8psy1.js"></script>
+    <link rel="modulepreload" crossorigin href="/classroom-magic-studio/main/assets/DepthOfFieldPass-BfTaS4Ou.js">
+  </head>
+  <body>
+    <div id="stage">
+      <div id="view"></div>
+      <div id="tools">
+        <button type="button" id="reset">最初の構図</button>
+        <button type="button" id="save">静止画を保存</button>
+        <button type="button" id="cinema" aria-expanded="false" aria-controls="cinema-panel">シネマカメラ</button>
+        <button type="button" id="effects" aria-expanded="false" aria-controls="effects-panel">演出</button>
+        <button type="button" id="film" aria-pressed="false">カメラ動画</button>
+        <button type="button" id="fly" aria-pressed="false">飛ぶ</button>
+        <button type="button" id="help" aria-expanded="false" aria-controls="help-panel">操作方法</button>
+        <div id="help-panel" hidden>
+          <dl class="for-mouse">
+            <dt>W A S D・矢印</dt><dd>移動（Shift を押している間は加速）</dd>
+            <dt>ドラッグ</dt><dd>見回す</dd>
+            <dt>右クリック</dt><dd>視点を固定し、マウスを動かすだけで見回す（Esc で解除）</dd>
+            <dt>ホイール</dt><dd>飛ぶ時は上下移動、歩く時はズーム</dd>
+            <dt>E / Q</dt><dd>上と下（飛ぶ時）</dd>
+            <dt>F</dt><dd>歩く・飛ぶの切り替え</dd>
+            <dt>ダブルクリック</dt><dd>その場所へ近づく</dd>
+          </dl>
+          <dl class="for-touch">
+            <dt>スティック</dt><dd>移動</dd>
+            <dt>「上」「下」</dt><dd>昇り降り（飛び始めます）</dd>
+            <dt>指でなぞる</dt><dd>見回す</dd>
+            <dt>2本指</dt><dd>ズーム</dd>
+            <dt>ダブルタップ</dt><dd>その場所へ近づく</dd>
+            <dt>「飛ぶ」</dt><dd>もう一度押すと歩きに戻る</dd>
+          </dl>
+        </div>
+        <div id="effects-panel" hidden>
+          <label class="switch">石灯籠の灯り<input type="checkbox" name="lanterns" /></label>
+          <label class="switch">地を這う霧<input type="checkbox" name="mist" /></label>
+          <label class="part">霧の濃さ<input type="range" name="mistiness" min="0" max="100" /><output></output></label>
+          <label class="switch">雲間の光<input type="checkbox" name="clouds" /></label>
+          <label class="switch">雨上がり<input type="checkbox" name="rain" /></label>
+          <label class="switch part">落ちる雨粒<input type="checkbox" name="drops" /></label>
+          <label class="switch">青みフィルター<input type="checkbox" name="blue" /></label>
+          <label class="part">青みの強さ<input type="range" name="blueness" min="0" max="100" /><output></output></label>
+        </div>
+        <div id="cinema-panel" hidden>
+          <label class="switch">シネマカメラを使う<input type="checkbox" name="enabled" /></label>
+          <label>背景のぼけ<input type="range" name="blur" min="0" max="100" /><output></output></label>
+          <label>光のにじみ<input type="range" name="glow" min="0" max="100" /><output></output></label>
+          <label>フィルムの粒子<input type="range" name="grain" min="0" max="100" /><output></output></label>
+          <label class="switch">ピントを常に画面の中央に合わせる<input type="checkbox" name="focus" /></label>
+        </div>
+      </div>
+      <div id="times" role="group" aria-label="時間帯"></div>
+      <div id="stick" role="group" aria-label="移動のスティック"><span></span></div>
+      <div id="lift"><button type="button" id="up">上</button><button type="button" id="down">下</button></div>
+      <div id="hint" role="status"></div>
+    </div>
+    <div id="studio"></div>
+  </body>
+</html>
