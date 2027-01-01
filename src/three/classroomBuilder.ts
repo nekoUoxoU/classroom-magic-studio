@@ -397,6 +397,8 @@ export function buildClassroomScene(
 
   const lockerTopTrim = new THREE.Mesh(track(new THREE.BoxGeometry(8.26, 0.035, 0.42)), trimWoodMat);
   lockerTopTrim.position.set(0.1, 1.035, halfD - 0.19);
+  lockerTopTrim.castShadow = true;
+  lockerTopTrim.receiveShadow = true;
   lockerCabinet.add(lockerTopTrim);
 
   // Cubby vertical dividers
@@ -404,6 +406,7 @@ export function buildClassroomScene(
   for (let i = 0; i <= 12; i++) {
     const div = new THREE.Mesh(dividerGeo, trimWoodMat);
     div.position.set(-3.9 + i * 0.65, 0.52, halfD - 0.375);
+    div.receiveShadow = true;
     lockerCabinet.add(div);
   }
   root.add(lockerCabinet);
