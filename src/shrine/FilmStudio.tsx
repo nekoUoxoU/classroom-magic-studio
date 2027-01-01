@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowDown, ArrowUp, Camera, Copy, Crosshair, FilePlus2, Merge, Plus, Redo2, Sparkles, Trash2, Undo2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, Cloud, Copy, Crosshair, FilePlus2, Merge, Plus, Redo2, Sparkles, Sun, Trash2, Undo2, X } from 'lucide-react';
 import { CameraAnimationDock } from '../components/CameraAnimationDock';
 import { NumericSlider } from '../components/NumericSlider';
 import { NumberField, SMALL_BUTTON } from '../components/panelControls';
@@ -27,6 +28,7 @@ import {
   type CameraKey,
   type ZoomMove,
 } from '../studio/cameraAnimation';
+import { CLOUD_CHANGE_MAX_SEC, CLOUD_LABELS, addCloud, cloudsOf, newCloud, skyAt, type CloudCue, type CloudKind } from './clouds';
 import { Film } from './film';
 import { climbRoute, descendRoute } from './routes';
 import type { Stage } from './stage';
@@ -99,6 +101,21 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
     update((a) => ({ ...a, zooms: [...a.zooms, zoom] }), true);
     setSelected({ track: 'zoom', id: zoom.id });
   };
+  const [cloudsOn, setCloudsOn] = useState(stage.cloudsOn());
+  useEffect(() => {
+    const look = () => setCloudsOn(stage.cloudsOn());
+    window.addEventListener('input', look);
+    return () => window.removeEventListener('input', look);
+  }, [stage]);
+  const clouds = cloudsOf(animation);
+  const placeCloud = (kind: CloudKind) => {
+    const cloud = newCloud(kind, film.status().time);
+    update((a) => addCloud(a, cloud), true);
+    setSelected({ track: 'cue', id: cloud.id });
+    stage.turnCloudsOn();
+  };
+  const editCloud = (id: string, change: Partial<Omit<CloudCue, 'kind'>>) =>
+    update((a) => ({ ...a, cues: a.cues.map((c) => (c.id === id ? { ...c, ...change } : c)) }));
   const item = (id: string) =>
     `rounded-lg border p-2.5 ${selected?.id === id ? 'border-[#e5a93c]/70 bg-[#e5a93c]/8' : 'border-white/8 bg-[#171b24]'}`;
 
@@ -119,6 +136,7 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
           onToggleKeyCapture={() => {}}
           onClose={onClose}
         />
+        <CloudBand clouds={clouds} duration={animation.duration} />
       </div>
       <aside ref={panel} aria-label="カメラ動画" className="film-panel studio-scroll space-y-5 text-zinc-100">
         <div className="space-y-2">
@@ -271,6 +289,56 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
           </button>
         </div>
 
+        <div className="space-y-2 border-t border-white/10 pt-3">
+          <h3 className="text-xs font-semibold">雲間の光</h3>
+          <p className="text-[11px] leading-relaxed text-zinc-400">
+            {clouds.length === 0
+              ? '今は雲が自動で流れています。再生位置を決めて下のボタンを押すと、その時刻に明るさが変わります。'
+              : `最初は${clouds[0].kind === 'cloudDark' ? '明るい' : '暗い'}状態から始まります。すべて削除すると、自動に戻ります。`}
+          </p>
+          {clouds.length > 0 && !cloudsOn && (
+            <button type="button" className={`${SMALL_BUTTON} w-full border-amber-300/60 text-amber-200`} onClick={stage.turnCloudsOn}>
+              「雲間の光」がOFFです。押すとONになります
+            </button>
+          )}
+          {clouds.map((c) => (
+            <div key={c.id} data-item={c.id} className={`${item(c.id)} space-y-2`}>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title="この瞬間を表示"
+                  onClick={() => {
+                    setSelected({ track: 'cue', id: c.id });
+                    film.seek(c.time);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-semibold cursor-pointer"
+                >
+                  {c.kind === 'cloudDark' ? <Cloud className="h-3.5 w-3.5 shrink-0 text-[#8fa6d8]" aria-hidden="true" /> : <Sun className="h-3.5 w-3.5 shrink-0 text-[#ffe08a]" aria-hidden="true" />}
+                  {CLOUD_LABELS[c.kind]}
+                </button>
+                <NumberField label={`${CLOUD_LABELS[c.kind]}時刻`} unit="秒から" value={c.time} min={0} max={animation.duration} onCommit={(time) => editCloud(c.id, { time })} />
+                <button type="button" aria-label="この明暗の変化を削除" className={ICON} onClick={() => update((a) => ({ ...a, cues: a.cues.filter((x) => x.id !== c.id) }), true)}>
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>変わるのにかける時間</span>
+                <NumberField label="変わるのにかける時間" unit="秒" value={c.duration} min={0} max={CLOUD_CHANGE_MAX_SEC} onCommit={(duration) => editCloud(c.id, { duration })} />
+              </div>
+            </div>
+          ))}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" className={SMALL_BUTTON} onClick={() => placeCloud('cloudDark')}>
+              <Cloud className="h-3.5 w-3.5 text-[#8fa6d8]" aria-hidden="true" />
+              ここで暗くする
+            </button>
+            <button type="button" className={SMALL_BUTTON} onClick={() => placeCloud('cloudBright')}>
+              <Sun className="h-3.5 w-3.5 text-[#ffe08a]" aria-hidden="true" />
+              ここで明るくする
+            </button>
+          </div>
+        </div>
+
         <p className="text-[11px] leading-relaxed text-zinc-400">時間帯とシネマカメラは、画面のボタンで選んだものがそのまま録画に入ります。</p>
         <RecordSection
           name={animation.name}
@@ -285,6 +353,22 @@ const FilmStudio: React.FC<{ stage: Stage; onClose: () => void }> = ({ stage, on
     </>
   );
 };
+
+/** A strip along the timeline that shows when it is dark and when it is bright. */
+function CloudBand({ clouds, duration }: { clouds: CloudCue[]; duration: number }) {
+  const [timeline, setTimeline] = useState<HTMLElement | null>(null);
+  useEffect(() => setTimeline(document.getElementById('animation-timeline')), []);
+  if (!timeline || clouds.length === 0) return null;
+  const stops = Array.from({ length: 121 }, (_, i) => {
+    const { from, to, progress } = skyAt(clouds, (i / 120) * duration)!;
+    const light = Math.round((from + (to - from) * progress) * 100);
+    return `color-mix(in srgb, #ffe08a ${light}%, #2c3a5c) ${(i / 1.2).toFixed(2)}%`;
+  });
+  return createPortal(
+    <div className="pointer-events-none absolute inset-x-0 h-1 rounded-sm" style={{ top: 122, background: `linear-gradient(90deg, ${stops.join(',')})` }} />,
+    timeline,
+  );
+}
 
 function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Record<T, string>; onChange: (value: T) => void }) {
   return (

@@ -52,6 +52,8 @@ export const effectUniforms = {
   uLamps: { value: LANTERNS.map(() => new THREE.Vector4()) },
   uLampPower: { value: 0 },
   uClouds: { value: 0 },
+  /** Clouds led by a film: on, light before, light after (0..1), how far the change is. */
+  uSky: { value: new THREE.Vector4() },
   uWet: { value: 0 },
   uBlue: { value: 0 },
 };
@@ -65,6 +67,7 @@ export const EFFECTS_GLSL = /* glsl */ `
 uniform vec4 uLamps[${LANTERNS.length}];
 uniform float uLampPower;
 uniform float uClouds;
+uniform vec4 uSky;
 uniform float uWet;
 uniform float uBlue;
 /** The blue filter: shade turns towards one hue (of brightness 1), what the sun touches keeps its colour. */
@@ -77,6 +80,11 @@ vec3 blueShade(vec3 c, vec3 hue, float keep) {
 float sunThrough(vec3 p) {
   if (uClouds < 0.5) return 1.0;
   vec2 q = (p - uSunDir * (p.y / uSunDir.y)).xz;
+  if (uSky.x > 0.5) {
+    // The edge of the cloud sweeps over from the left.
+    float place = clamp(0.5 + q.x * 0.09 - q.y * 0.03, 0.0, 1.0);
+    return mix(0.1, 1.2, mix(uSky.y, uSky.z, smoothstep(0.0, 1.0, uSky.w * 1.7 - place * 0.7)));
+  }
   // A gap comes over about every 22 s, from the left.
   float t = uTime * 0.2856 - q.x * 0.2 + q.y * 0.07;
   float open = 0.5 + 0.5 * sin(t) + 0.2 * sin(t * 1.618 + 1.0 + q.y * 0.16);

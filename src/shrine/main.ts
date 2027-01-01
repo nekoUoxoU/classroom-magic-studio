@@ -372,12 +372,18 @@ function start(): void {
         liveFocus.reset();
       }
       camera.updateProjectionMatrix();
+      const sky = next?.sky;
+      effectUniforms.uSky.value.set(sky ? 1 : 0, sky?.from ?? 0, sky?.to ?? 0, sky?.progress ?? 0);
       moment = next;
     },
     readFocus: (eye, target) => readFocus(eye, target, forest.pillars, cinema.focus === 'center'),
     shape: (aspect) => {
       view.classList.toggle('framed', aspect !== null);
       view.style.setProperty('--aspect', String(aspect ?? 1));
+    },
+    cloudsOn: () => effects.clouds,
+    turnCloudsOn: () => {
+      if (!effects.clouds) byId('effects-panel').querySelector<HTMLInputElement>('input[name=clouds]')!.click();
     },
     onFrame: null,
     onGrab: null,

@@ -14,8 +14,10 @@
       #view.framed { width: min(100cqw, 100cqh * var(--aspect)); height: min(100cqh, 100cqw / var(--aspect)); }
       body.film #stage { right: 340px; bottom: 188px; background: #0b0d10; }
       .film-dock { position: fixed; left: 0; right: 340px; bottom: 0; height: 188px; }
-      /* There are no candles or magic to time here. */
-      .film-dock [aria-label='キーで演出を打ち込む'], .film-dock .w-14 > :last-child { display: none; }
+      /* There are no candles or magic to time here, only the clouds. */
+      .film-dock [aria-label='キーで演出を打ち込む'] { display: none; }
+      .film-dock .w-14 > :last-child { font-size: 0; }
+      .film-dock .w-14 > :last-child::after { content: '雲の光'; font-size: 11px; }
       .film-panel {
         position: fixed; top: 0; right: 0; bottom: 0; width: 340px; overflow-y: auto; padding: 14px;
         background: #12151c; border-left: 1px solid #ffffff1a;

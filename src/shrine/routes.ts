@@ -2,10 +2,10 @@ import {
   createAnimation,
   createKey,
   normalizeAnimation,
-  sanitizeAnimation,
   type CameraAnimation,
   type CameraKey,
 } from '../studio/cameraAnimation';
+import { readRoute } from './clouds';
 import { surfaceHeight, type Vec3 } from './layout';
 
 /** Camera routes of the shrine, kept apart from those of the classroom. */
@@ -15,7 +15,7 @@ const OPEN_KEY = 'kofune-shrine-open-route';
 export function readRoutes(text: string | null): CameraAnimation[] {
   try {
     const raw = JSON.parse(text ?? '[]');
-    return Array.isArray(raw) ? raw.map(sanitizeAnimation).filter((a): a is CameraAnimation => a !== null) : [];
+    return Array.isArray(raw) ? raw.map(readRoute).filter((a): a is CameraAnimation => a !== null) : [];
   } catch {
     return [];
   }
